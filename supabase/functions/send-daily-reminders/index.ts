@@ -220,14 +220,21 @@ Deno.serve(async (req: Request) => {
     });
   }
 
+  const resendApiKey = Deno.env.get("RESEND_API_KEY")?.trim();
+  const resendFromEmail =
+    Deno.env.get("RESEND_FROM_EMAIL")?.trim() || "Slate Reminders <onboarding@resend.dev>";
   const brevoApiKey = Deno.env.get("BREVO_API_KEY")?.trim();
   const brevoSenderEmail = Deno.env.get("BREVO_SENDER_EMAIL")?.trim();
   const brevoSenderName = Deno.env.get("BREVO_SENDER_NAME")?.trim() || "Slate Reminders";
 
-  if (!brevoApiKey || !brevoSenderEmail) {
+  const useResend = Boolean(resendApiKey);
+  const useBrevo = !useResend && Boolean(brevoApiKey && brevoSenderEmail);
+
+  if (!useResend && !useBrevo) {
     return new Response(
       JSON.stringify({
-        error: "BREVO_API_KEY and BREVO_SENDER_EMAIL must be configured in Edge Function Secrets",
+        error:
+          "No email provider configured. Set RESEND_API_KEY or (BREVO_API_KEY + BREVO_SENDER_EMAIL) in Edge Function Secrets.",
       }),
       { status: 500, headers: { "Content-Type": "application/json" } },
     );
@@ -351,24 +358,45 @@ Deno.serve(async (req: Request) => {
 
     const { subject, htmlContent, textContent } = buildDigestEmail(buckets, todayISO);
 
-    const brevoRes = await fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "api-key": brevoApiKey,
-      },
-      body: JSON.stringify({
-        sender: { name: brevoSenderName, email: brevoSenderEmail },
-        to: [{ email: recipientEmail }],
-        subject,
-        htmlContent,
-        textContent,
-      }),
-    });
+    let sendRes: Response;
+    if (useResend) {
+      sendRes = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${resendApiKey}`,
+        },
+        body: JSON.stringify({
+          from: resendFromEmail,
+          to: [recipientEmail],
+          subject,
+          html: htmlContent,
+          text: textContent,
+        }),
+      });
+    } else {
+      sendRes = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "api-key": brevoApiKey!,
+        },
+        body: JSON.stringify({
+          sender: { name: brevoSenderName, email: brevoSenderEmail! },
+          to: [{ email: recipientEmail }],
+          subject,
+          htmlContent,
+          textContent,
+        }),
+      });
+    }
 
-    if (!brevoRes.ok) {
-      const errBody = await brevoRes.text();
-      errors.push(`Brevo error for ${recipientEmail} (${brevoRes.status}): ${errBody}`);
+    if (!sendRes.ok) {
+      const errBody = await sendRes.text();
+      const providerName = useResend ? "Resend" : "Brevo";
+      const message = `${providerName} error for ${recipientEmail} (${sendRes.status}): ${errBody}`;
+      console.error(message);
+      errors.push(message);
       continue;
     }
 
@@ -398,13 +426,14 @@ Deno.serve(async (req: Request) => {
   return new Response(
     JSON.stringify({
       ok: errors.length === 0,
+      provider: useResend ? "resend" : "brevo",
       usersNotified,
       tasksFlagged,
       skipped,
       errors,
     }),
     {
-      status: errors.length === 0 ? 200 : 207,
+      status: errors.length === 0 ? 200 : 502,
       headers: { "Content-Type": "application/json" },
     },
   );
