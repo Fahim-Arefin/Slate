@@ -1,17 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import AuthScreen from './components/AuthScreen';
 import Header from './components/Header';
 import KanbanBoard from './components/KanbanBoard';
 import Sidebar from './components/Sidebar';
 import TaskModal from './components/TaskModal';
 import UndoToast from './components/UndoToast';
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
+import {
+  clearDoneTasks,
+  createTask,
+  deleteTask,
+  fetchTasks,
+  replaceAllTasks,
+  restoreTasks,
+  updateTask,
+} from './services/tasksApi';
 import { getTaskDeadlineState, getTodayISO } from './utils/dates';
 import {
+  STORAGE_KEY,
   createTaskId,
   exportTasksToJson,
-  loadTasks,
   parseImportedTasks,
-  saveTasks,
 } from './utils/storage';
 
 const THEME_STORAGE_KEY = 'slate-color-scheme';
@@ -35,9 +45,27 @@ function applyThemeMeta(theme) {
   }
 }
 
+function readLocalImportTasks() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = parseImportedTasks(raw);
+    return parsed.ok && parsed.tasks.length > 0 ? parsed.tasks : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function App() {
-  const [tasks, setTasks] = useState(() => loadTasks());
+  const [tasks, setTasks] = useState([]);
   const [theme, setTheme] = useState(() => getInitialTheme());
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(() => isSupabaseConfigured);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [pendingSyncs, setPendingSyncs] = useState(0);
+  const [localImportTasks, setLocalImportTasks] = useState(() => readLocalImportTasks());
+  const [importingLocal, setImportingLocal] = useState(false);
+
   const [viewFilter, setViewFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -48,9 +76,25 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [todayISO, setTodayISO] = useState(() => getTodayISO());
 
-  useEffect(() => {
-    saveTasks(tasks);
-  }, [tasks]);
+  const userId = session?.user?.id ?? null;
+  const syncing = tasksLoading || pendingSyncs > 0;
+
+  const showToast = useCallback((nextToast) => {
+    setToast({ id: Date.now() + Math.random(), ...nextToast });
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    setToast(null);
+  }, []);
+
+  const runSync = useCallback(async (operation) => {
+    setPendingSyncs((count) => count + 1);
+    try {
+      return await operation();
+    } finally {
+      setPendingSyncs((count) => Math.max(0, count - 1));
+    }
+  }, []);
 
   useEffect(() => {
     applyThemeMeta(theme);
@@ -78,6 +122,75 @@ export default function App() {
     }, 60_000);
     return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setAuthLoading(false);
+      return undefined;
+    }
+
+    let mounted = true;
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!mounted) return;
+        setSession(data.session ?? null);
+        setAuthLoading(false);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setAuthLoading(false);
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!mounted) return;
+      setSession(nextSession ?? null);
+      setAuthLoading(false);
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!userId) {
+      setTasks([]);
+      setTasksLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setTasksLoading(true);
+
+    fetchTasks()
+      .then((rows) => {
+        if (!cancelled) {
+          setTasks(rows);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          showToast({
+            message: err?.message || 'Failed to load tasks from cloud.',
+            variant: 'error',
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setTasksLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, showToast]);
 
   const stats = useMemo(() => {
     let overdue = 0;
@@ -125,16 +238,37 @@ export default function App() {
     });
   }, [tasks, priorityFilter, viewFilter, searchQuery, todayISO]);
 
-  const showToast = useCallback((nextToast) => {
-    setToast({ id: Date.now() + Math.random(), ...nextToast });
-  }, []);
-
-  const dismissToast = useCallback(() => {
-    setToast(null);
-  }, []);
-
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const handleSignIn = useCallback(async (email, password) => {
+    if (!supabase) return { error: new Error('Supabase is not configured.') };
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) return { error };
+    return { ok: true };
+  }, []);
+
+  const handleSignUp = useCallback(async (email, password) => {
+    if (!supabase) return { error: new Error('Supabase is not configured.') };
+    const { data, error } = await supabase.auth.signUp({ email, password });
+    if (error) return { error };
+    if (!data.session) {
+      return {
+        needsEmailConfirmation: true,
+        message: 'Account created! Check your email to confirm, then sign in.',
+      };
+    }
+    return { ok: true };
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setTasks([]);
+    setIsModalOpen(false);
+    setEditingTask(null);
+    setToast(null);
   }, []);
 
   const handleOpenNewTask = useCallback((status = 'todo') => {
@@ -156,26 +290,42 @@ export default function App() {
 
   const handleSaveTask = useCallback(
     (payload) => {
+      if (!userId) return;
       const now = new Date().toISOString();
+
       if (payload.id) {
+        const previousTask = tasks.find((task) => task.id === payload.id);
+        if (!previousTask) return;
+
+        const patch = {
+          title: payload.title,
+          notes: payload.notes,
+          startDate: payload.startDate,
+          endDate: payload.endDate,
+          priority: payload.priority,
+          status: payload.status,
+          updatedAt: now,
+        };
+
         setTasks((prev) =>
-          prev.map((task) =>
-            task.id === payload.id
-              ? {
-                  ...task,
-                  title: payload.title,
-                  notes: payload.notes,
-                  startDate: payload.startDate,
-                  endDate: payload.endDate,
-                  priority: payload.priority,
-                  status: payload.status,
-                  updatedAt: now,
-                }
-              : task,
-          ),
+          prev.map((task) => (task.id === payload.id ? { ...task, ...patch } : task)),
         );
         handleCloseModal();
         showToast({ message: `Updated "${payload.title}"` });
+
+        runSync(() => updateTask(payload.id, patch))
+          .then((saved) => {
+            setTasks((prev) => prev.map((task) => (task.id === saved.id ? saved : task)));
+          })
+          .catch((err) => {
+            setTasks((prev) =>
+              prev.map((task) => (task.id === previousTask.id ? previousTask : task)),
+            );
+            showToast({
+              message: err?.message || `Failed to update "${payload.title}".`,
+              variant: 'error',
+            });
+          });
       } else {
         const newTask = {
           id: createTaskId(),
@@ -188,27 +338,60 @@ export default function App() {
           createdAt: now,
           updatedAt: now,
         };
+
         setTasks((prev) => [newTask, ...prev]);
         handleCloseModal();
         showToast({ message: `Created "${newTask.title}"` });
+
+        runSync(() => createTask(userId, newTask))
+          .then((saved) => {
+            setTasks((prev) => prev.map((task) => (task.id === newTask.id ? saved : task)));
+          })
+          .catch((err) => {
+            setTasks((prev) => prev.filter((task) => task.id !== newTask.id));
+            showToast({
+              message: err?.message || `Failed to create "${newTask.title}".`,
+              variant: 'error',
+            });
+          });
       }
     },
-    [handleCloseModal, showToast],
+    [userId, tasks, handleCloseModal, showToast, runSync],
   );
 
-  const handleMoveTask = useCallback((taskId, nextStatus) => {
-    const now = new Date().toISOString();
-    setTasks((prev) =>
-      prev.map((task) =>
-        task.id === taskId && task.status !== nextStatus
-          ? { ...task, status: nextStatus, updatedAt: now }
-          : task,
-      ),
-    );
-  }, []);
+  const handleMoveTask = useCallback(
+    (taskId, nextStatus) => {
+      if (!userId) return;
+      const previousTask = tasks.find((task) => task.id === taskId);
+      if (!previousTask || previousTask.status === nextStatus) return;
+
+      const now = new Date().toISOString();
+      setTasks((prev) =>
+        prev.map((task) =>
+          task.id === taskId ? { ...task, status: nextStatus, updatedAt: now } : task,
+        ),
+      );
+
+      runSync(() => updateTask(taskId, { status: nextStatus, updatedAt: now }))
+        .then((saved) => {
+          setTasks((prev) => prev.map((task) => (task.id === saved.id ? saved : task)));
+        })
+        .catch((err) => {
+          setTasks((prev) =>
+            prev.map((task) => (task.id === previousTask.id ? previousTask : task)),
+          );
+          showToast({
+            message: err?.message || 'Failed to move task.',
+            variant: 'error',
+          });
+        });
+    },
+    [userId, tasks, runSync, showToast],
+  );
 
   const handleDeleteTask = useCallback(
     (taskId) => {
+      if (!userId) return;
       const index = tasks.findIndex((task) => task.id === taskId);
       if (index === -1) return;
       const removed = tasks[index];
@@ -225,13 +408,36 @@ export default function App() {
             next.splice(insertAt, 0, removed);
             return next;
           });
+
+          runSync(() => restoreTasks(userId, [removed])).catch((err) => {
+            setTasks((prev) => prev.filter((task) => task.id !== removed.id));
+            showToast({
+              message: err?.message || `Failed to restore "${removed.title}".`,
+              variant: 'error',
+            });
+          });
         },
       });
+
+      runSync(() => deleteTask(taskId)).catch((err) => {
+        setTasks((prev) => {
+          if (prev.some((task) => task.id === removed.id)) return prev;
+          const next = [...prev];
+          const insertAt = Math.min(Math.max(index, 0), next.length);
+          next.splice(insertAt, 0, removed);
+          return next;
+        });
+        showToast({
+          message: err?.message || `Failed to delete "${removed.title}".`,
+          variant: 'error',
+        });
+      });
     },
-    [tasks, showToast],
+    [userId, tasks, showToast, runSync],
   );
 
   const handleClearDone = useCallback(() => {
+    if (!userId) return;
     const clearedTasks = tasks.filter((task) => task.status === 'done');
     if (clearedTasks.length === 0) return;
 
@@ -247,9 +453,30 @@ export default function App() {
           const toRestore = clearedTasks.filter((task) => !existingIds.has(task.id));
           return toRestore.length > 0 ? [...prev, ...toRestore] : prev;
         });
+
+        runSync(() => restoreTasks(userId, clearedTasks)).catch((err) => {
+          const restoredIds = new Set(clearedTasks.map((task) => task.id));
+          setTasks((prev) => prev.filter((task) => !restoredIds.has(task.id)));
+          showToast({
+            message: err?.message || 'Failed to restore cleared tasks.',
+            variant: 'error',
+          });
+        });
       },
     });
-  }, [tasks, showToast]);
+
+    runSync(() => clearDoneTasks(userId)).catch((err) => {
+      setTasks((prev) => {
+        const existingIds = new Set(prev.map((task) => task.id));
+        const toRestore = clearedTasks.filter((task) => !existingIds.has(task.id));
+        return toRestore.length > 0 ? [...prev, ...toRestore] : prev;
+      });
+      showToast({
+        message: err?.message || 'Failed to clear completed tasks.',
+        variant: 'error',
+      });
+    });
+  }, [userId, tasks, showToast, runSync]);
 
   const handleExport = useCallback(() => {
     exportTasksToJson(tasks);
@@ -260,6 +487,7 @@ export default function App() {
 
   const handleImportFile = useCallback(
     async (file) => {
+      if (!userId) return;
       try {
         const text = await file.text();
         const result = parseImportedTasks(text);
@@ -279,14 +507,74 @@ export default function App() {
           undoLabel: 'Undo',
           onUndo: () => {
             setTasks(previousTasks);
+            runSync(() => replaceAllTasks(userId, previousTasks))
+              .then((restored) => {
+                setTasks(restored);
+              })
+              .catch((err) => {
+                setTasks(result.tasks);
+                showToast({
+                  message: err?.message || 'Failed to undo import.',
+                  variant: 'error',
+                });
+              });
           },
         });
+
+        runSync(() => replaceAllTasks(userId, result.tasks))
+          .then((saved) => {
+            setTasks(saved);
+          })
+          .catch((err) => {
+            setTasks(previousTasks);
+            showToast({
+              message: err?.message || 'Failed to import tasks to cloud.',
+              variant: 'error',
+            });
+          });
       } catch {
         showToast({ message: 'Could not read that file.', variant: 'error' });
       }
     },
-    [tasks, showToast],
+    [userId, tasks, showToast, runSync],
   );
+
+  const handleImportLocalTasks = useCallback(async () => {
+    if (!userId || localImportTasks.length === 0 || importingLocal) return;
+    setImportingLocal(true);
+    try {
+      const imported = await runSync(() => restoreTasks(userId, localImportTasks));
+      setTasks((prev) => {
+        const byId = new Map(prev.map((task) => [task.id, task]));
+        for (const task of imported) {
+          byId.set(task.id, task);
+        }
+        return Array.from(byId.values());
+      });
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // Ignore blocked storage.
+      }
+      setLocalImportTasks([]);
+      showToast({
+        message: `Imported ${imported.length} local ${
+          imported.length === 1 ? 'task' : 'tasks'
+        } to Cloud`,
+      });
+    } catch (err) {
+      showToast({
+        message: err?.message || 'Failed to import local tasks.',
+        variant: 'error',
+      });
+    } finally {
+      setImportingLocal(false);
+    }
+  }, [userId, localImportTasks, importingLocal, runSync, showToast]);
+
+  const handleDismissLocalImport = useCallback(() => {
+    setLocalImportTasks([]);
+  }, []);
 
   const handleResetFilters = useCallback(() => {
     setViewFilter('all');
@@ -307,11 +595,48 @@ export default function App() {
   }, []);
 
   useKeyboardShortcuts({
-    isModalOpen,
+    isModalOpen: isModalOpen || !session,
     onNewTask: handleShortcutNewTask,
     onFocusSearch: handleFocusSearch,
     onClearSearch: handleClearSearch,
   });
+
+  if (!isSupabaseConfigured) {
+    return (
+      <AuthScreen
+        isConfigured={false}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+      />
+    );
+  }
+
+  if (authLoading) {
+    return (
+      <main className="auth-loading" role="status" aria-live="polite">
+        <div className="auth-loading-inner">
+          <span className="brand-mark" aria-hidden="true">
+            <span className="brand-mark-bar" />
+            <span className="brand-mark-bar" />
+            <span className="brand-mark-bar" />
+          </span>
+          <span className="auth-loading-text">Loading Slate…</span>
+        </div>
+      </main>
+    );
+  }
+
+  if (!session) {
+    return (
+      <AuthScreen
+        isConfigured={true}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
+        onSignIn={handleSignIn}
+        onSignUp={handleSignUp}
+      />
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -321,7 +646,37 @@ export default function App() {
         onNewTask={() => handleOpenNewTask('todo')}
         onExport={handleExport}
         onImportFile={handleImportFile}
+        userEmail={session.user.email}
+        syncing={syncing}
+        onSignOut={handleSignOut}
       />
+
+      {localImportTasks.length > 0 && (
+        <div className="import-banner" role="region" aria-label="Import local tasks">
+          <span className="import-banner-text">
+            Found {localImportTasks.length} local{' '}
+            {localImportTasks.length === 1 ? 'task' : 'tasks'} in this browser — Import to Cloud
+          </span>
+          <div className="import-banner-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleImportLocalTasks}
+              disabled={importingLocal}
+            >
+              {importingLocal ? 'Importing…' : 'Import'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={handleDismissLocalImport}
+              disabled={importingLocal}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="app-workspace">
         <Sidebar

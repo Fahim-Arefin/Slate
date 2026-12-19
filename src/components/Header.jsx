@@ -1,7 +1,17 @@
 import { useRef } from 'react';
-import { Download, Moon, Plus, Sun, Upload } from 'lucide-react';
+import { Cloud, Download, LogOut, Moon, Plus, Sun, Upload } from 'lucide-react';
+import '../styles/auth.css';
 
-export default function Header({ theme, onToggleTheme, onNewTask, onExport, onImportFile }) {
+export default function Header({
+  theme,
+  onToggleTheme,
+  onNewTask,
+  onExport,
+  onImportFile,
+  userEmail,
+  syncing = false,
+  onSignOut,
+}) {
   const fileInputRef = useRef(null);
 
   const handleImportClick = () => {
@@ -33,6 +43,17 @@ export default function Header({ theme, onToggleTheme, onNewTask, onExport, onIm
       </div>
 
       <div className="header-actions">
+        {userEmail && (
+          <div
+            className={`user-pill${syncing ? ' is-syncing' : ''}`}
+            title={syncing ? `${userEmail} (Syncing…)` : `${userEmail} (Synced)`}
+          >
+            <Cloud size={14} className="user-pill-icon" aria-hidden="true" />
+            <span className="user-pill-email">{userEmail}</span>
+            <span className="sync-dot" aria-hidden="true" />
+          </div>
+        )}
+
         <button
           type="button"
           className="btn btn-ghost"
@@ -70,6 +91,18 @@ export default function Header({ theme, onToggleTheme, onNewTask, onExport, onIm
         >
           {isDark ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
         </button>
+
+        {userEmail && onSignOut && (
+          <button
+            type="button"
+            className="btn btn-ghost header-signout-btn"
+            onClick={onSignOut}
+            title="Sign out"
+          >
+            <LogOut size={16} aria-hidden="true" />
+            <span className="btn-label">Sign Out</span>
+          </button>
+        )}
 
         <button type="button" className="btn btn-primary" onClick={onNewTask}>
           <Plus size={17} aria-hidden="true" />

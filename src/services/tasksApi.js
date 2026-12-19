@@ -1,0 +1,181 @@
+import { supabase } from '../lib/supabase';
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function requireClient() {
+  if (!supabase) {
+    throw new Error('Supabase is not configured.');
+  }
+  return supabase;
+}
+
+function isUuid(value) {
+  return typeof value === 'string' && UUID_REGEX.test(value.trim());
+}
+
+function generateUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
+    const rand = (Math.random() * 16) | 0;
+    const value = char === 'x' ? rand : (rand & 0x3) | 0x8;
+    return value.toString(16);
+  });
+}
+
+function toDbDate(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function fromRow(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    notes: row.notes ?? '',
+    startDate: row.start_date ?? '',
+    endDate: row.end_date ?? '',
+    priority: row.priority ?? 'medium',
+    status: row.status ?? 'todo',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function toInsertRow(userId, task) {
+  const now = new Date().toISOString();
+  const createdAt = task.createdAt || now;
+  const updatedAt = task.updatedAt || createdAt;
+
+  return {
+    id: isUuid(task.id) ? task.id.trim() : generateUuid(),
+    user_id: userId,
+    title: typeof task.title === 'string' ? task.title.trim() : '',
+    notes: typeof task.notes === 'string' ? task.notes : '',
+    start_date: toDbDate(task.startDate),
+    end_date: toDbDate(task.endDate),
+    priority: task.priority || 'medium',
+    status: task.status || 'todo',
+    created_at: createdAt,
+    updated_at: updatedAt,
+  };
+}
+
+function toUpdatePatch(patch) {
+  const updates = {
+    updated_at: patch.updatedAt || new Date().toISOString(),
+  };
+
+  if ('title' in patch) {
+    updates.title = typeof patch.title === 'string' ? patch.title.trim() : '';
+  }
+  if ('notes' in patch) {
+    updates.notes = typeof patch.notes === 'string' ? patch.notes : '';
+  }
+  if ('startDate' in patch) {
+    updates.start_date = toDbDate(patch.startDate);
+  }
+  if ('endDate' in patch) {
+    updates.end_date = toDbDate(patch.endDate);
+  }
+  if ('priority' in patch) {
+    updates.priority = patch.priority;
+  }
+  if ('status' in patch) {
+    updates.status = patch.status;
+  }
+
+  return updates;
+}
+
+export async function fetchTasks() {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('tasks')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) throw error;
+  return (data || []).map(fromRow);
+}
+
+export async function createTask(userId, task) {
+  const client = requireClient();
+  const row = toInsertRow(userId, task);
+  const { data, error } = await client
+    .from('tasks')
+    .insert(row)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return fromRow(data);
+}
+
+export async function updateTask(taskId, patch) {
+  const client = requireClient();
+  const updates = toUpdatePatch(patch);
+  const { data, error } = await client
+    .from('tasks')
+    .update(updates)
+    .eq('id', taskId)
+    .select()
+    .single();
+
+  if (error) throw error;
+  return fromRow(data);
+}
+
+export async function deleteTask(taskId) {
+  const client = requireClient();
+  const { error } = await client.from('tasks').delete().eq('id', taskId);
+
+  if (error) throw error;
+}
+
+export async function restoreTasks(userId, tasks) {
+  const client = requireClient();
+  if (!Array.isArray(tasks) || tasks.length === 0) return [];
+
+  const rows = tasks.map((task) => toInsertRow(userId, task));
+  const { data, error } = await client
+    .from('tasks')
+    .upsert(rows, { onConflict: 'id' })
+    .select();
+
+  if (error) throw error;
+  return (data || []).map(fromRow);
+}
+
+export async function clearDoneTasks(userId) {
+  const client = requireClient();
+  const { error } = await client
+    .from('tasks')
+    .delete()
+    .eq('user_id', userId)
+    .eq('status', 'done');
+
+  if (error) throw error;
+}
+
+export async function replaceAllTasks(userId, tasks) {
+  const client = requireClient();
+  const { error: deleteError } = await client
+    .from('tasks')
+    .delete()
+    .eq('user_id', userId);
+
+  if (deleteError) throw deleteError;
+
+  if (!Array.isArray(tasks) || tasks.length === 0) return [];
+
+  const rows = tasks.map((task) => toInsertRow(userId, task));
+  const { data, error: insertError } = await client
+    .from('tasks')
+    .insert(rows)
+    .select();
+
+  if (insertError) throw insertError;
+  return (data || []).map(fromRow);
+}
