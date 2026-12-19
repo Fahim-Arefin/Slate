@@ -69,8 +69,53 @@ const PRIORITY_RANK = {
   low: 2,
 };
 
-export function sortColumnTasks(tasks, status, todayISO = getTodayISO()) {
+export function sortColumnTasks(tasks, status, todayISO = getTodayISO(), sortBy = 'smart') {
   const list = [...tasks];
+
+  if (sortBy === 'due_date') {
+    return list.sort((a, b) => {
+      const aEnd = a.endDate || '9999-12-31';
+      const bEnd = b.endDate || '9999-12-31';
+      if (aEnd !== bEnd) return aEnd.localeCompare(bEnd);
+
+      const aPriority = PRIORITY_RANK[a.priority] ?? 2;
+      const bPriority = PRIORITY_RANK[b.priority] ?? 2;
+      if (aPriority !== bPriority) return aPriority - bPriority;
+
+      const aCreated = Date.parse(a.createdAt || '') || 0;
+      const bCreated = Date.parse(b.createdAt || '') || 0;
+      return bCreated - aCreated;
+    });
+  }
+
+  if (sortBy === 'priority') {
+    return list.sort((a, b) => {
+      const aPriority = PRIORITY_RANK[a.priority] ?? 2;
+      const bPriority = PRIORITY_RANK[b.priority] ?? 2;
+      if (aPriority !== bPriority) return aPriority - bPriority;
+
+      const aEnd = a.endDate || '9999-12-31';
+      const bEnd = b.endDate || '9999-12-31';
+      if (aEnd !== bEnd) return aEnd.localeCompare(bEnd);
+
+      const aCreated = Date.parse(a.createdAt || '') || 0;
+      const bCreated = Date.parse(b.createdAt || '') || 0;
+      return bCreated - aCreated;
+    });
+  }
+
+  if (sortBy === 'title') {
+    return list.sort((a, b) => {
+      const titleCmp = (a.title || '').localeCompare(b.title || '');
+      if (titleCmp !== 0) return titleCmp;
+
+      const aCreated = Date.parse(a.createdAt || '') || 0;
+      const bCreated = Date.parse(b.createdAt || '') || 0;
+      return bCreated - aCreated;
+    });
+  }
+
+  // Default: 'smart'
   if (status === 'done') {
     return list.sort((a, b) => {
       const aTime = Date.parse(a.updatedAt || a.createdAt || '') || 0;

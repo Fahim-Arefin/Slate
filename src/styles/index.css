@@ -212,6 +212,7 @@ button {
 .btn:focus-visible,
 .card-icon-btn:focus-visible,
 .column-add-btn:focus-visible,
+.column-clear-btn:focus-visible,
 .filter-item:focus-visible,
 .priority-chip:focus-visible,
 .reset-filters-btn:focus-visible,
@@ -560,6 +561,34 @@ button {
   font-weight: 600;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+.column-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.column-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.column-clear-btn:hover {
+  background: var(--overdue-badge-bg);
+  border-color: color-mix(in srgb, var(--overdue-border) 50%, transparent);
+  color: var(--overdue-text);
 }
 
 .column-add-btn {

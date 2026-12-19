@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { sortColumnTasks } from '../utils/dates';
+import BoardToolbar from './BoardToolbar';
 import TaskCard from './TaskCard';
 
 const COLUMNS = [
@@ -12,6 +13,14 @@ const COLUMNS = [
 export default function KanbanBoard({
   tasks,
   todayISO,
+  searchQuery = '',
+  onSearchChange,
+  sortBy = 'smart',
+  onSortChange,
+  totalVisible,
+  totalTasks,
+  doneCount = 0,
+  onClearDone,
   onMoveTask,
   onEditTask,
   onDeleteTask,
@@ -55,14 +64,26 @@ export default function KanbanBoard({
     }
   };
 
+  const hasSearch = searchQuery.trim().length > 0;
+
   return (
     <main className="board-container" aria-label="Task board">
+      <BoardToolbar
+        searchQuery={searchQuery}
+        onSearchChange={onSearchChange}
+        sortBy={sortBy}
+        onSortChange={onSortChange}
+        totalVisible={totalVisible}
+        totalTasks={totalTasks}
+      />
+
       <div className="kanban-grid">
         {COLUMNS.map((column) => {
           const columnTasks = sortColumnTasks(
             tasks.filter((task) => task.status === column.id),
             column.id,
             todayISO,
+            sortBy,
           );
           const isOver = dragOverColumn === column.id;
 
@@ -84,21 +105,35 @@ export default function KanbanBoard({
                   <span className="column-count">{columnTasks.length}</span>
                 </div>
 
-                <button
-                  type="button"
-                  className="column-add-btn"
-                  onClick={() => onAddTaskInColumn(column.id)}
-                  aria-label={`Add task to ${column.title}`}
-                  title={`Add task to ${column.title}`}
-                >
-                  <Plus size={16} aria-hidden="true" />
-                </button>
+                <div className="column-header-actions">
+                  {column.id === 'done' && doneCount > 0 && (
+                    <button
+                      type="button"
+                      className="column-clear-btn"
+                      onClick={onClearDone}
+                      aria-label="Clear all completed tasks"
+                      title="Clear all completed tasks"
+                    >
+                      Clear All
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="column-add-btn"
+                    onClick={() => onAddTaskInColumn(column.id)}
+                    aria-label={`Add task to ${column.title}`}
+                    title={`Add task to ${column.title}`}
+                  >
+                    <Plus size={16} aria-hidden="true" />
+                  </button>
+                </div>
               </header>
 
               <div className="column-body">
                 {columnTasks.length === 0 ? (
                   <div className="column-empty">
-                    <p>{column.emptyText}</p>
+                    <p>{hasSearch ? 'No matching tasks' : column.emptyText}</p>
                   </div>
                 ) : (
                   columnTasks.map((task) => (

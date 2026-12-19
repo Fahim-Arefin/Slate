@@ -1,4 +1,5 @@
 import { AlertCircle, CheckCircle2, Clock, Layers, RotateCcw } from 'lucide-react';
+import '../styles/shortcuts.css';
 
 const VIEW_OPTIONS = [
   { id: 'all', label: 'All Tasks', icon: Layers },
@@ -107,6 +108,24 @@ export default function Sidebar({
           <span>Reset filters</span>
         </button>
       )}
+
+      <section className="sidebar-section sidebar-shortcuts" aria-label="Keyboard shortcuts">
+        <h2 className="sidebar-heading">Shortcuts</h2>
+        <ul className="shortcuts-list">
+          <li className="shortcut-item">
+            <kbd className="shortcut-kbd">N</kbd>
+            <span className="shortcut-label">New task</span>
+          </li>
+          <li className="shortcut-item">
+            <kbd className="shortcut-kbd">/</kbd>
+            <span className="shortcut-label">Search</span>
+          </li>
+          <li className="shortcut-item">
+            <kbd className="shortcut-kbd">Esc</kbd>
+            <span className="shortcut-label">Close / Clear</span>
+          </li>
+        </ul>
+      </section>
     </aside>
   );
 }

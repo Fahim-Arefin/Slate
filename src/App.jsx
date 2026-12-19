@@ -4,6 +4,7 @@ import KanbanBoard from './components/KanbanBoard';
 import Sidebar from './components/Sidebar';
 import TaskModal from './components/TaskModal';
 import UndoToast from './components/UndoToast';
+import useKeyboardShortcuts from './hooks/useKeyboardShortcuts';
 import { getTaskDeadlineState, getTodayISO } from './utils/dates';
 import {
   createTaskId,
@@ -39,6 +40,8 @@ export default function App() {
   const [theme, setTheme] = useState(() => getInitialTheme());
   const [viewFilter, setViewFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState('smart');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [defaultStatus, setDefaultStatus] = useState('todo');
@@ -100,19 +103,27 @@ export default function App() {
   }, [tasks, todayISO]);
 
   const filteredTasks = useMemo(() => {
+    const normalizedQuery = searchQuery.trim().toLowerCase();
     return tasks.filter((task) => {
       if (priorityFilter !== 'all' && task.priority !== priorityFilter) {
         return false;
       }
-      if (viewFilter === 'overdue') {
-        return getTaskDeadlineState(task, todayISO) === 'overdue';
+      if (viewFilter === 'overdue' && getTaskDeadlineState(task, todayISO) !== 'overdue') {
+        return false;
       }
-      if (viewFilter === 'due_today') {
-        return getTaskDeadlineState(task, todayISO) === 'due_today';
+      if (viewFilter === 'due_today' && getTaskDeadlineState(task, todayISO) !== 'due_today') {
+        return false;
+      }
+      if (normalizedQuery) {
+        const inTitle = (task.title || '').toLowerCase().includes(normalizedQuery);
+        const inNotes = (task.notes || '').toLowerCase().includes(normalizedQuery);
+        if (!inTitle && !inNotes) {
+          return false;
+        }
       }
       return true;
     });
-  }, [tasks, priorityFilter, viewFilter, todayISO]);
+  }, [tasks, priorityFilter, viewFilter, searchQuery, todayISO]);
 
   const showToast = useCallback((nextToast) => {
     setToast({ id: Date.now() + Math.random(), ...nextToast });
@@ -220,6 +231,26 @@ export default function App() {
     [tasks, showToast],
   );
 
+  const handleClearDone = useCallback(() => {
+    const clearedTasks = tasks.filter((task) => task.status === 'done');
+    if (clearedTasks.length === 0) return;
+
+    setTasks((prev) => prev.filter((task) => task.status !== 'done'));
+    showToast({
+      message: `Cleared ${clearedTasks.length} completed ${
+        clearedTasks.length === 1 ? 'task' : 'tasks'
+      }`,
+      undoLabel: 'Undo',
+      onUndo: () => {
+        setTasks((prev) => {
+          const existingIds = new Set(prev.map((task) => task.id));
+          const toRestore = clearedTasks.filter((task) => !existingIds.has(task.id));
+          return toRestore.length > 0 ? [...prev, ...toRestore] : prev;
+        });
+      },
+    });
+  }, [tasks, showToast]);
+
   const handleExport = useCallback(() => {
     exportTasksToJson(tasks);
     showToast({
@@ -240,6 +271,7 @@ export default function App() {
         setTasks(result.tasks);
         setViewFilter('all');
         setPriorityFilter('all');
+        setSearchQuery('');
         showToast({
           message: `Imported ${result.tasks.length} ${
             result.tasks.length === 1 ? 'task' : 'tasks'
@@ -259,7 +291,27 @@ export default function App() {
   const handleResetFilters = useCallback(() => {
     setViewFilter('all');
     setPriorityFilter('all');
+    setSearchQuery('');
   }, []);
+
+  const handleShortcutNewTask = useCallback(() => {
+    handleOpenNewTask('todo');
+  }, [handleOpenNewTask]);
+
+  const handleFocusSearch = useCallback(() => {
+    document.getElementById('slate-search-input')?.focus();
+  }, []);
+
+  const handleClearSearch = useCallback(() => {
+    setSearchQuery('');
+  }, []);
+
+  useKeyboardShortcuts({
+    isModalOpen,
+    onNewTask: handleShortcutNewTask,
+    onFocusSearch: handleFocusSearch,
+    onClearSearch: handleClearSearch,
+  });
 
   return (
     <div className="app-shell">
@@ -284,6 +336,14 @@ export default function App() {
         <KanbanBoard
           tasks={filteredTasks}
           todayISO={todayISO}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          sortBy={sortBy}
+          onSortChange={setSortBy}
+          totalVisible={filteredTasks.length}
+          totalTasks={tasks.length}
+          doneCount={stats.done}
+          onClearDone={handleClearDone}
           onMoveTask={handleMoveTask}
           onEditTask={handleOpenEditTask}
           onDeleteTask={handleDeleteTask}
