@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Cloud, Download, LogOut, Moon, Plus, Sun, Upload } from 'lucide-react';
+import { Bell, BellOff, Cloud, Download, LogOut, Moon, Plus, Sun, Upload } from 'lucide-react';
 import '../styles/auth.css';
 
 export default function Header({
@@ -10,6 +10,8 @@ export default function Header({
   onImportFile,
   userEmail,
   syncing = false,
+  emailRemindersEnabled = true,
+  onToggleEmailReminders,
   onSignOut,
 }) {
   const fileInputRef = useRef(null);
@@ -81,6 +83,31 @@ export default function Header({
           aria-label="Import tasks JSON file"
           onChange={handleFileChange}
         />
+
+        {userEmail && onToggleEmailReminders && (
+          <button
+            type="button"
+            className={`btn btn-icon${emailRemindersEnabled ? ' is-reminders-on' : ''}`}
+            onClick={onToggleEmailReminders}
+            aria-pressed={emailRemindersEnabled}
+            aria-label={
+              emailRemindersEnabled
+                ? 'Daily email reminders are on. Click to pause.'
+                : 'Daily email reminders are paused. Click to enable.'
+            }
+            title={
+              emailRemindersEnabled
+                ? 'Daily email reminders: ON (8:00 AM) — click to pause'
+                : 'Daily email reminders: PAUSED — click to enable'
+            }
+          >
+            {emailRemindersEnabled ? (
+              <Bell size={16} aria-hidden="true" />
+            ) : (
+              <BellOff size={16} aria-hidden="true" />
+            )}
+          </button>
+        )}
 
         <button
           type="button"

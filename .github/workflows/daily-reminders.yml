@@ -1,0 +1,22 @@
+name: Slate Daily Email Reminders
+
+on:
+  schedule:
+    # 02:00 UTC = 08:00 AM Bangladesh Time (Asia/Dhaka, UTC+6)
+    - cron: '0 2 * * *'
+  workflow_dispatch: {}
+
+jobs:
+  send-reminders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Supabase Daily Reminders Edge Function
+        run: |
+          if [ -z "${{ secrets.CRON_SECRET }}" ]; then
+            echo "CRON_SECRET repository secret is not configured." >&2
+            exit 1
+          fi
+          curl --fail-with-body -sS -X POST \
+            -H "Content-Type: application/json" \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            "https://ucduoeosgjeeimsrfdfi.supabase.co/functions/v1/send-daily-reminders"

@@ -12,8 +12,10 @@ import {
   createTask,
   deleteTask,
   fetchTasks,
+  getNotificationPrefs,
   replaceAllTasks,
   restoreTasks,
+  setEmailNotificationsEnabled,
   updateTask,
 } from './services/tasksApi';
 import { getTaskDeadlineState, getTodayISO } from './utils/dates';
@@ -65,6 +67,7 @@ export default function App() {
   const [pendingSyncs, setPendingSyncs] = useState(0);
   const [localImportTasks, setLocalImportTasks] = useState(() => readLocalImportTasks());
   const [importingLocal, setImportingLocal] = useState(false);
+  const [emailRemindersEnabled, setEmailRemindersEnabled] = useState(true);
 
   const [viewFilter, setViewFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
@@ -187,6 +190,16 @@ export default function App() {
         }
       });
 
+    getNotificationPrefs(userId)
+      .then((prefs) => {
+        if (!cancelled) {
+          setEmailRemindersEnabled(prefs.emailEnabled);
+        }
+      })
+      .catch(() => {
+        // Keep default true if prefs cannot be read yet.
+      });
+
     return () => {
       cancelled = true;
     };
@@ -241,6 +254,29 @@ export default function App() {
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
+
+  const handleToggleEmailReminders = useCallback(() => {
+    if (!userId) return;
+    const previous = emailRemindersEnabled;
+    const next = !previous;
+    setEmailRemindersEnabled(next);
+
+    runSync(() => setEmailNotificationsEnabled(userId, next))
+      .then(() => {
+        showToast({
+          message: next
+            ? 'Daily email reminders enabled (8:00 AM).'
+            : 'Daily email reminders paused.',
+        });
+      })
+      .catch((err) => {
+        setEmailRemindersEnabled(previous);
+        showToast({
+          message: err?.message || 'Could not update email reminder setting.',
+          variant: 'error',
+        });
+      });
+  }, [userId, emailRemindersEnabled, runSync, showToast]);
 
   const handleSignIn = useCallback(async (email, password) => {
     if (!supabase) return { error: new Error('Supabase is not configured.') };
@@ -313,7 +349,13 @@ export default function App() {
         handleCloseModal();
         showToast({ message: `Updated "${payload.title}"` });
 
-        runSync(() => updateTask(payload.id, patch))
+        const apiPatch = {
+          ...patch,
+          resetStartNotification: payload.startDate !== previousTask.startDate,
+          resetOverdueNotification: payload.endDate !== previousTask.endDate,
+        };
+
+        runSync(() => updateTask(payload.id, apiPatch))
           .then((saved) => {
             setTasks((prev) => prev.map((task) => (task.id === saved.id ? saved : task)));
           })
@@ -648,6 +690,8 @@ export default function App() {
         onImportFile={handleImportFile}
         userEmail={session.user.email}
         syncing={syncing}
+        emailRemindersEnabled={emailRemindersEnabled}
+        onToggleEmailReminders={handleToggleEmailReminders}
         onSignOut={handleSignOut}
       />
 

@@ -301,3 +301,9 @@
     right: 0.85rem;
   }
 }
+
+.btn-icon.is-reminders-on {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: var(--accent-soft);
+}

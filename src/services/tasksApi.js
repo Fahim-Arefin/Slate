@@ -85,6 +85,13 @@ function toUpdatePatch(patch) {
   if ('status' in patch) {
     updates.status = patch.status;
   }
+  if (patch.resetStartNotification) {
+    updates.start_notified_at = null;
+  }
+  if (patch.resetOverdueNotification) {
+    updates.overdue_notified_at = null;
+    updates.overdue_notified_status = null;
+  }
 
   return updates;
 }
@@ -178,4 +185,41 @@ export async function replaceAllTasks(userId, tasks) {
 
   if (insertError) throw insertError;
   return (data || []).map(fromRow);
+}
+
+export async function getNotificationPrefs(userId) {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('user_notification_prefs')
+    .select('email_enabled, timezone')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error) throw error;
+  return {
+    emailEnabled: data ? data.email_enabled : true,
+    timezone: data?.timezone || 'Asia/Dhaka',
+  };
+}
+
+export async function setEmailNotificationsEnabled(userId, emailEnabled) {
+  const client = requireClient();
+  const { data, error } = await client
+    .from('user_notification_prefs')
+    .upsert(
+      {
+        user_id: userId,
+        email_enabled: Boolean(emailEnabled),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' },
+    )
+    .select('email_enabled, timezone')
+    .single();
+
+  if (error) throw error;
+  return {
+    emailEnabled: data.email_enabled,
+    timezone: data.timezone,
+  };
 }
