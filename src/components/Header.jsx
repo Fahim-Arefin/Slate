@@ -1,0 +1,81 @@
+import { useRef } from 'react';
+import { Download, Moon, Plus, Sun, Upload } from 'lucide-react';
+
+export default function Header({ theme, onToggleTheme, onNewTask, onExport, onImportFile }) {
+  const fileInputRef = useRef(null);
+
+  const handleImportClick = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleFileChange = (event) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      onImportFile(file);
+    }
+    event.target.value = '';
+  };
+
+  const isDark = theme === 'dark';
+
+  return (
+    <header className="app-header">
+      <div className="brand">
+        <span className="brand-mark" aria-hidden="true">
+          <span className="brand-mark-bar" />
+          <span className="brand-mark-bar" />
+          <span className="brand-mark-bar" />
+        </span>
+        <div className="brand-text">
+          <span className="brand-title">Slate</span>
+          <span className="brand-subtitle">Personal Task Board</span>
+        </div>
+      </div>
+
+      <div className="header-actions">
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={onExport}
+          title="Export tasks as JSON"
+        >
+          <Download size={16} aria-hidden="true" />
+          <span className="btn-label">Export</span>
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={handleImportClick}
+          title="Import tasks from JSON"
+        >
+          <Upload size={16} aria-hidden="true" />
+          <span className="btn-label">Import</span>
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="visually-hidden"
+          aria-label="Import tasks JSON file"
+          onChange={handleFileChange}
+        />
+
+        <button
+          type="button"
+          className="btn btn-icon"
+          onClick={onToggleTheme}
+          aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+          title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+        >
+          {isDark ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
+        </button>
+
+        <button type="button" className="btn btn-primary" onClick={onNewTask}>
+          <Plus size={17} aria-hidden="true" />
+          <span>New Task</span>
+        </button>
+      </div>
+    </header>
+  );
+}
