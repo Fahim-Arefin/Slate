@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Bell, BellOff, Cloud, Download, LogOut, Moon, Plus, Sun, Upload } from 'lucide-react';
+import { Bell, BellOff, Cloud, Download, LogOut, Moon, Plus, Sun, Upload, Users } from 'lucide-react';
 import '../styles/auth.css';
 
 export default function Header({
@@ -10,6 +10,8 @@ export default function Header({
   onImportFile,
   userEmail,
   syncing = false,
+  collaboratorCount = 0,
+  onOpenCollaborators,
   emailRemindersEnabled = true,
   onToggleEmailReminders,
   onSignOut,
@@ -54,6 +56,21 @@ export default function Header({
             <span className="user-pill-email">{userEmail}</span>
             <span className="sync-dot" aria-hidden="true" />
           </div>
+        )}
+
+        {userEmail && onOpenCollaborators && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={onOpenCollaborators}
+            title="Manage collaborators"
+          >
+            <Users size={16} aria-hidden="true" />
+            <span className="btn-label">Collaborators</span>
+            {collaboratorCount > 0 && (
+              <span className="header-count-pill">{collaboratorCount}</span>
+            )}
+          </button>
         )}
 
         <button

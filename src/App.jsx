@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import AuthScreen from './components/AuthScreen';
+import CollaboratorsModal from './components/CollaboratorsModal';
 import Header from './components/Header';
 import KanbanBoard from './components/KanbanBoard';
 import Sidebar from './components/Sidebar';
@@ -8,11 +9,17 @@ import UndoToast from './components/UndoToast';
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
+  addCollaborator,
+  deleteCollaborator,
+  fetchCollaborators,
+} from './services/collaboratorsApi';
+import {
   clearDoneTasks,
   createTask,
   deleteTask,
   fetchTasks,
   getNotificationPrefs,
+  notifyTaskAssigned,
   replaceAllTasks,
   restoreTasks,
   setEmailNotificationsEnabled,
@@ -68,9 +75,12 @@ export default function App() {
   const [localImportTasks, setLocalImportTasks] = useState(() => readLocalImportTasks());
   const [importingLocal, setImportingLocal] = useState(false);
   const [emailRemindersEnabled, setEmailRemindersEnabled] = useState(true);
+  const [collaborators, setCollaborators] = useState([]);
+  const [isCollaboratorsOpen, setIsCollaboratorsOpen] = useState(false);
 
   const [viewFilter, setViewFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
+  const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('smart');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -163,6 +173,7 @@ export default function App() {
   useEffect(() => {
     if (!userId) {
       setTasks([]);
+      setCollaborators([]);
       setTasksLoading(false);
       return undefined;
     }
@@ -200,6 +211,16 @@ export default function App() {
         // Keep default true if prefs cannot be read yet.
       });
 
+    fetchCollaborators()
+      .then((list) => {
+        if (!cancelled) {
+          setCollaborators(list);
+        }
+      })
+      .catch(() => {
+        // Non-blocking if collaborators list fails to load.
+      });
+
     return () => {
       cancelled = true;
     };
@@ -230,6 +251,7 @@ export default function App() {
 
   const filteredTasks = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLowerCase();
+    const myEmail = (session?.user?.email || '').trim().toLowerCase();
     return tasks.filter((task) => {
       if (priorityFilter !== 'all' && task.priority !== priorityFilter) {
         return false;
@@ -240,6 +262,16 @@ export default function App() {
       if (viewFilter === 'due_today' && getTaskDeadlineState(task, todayISO) !== 'due_today') {
         return false;
       }
+      if (assigneeFilter !== 'all') {
+        const taskAssignee = (task.assigneeEmail || '').trim().toLowerCase();
+        if (assigneeFilter === 'me') {
+          if (taskAssignee || (task.userId && task.userId !== userId)) return false;
+        } else if (assigneeFilter === 'assigned_to_me') {
+          if (!myEmail || taskAssignee !== myEmail) return false;
+        } else if (taskAssignee !== assigneeFilter.toLowerCase()) {
+          return false;
+        }
+      }
       if (normalizedQuery) {
         const inTitle = (task.title || '').toLowerCase().includes(normalizedQuery);
         const inNotes = (task.notes || '').toLowerCase().includes(normalizedQuery);
@@ -249,7 +281,7 @@ export default function App() {
       }
       return true;
     });
-  }, [tasks, priorityFilter, viewFilter, searchQuery, todayISO]);
+  }, [tasks, priorityFilter, viewFilter, assigneeFilter, searchQuery, todayISO, session, userId]);
 
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
@@ -302,10 +334,36 @@ export default function App() {
     if (!supabase) return;
     await supabase.auth.signOut();
     setTasks([]);
+    setCollaborators([]);
     setIsModalOpen(false);
+    setIsCollaboratorsOpen(false);
     setEditingTask(null);
     setToast(null);
   }, []);
+
+  const handleAddCollaborator = useCallback(
+    async ({ name, email }) => {
+      if (!userId) return;
+      const created = await runSync(() => addCollaborator(userId, { name, email }));
+      setCollaborators((prev) =>
+        [...prev, created].sort((a, b) => a.name.localeCompare(b.name)),
+      );
+      showToast({ message: `Added collaborator ${created.name}` });
+    },
+    [userId, runSync, showToast],
+  );
+
+  const handleRemoveCollaborator = useCallback(
+    async (collab) => {
+      await runSync(() => deleteCollaborator(collab.id));
+      setCollaborators((prev) => prev.filter((item) => item.id !== collab.id));
+      if (assigneeFilter.toLowerCase() === collab.email.toLowerCase()) {
+        setAssigneeFilter('all');
+      }
+      showToast({ message: `Removed collaborator ${collab.name}` });
+    },
+    [assigneeFilter, runSync, showToast],
+  );
 
   const handleOpenNewTask = useCallback((status = 'todo') => {
     setEditingTask(null);
@@ -340,8 +398,15 @@ export default function App() {
           endDate: payload.endDate,
           priority: payload.priority,
           status: payload.status,
+          assigneeName: payload.assigneeName || '',
+          assigneeEmail: payload.assigneeEmail || '',
           updatedAt: now,
         };
+
+        const prevAssignee = (previousTask.assigneeEmail || '').trim().toLowerCase();
+        const nextAssignee = (payload.assigneeEmail || '').trim().toLowerCase();
+        const isOwner = !previousTask.userId || previousTask.userId === userId;
+        const assignmentChanged = isOwner && Boolean(nextAssignee) && nextAssignee !== prevAssignee;
 
         setTasks((prev) =>
           prev.map((task) => (task.id === payload.id ? { ...task, ...patch } : task)),
@@ -351,13 +416,28 @@ export default function App() {
 
         const apiPatch = {
           ...patch,
-          resetStartNotification: payload.startDate !== previousTask.startDate,
-          resetOverdueNotification: payload.endDate !== previousTask.endDate,
+          resetStartNotification:
+            payload.startDate !== previousTask.startDate || assignmentChanged,
+          resetOverdueNotification:
+            payload.endDate !== previousTask.endDate || assignmentChanged,
         };
 
         runSync(() => updateTask(payload.id, apiPatch))
           .then((saved) => {
             setTasks((prev) => prev.map((task) => (task.id === saved.id ? saved : task)));
+            if (assignmentChanged) {
+              notifyTaskAssigned(saved.id)
+                .then(() => {
+                  showToast({
+                    message: `Assigned "${saved.title}" to ${saved.assigneeName || saved.assigneeEmail} (email sent)`,
+                  });
+                })
+                .catch(() => {
+                  showToast({
+                    message: `Assigned "${saved.title}" to ${saved.assigneeName || saved.assigneeEmail} (email pending provider activation)`,
+                  });
+                });
+            }
           })
           .catch((err) => {
             setTasks((prev) =>
@@ -371,15 +451,20 @@ export default function App() {
       } else {
         const newTask = {
           id: createTaskId(),
+          userId,
           title: payload.title,
           notes: payload.notes,
           startDate: payload.startDate,
           endDate: payload.endDate,
           priority: payload.priority,
           status: payload.status,
+          assigneeName: payload.assigneeName || '',
+          assigneeEmail: payload.assigneeEmail || '',
           createdAt: now,
           updatedAt: now,
         };
+
+        const hasAssignee = Boolean(newTask.assigneeEmail);
 
         setTasks((prev) => [newTask, ...prev]);
         handleCloseModal();
@@ -388,6 +473,19 @@ export default function App() {
         runSync(() => createTask(userId, newTask))
           .then((saved) => {
             setTasks((prev) => prev.map((task) => (task.id === newTask.id ? saved : task)));
+            if (hasAssignee) {
+              notifyTaskAssigned(saved.id)
+                .then(() => {
+                  showToast({
+                    message: `Assigned "${saved.title}" to ${saved.assigneeName || saved.assigneeEmail} (email sent)`,
+                  });
+                })
+                .catch(() => {
+                  showToast({
+                    message: `Assigned "${saved.title}" to ${saved.assigneeName || saved.assigneeEmail} (email pending provider activation)`,
+                  });
+                });
+            }
           })
           .catch((err) => {
             setTasks((prev) => prev.filter((task) => task.id !== newTask.id));
@@ -621,6 +719,7 @@ export default function App() {
   const handleResetFilters = useCallback(() => {
     setViewFilter('all');
     setPriorityFilter('all');
+    setAssigneeFilter('all');
     setSearchQuery('');
   }, []);
 
@@ -637,7 +736,7 @@ export default function App() {
   }, []);
 
   useKeyboardShortcuts({
-    isModalOpen: isModalOpen || !session,
+    isModalOpen: isModalOpen || isCollaboratorsOpen || !session,
     onNewTask: handleShortcutNewTask,
     onFocusSearch: handleFocusSearch,
     onClearSearch: handleClearSearch,
@@ -690,6 +789,8 @@ export default function App() {
         onImportFile={handleImportFile}
         userEmail={session.user.email}
         syncing={syncing}
+        collaboratorCount={collaborators.length}
+        onOpenCollaborators={() => setIsCollaboratorsOpen(true)}
         emailRemindersEnabled={emailRemindersEnabled}
         onToggleEmailReminders={handleToggleEmailReminders}
         onSignOut={handleSignOut}
@@ -727,13 +828,17 @@ export default function App() {
           stats={stats}
           viewFilter={viewFilter}
           priorityFilter={priorityFilter}
+          assigneeFilter={assigneeFilter}
+          collaborators={collaborators}
           onChangeViewFilter={setViewFilter}
           onChangePriorityFilter={setPriorityFilter}
+          onChangeAssigneeFilter={setAssigneeFilter}
           onResetFilters={handleResetFilters}
         />
 
         <KanbanBoard
           tasks={filteredTasks}
+          currentUserId={userId}
           todayISO={todayISO}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
@@ -754,13 +859,24 @@ export default function App() {
         isOpen={isModalOpen}
         editingTask={editingTask}
         defaultStatus={defaultStatus}
+        collaborators={collaborators}
+        canEditAssignee={!editingTask || !editingTask.userId || editingTask.userId === userId}
         onClose={handleCloseModal}
         onSave={handleSaveTask}
       />
 
+      <CollaboratorsModal
+        isOpen={isCollaboratorsOpen}
+        collaborators={collaborators}
+        currentUserEmail={session.user.email}
+        onClose={() => setIsCollaboratorsOpen(false)}
+        onAdd={handleAddCollaborator}
+        onRemove={handleRemoveCollaborator}
+      />
+
       <UndoToast
         toast={toast}
-        suppressed={isModalOpen}
+        suppressed={isModalOpen || isCollaboratorsOpen}
         onUndo={() => {
           toast?.onUndo?.();
           dismissToast();

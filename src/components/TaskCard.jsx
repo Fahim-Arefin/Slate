@@ -1,4 +1,4 @@
-import { AlertCircle, Calendar, Clock, FileText, Pencil, Trash2 } from 'lucide-react';
+import { AlertCircle, Calendar, Clock, FileText, Pencil, Trash2, User } from 'lucide-react';
 import { formatShortDate, getTaskDeadlineState } from '../utils/dates';
 
 const PRIORITY_LABELS = {
@@ -15,6 +15,7 @@ const STATUS_OPTIONS = [
 
 export default function TaskCard({
   task,
+  currentUserId,
   todayISO,
   isDragging,
   onDragStart,
@@ -23,6 +24,8 @@ export default function TaskCard({
   onDelete,
   onStatusChange,
 }) {
+  const isOwner = !currentUserId || !task.userId || task.userId === currentUserId;
+  const assigneeDisplay = task.assigneeName || task.assigneeEmail;
   const deadlineState = getTaskDeadlineState(task, todayISO);
   const hasNotes = Boolean(task.notes && task.notes.trim());
   const startLabel = formatShortDate(task.startDate, todayISO);
@@ -73,6 +76,20 @@ export default function TaskCard({
               Due Today
             </span>
           )}
+
+          {assigneeDisplay && (
+            <span
+              className={`badge ${isOwner ? 'badge-assignee' : 'badge-shared'}`}
+              title={
+                isOwner
+                  ? `Assigned to ${assigneeDisplay} (${task.assigneeEmail})`
+                  : 'Shared with you'
+              }
+            >
+              <User size={11} aria-hidden="true" />
+              <span>{isOwner ? assigneeDisplay : 'Assigned to you'}</span>
+            </span>
+          )}
         </div>
 
         <div className="task-card-actions">
@@ -85,15 +102,17 @@ export default function TaskCard({
           >
             <Pencil size={14} aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            className="card-icon-btn card-icon-btn--danger"
-            onClick={() => onDelete(task.id)}
-            aria-label={`Delete "${task.title}"`}
-            title="Delete task"
-          >
-            <Trash2 size={14} aria-hidden="true" />
-          </button>
+          {isOwner && (
+            <button
+              type="button"
+              className="card-icon-btn card-icon-btn--danger"
+              onClick={() => onDelete(task.id)}
+              aria-label={`Delete "${task.title}"`}
+              title="Delete task"
+            >
+              <Trash2 size={14} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
 

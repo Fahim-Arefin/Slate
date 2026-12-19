@@ -32,12 +32,15 @@ function toDbDate(value) {
 function fromRow(row) {
   return {
     id: row.id,
+    userId: row.user_id,
     title: row.title,
     notes: row.notes ?? '',
     startDate: row.start_date ?? '',
     endDate: row.end_date ?? '',
     priority: row.priority ?? 'medium',
     status: row.status ?? 'todo',
+    assigneeName: row.assignee_name ?? '',
+    assigneeEmail: row.assignee_email ?? '',
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -47,6 +50,14 @@ function toInsertRow(userId, task) {
   const now = new Date().toISOString();
   const createdAt = task.createdAt || now;
   const updatedAt = task.updatedAt || createdAt;
+  const assigneeEmail =
+    typeof task.assigneeEmail === 'string' && task.assigneeEmail.trim()
+      ? task.assigneeEmail.trim().toLowerCase()
+      : null;
+  const assigneeName =
+    assigneeEmail && typeof task.assigneeName === 'string' && task.assigneeName.trim()
+      ? task.assigneeName.trim()
+      : null;
 
   return {
     id: isUuid(task.id) ? task.id.trim() : generateUuid(),
@@ -57,6 +68,8 @@ function toInsertRow(userId, task) {
     end_date: toDbDate(task.endDate),
     priority: task.priority || 'medium',
     status: task.status || 'todo',
+    assignee_name: assigneeName,
+    assignee_email: assigneeEmail,
     created_at: createdAt,
     updated_at: updatedAt,
   };
@@ -84,6 +97,17 @@ function toUpdatePatch(patch) {
   }
   if ('status' in patch) {
     updates.status = patch.status;
+  }
+  if ('assigneeEmail' in patch) {
+    const cleanEmail =
+      typeof patch.assigneeEmail === 'string' && patch.assigneeEmail.trim()
+        ? patch.assigneeEmail.trim().toLowerCase()
+        : null;
+    updates.assignee_email = cleanEmail;
+    updates.assignee_name =
+      cleanEmail && typeof patch.assigneeName === 'string' && patch.assigneeName.trim()
+        ? patch.assigneeName.trim()
+        : null;
   }
   if (patch.resetStartNotification) {
     updates.start_notified_at = null;
@@ -222,4 +246,15 @@ export async function setEmailNotificationsEnabled(userId, emailEnabled) {
     emailEnabled: data.email_enabled,
     timezone: data.timezone,
   };
+}
+
+export async function notifyTaskAssigned(taskId) {
+  const client = requireClient();
+  const { data, error } = await client.functions.invoke('notify-task-assigned', {
+    body: { taskId },
+  });
+  if (error) {
+    throw error;
+  }
+  return data;
 }

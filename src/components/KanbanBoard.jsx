@@ -12,6 +12,7 @@ const COLUMNS = [
 
 export default function KanbanBoard({
   tasks,
+  currentUserId,
   todayISO,
   searchQuery = '',
   onSearchChange,
@@ -140,6 +141,7 @@ export default function KanbanBoard({
                     <TaskCard
                       key={task.id}
                       task={task}
+                      currentUserId={currentUserId}
                       todayISO={todayISO}
                       isDragging={draggingId === task.id}
                       onDragStart={handleDragStart}

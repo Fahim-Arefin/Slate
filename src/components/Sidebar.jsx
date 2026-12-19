@@ -18,11 +18,15 @@ export default function Sidebar({
   stats,
   viewFilter,
   priorityFilter,
+  assigneeFilter = 'all',
+  collaborators = [],
   onChangeViewFilter,
   onChangePriorityFilter,
+  onChangeAssigneeFilter,
   onResetFilters,
 }) {
-  const hasActiveFilter = viewFilter !== 'all' || priorityFilter !== 'all';
+  const hasActiveFilter =
+    viewFilter !== 'all' || priorityFilter !== 'all' || assigneeFilter !== 'all';
 
   return (
     <aside className="sidebar" aria-label="Board summary and filters">
@@ -101,6 +105,27 @@ export default function Sidebar({
           })}
         </div>
       </section>
+
+      {onChangeAssigneeFilter && (
+        <section className="sidebar-section" aria-label="Assignee filter">
+          <h2 className="sidebar-heading">Assignee</h2>
+          <select
+            className="sidebar-select"
+            aria-label="Filter by assignee"
+            value={assigneeFilter}
+            onChange={(event) => onChangeAssigneeFilter(event.target.value)}
+          >
+            <option value="all">Everyone</option>
+            <option value="me">My Tasks (Unassigned)</option>
+            <option value="assigned_to_me">Assigned to Me</option>
+            {collaborators.map((collab) => (
+              <option key={collab.id} value={collab.email}>
+                {collab.name}
+              </option>
+            ))}
+          </select>
+        </section>
+      )}
 
       {hasActiveFilter && (
         <button type="button" className="reset-filters-btn" onClick={onResetFilters}>

@@ -8,6 +8,8 @@ interface TaskRow {
   id: string;
   user_id: string;
   assignee_id: string | null;
+  assignee_name: string | null;
+  assignee_email: string | null;
   title: string;
   notes: string;
   start_date: string | null;
@@ -258,7 +260,7 @@ Deno.serve(async (req: Request) => {
     supabase
       .from("tasks")
       .select(
-        "id, user_id, assignee_id, title, notes, start_date, end_date, priority, status, created_at, start_notified_at, overdue_notified_at, overdue_notified_status",
+        "id, user_id, assignee_id, assignee_name, assignee_email, title, notes, start_date, end_date, priority, status, created_at, start_notified_at, overdue_notified_at, overdue_notified_status",
       )
       .neq("status", "done"),
     supabase.from("user_notification_prefs").select("user_id, email_enabled, timezone"),
@@ -285,20 +287,39 @@ Deno.serve(async (req: Request) => {
 
   const now = new Date();
   const nowISO = now.toISOString();
-  const userBuckets = new Map<string, { todayISO: string; buckets: DigestBuckets }>();
+  const ownerEmailCache = new Map<string, string | null>();
+  const recipientBuckets = new Map<
+    string,
+    { recipientEmail: string; todayISO: string; buckets: DigestBuckets }
+  >();
+
+  async function resolveOwnerEmail(ownerId: string): Promise<string | null> {
+    if (ownerEmailCache.has(ownerId)) {
+      return ownerEmailCache.get(ownerId) ?? null;
+    }
+    const { data, error } = await supabase.auth.admin.getUserById(ownerId);
+    const email = !error && data?.user?.email ? data.user.email.trim().toLowerCase() : null;
+    ownerEmailCache.set(ownerId, email);
+    return email;
+  }
 
   for (const task of (tasks || []) as TaskRow[]) {
-    const recipientId = task.assignee_id || task.user_id;
-    const pref = prefsMap.get(recipientId);
-    if (pref && pref.email_enabled === false) continue;
+    const ownerPref = prefsMap.get(task.assignee_id || task.user_id);
+    // Respect owner's pause toggle for their own unassigned tasks
+    if (!task.assignee_email && ownerPref && ownerPref.email_enabled === false) continue;
 
-    const tz = pref?.timezone || DEFAULT_TIMEZONE;
+    const collaboratorEmail = task.assignee_email?.trim().toLowerCase() || null;
+    const recipientEmail = collaboratorEmail || (await resolveOwnerEmail(task.user_id));
+    if (!recipientEmail) continue;
+
+    const tz = ownerPref?.timezone || DEFAULT_TIMEZONE;
     const todayISO = formatDateInTimezone(now, tz);
     const createdISO = formatDateInTimezone(new Date(task.created_at), tz);
 
-    let entry = userBuckets.get(recipientId);
+    let entry = recipientBuckets.get(recipientEmail);
     if (!entry) {
       entry = {
+        recipientEmail,
         todayISO,
         buckets: {
           startingToday: [],
@@ -306,7 +327,7 @@ Deno.serve(async (req: Request) => {
           overdueInProgress: [],
         },
       };
-      userBuckets.set(recipientId, entry);
+      recipientBuckets.set(recipientEmail, entry);
     }
 
     const isOverdue = Boolean(task.end_date && task.end_date < todayISO);
@@ -337,7 +358,7 @@ Deno.serve(async (req: Request) => {
   let skipped = 0;
   const errors: string[] = [];
 
-  for (const [recipientId, { todayISO, buckets }] of userBuckets.entries()) {
+  for (const { recipientEmail, todayISO, buckets } of recipientBuckets.values()) {
     const totalForUser =
       buckets.startingToday.length +
       buckets.overdueNotStarted.length +
@@ -345,14 +366,6 @@ Deno.serve(async (req: Request) => {
 
     if (totalForUser === 0) {
       skipped += 1;
-      continue;
-    }
-
-    const { data: userData, error: userError } = await supabase.auth.admin.getUserById(recipientId);
-    const recipientEmail = userData?.user?.email;
-
-    if (userError || !recipientEmail) {
-      errors.push(`User ${recipientId}: ${userError?.message || "no email found"}`);
       continue;
     }
 

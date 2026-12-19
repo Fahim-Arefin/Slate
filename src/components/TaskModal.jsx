@@ -11,6 +11,7 @@ function createInitialForm(editingTask, defaultStatus) {
       endDate: editingTask.endDate || '',
       priority: editingTask.priority || 'medium',
       status: editingTask.status || 'todo',
+      assigneeEmail: editingTask.assigneeEmail || '',
     };
   }
   return {
@@ -20,10 +21,19 @@ function createInitialForm(editingTask, defaultStatus) {
     endDate: '',
     priority: 'medium',
     status: defaultStatus || 'todo',
+    assigneeEmail: '',
   };
 }
 
-export default function TaskModal({ isOpen, editingTask, defaultStatus, onClose, onSave }) {
+export default function TaskModal({
+  isOpen,
+  editingTask,
+  defaultStatus,
+  collaborators = [],
+  canEditAssignee = true,
+  onClose,
+  onSave,
+}) {
   const dialogRef = useRef(null);
   const titleId = useId();
   const titleInputId = useId();
@@ -32,6 +42,7 @@ export default function TaskModal({ isOpen, editingTask, defaultStatus, onClose,
   const endDateId = useId();
   const priorityId = useId();
   const statusId = useId();
+  const assigneeId = useId();
   const errorId = useId();
 
   const [form, setForm] = useState(() => createInitialForm(editingTask, defaultStatus));
@@ -110,6 +121,14 @@ export default function TaskModal({ isOpen, editingTask, defaultStatus, onClose,
       return;
     }
 
+    const selectedCollab = collaborators.find(
+      (c) => c.email.toLowerCase() === form.assigneeEmail.trim().toLowerCase(),
+    );
+    const assigneeEmail = form.assigneeEmail.trim().toLowerCase();
+    const assigneeName = assigneeEmail
+      ? selectedCollab?.name || editingTask?.assigneeName || assigneeEmail
+      : '';
+
     onSave({
       id: editingTask?.id,
       title: trimmedTitle,
@@ -118,6 +137,8 @@ export default function TaskModal({ isOpen, editingTask, defaultStatus, onClose,
       endDate: form.endDate,
       priority: form.priority,
       status: form.status,
+      assigneeName,
+      assigneeEmail,
     });
   };
 
@@ -237,6 +258,34 @@ export default function TaskModal({ isOpen, editingTask, defaultStatus, onClose,
                 <option value="done">Done</option>
               </select>
             </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor={assigneeId} className="field-label">
+              Assign To <span className="optional-mark">(optional)</span>
+            </label>
+            <select
+              id={assigneeId}
+              className="field-select"
+              value={form.assigneeEmail}
+              onChange={handleChange('assigneeEmail')}
+              disabled={!canEditAssignee}
+            >
+              <option value="">Unassigned (Me)</option>
+              {collaborators.map((collab) => (
+                <option key={collab.id} value={collab.email}>
+                  {collab.name} ({collab.email})
+                </option>
+              ))}
+              {form.assigneeEmail &&
+                !collaborators.some(
+                  (c) => c.email.toLowerCase() === form.assigneeEmail.toLowerCase(),
+                ) && (
+                  <option value={form.assigneeEmail}>
+                    {editingTask?.assigneeName || form.assigneeEmail} ({form.assigneeEmail})
+                  </option>
+                )}
+            </select>
           </div>
 
           {error && (
