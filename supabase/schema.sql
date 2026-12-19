@@ -1,5 +1,5 @@
 -- Slate v3: Supabase schema for cloud-synced tasks
--- Run this script in the Supabase SQL Editor for your project.
+-- Applied via Supabase migration `create_tasks_table_with_rls`.
 
 create table if not exists public.tasks (
   id uuid primary key default gen_random_uuid(),
@@ -23,23 +23,27 @@ drop policy if exists "Users can view their own tasks" on public.tasks;
 create policy "Users can view their own tasks"
   on public.tasks
   for select
-  using (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id);
 
 drop policy if exists "Users can insert their own tasks" on public.tasks;
 create policy "Users can insert their own tasks"
   on public.tasks
   for insert
-  with check (auth.uid() = user_id);
+  to authenticated
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Users can update their own tasks" on public.tasks;
 create policy "Users can update their own tasks"
   on public.tasks
   for update
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "Users can delete their own tasks" on public.tasks;
 create policy "Users can delete their own tasks"
   on public.tasks
   for delete
-  using (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id);
