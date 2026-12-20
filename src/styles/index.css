@@ -1661,3 +1661,358 @@ dialog::backdrop {
   font-size: 0.8rem;
   color: var(--text-secondary);
 }
+
+
+/* ==========================================================================
+   v8 Upgrades: Confirm Modal, Stacked Toasts, Smooth DnD, Resizable Sidebar,
+   Mobile Drawer, Polished Done Cards, & Highlighted Filter Reset
+   ========================================================================== */
+
+/* 1, 5, 7, 10: Custom Confirmation Modal */
+.confirm-modal {
+  max-width: 430px;
+}
+
+.confirm-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.confirm-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.confirm-icon-wrap--danger {
+  background: var(--overdue-badge-bg);
+  color: var(--overdue-text);
+}
+
+.confirm-icon-wrap--default {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.confirm-modal-message {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.btn-danger {
+  background: light-dark(#dc2626, #ef4444);
+  border: 1px solid light-dark(#b91c1c, #dc2626);
+  color: #ffffff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: light-dark(#b91c1c, #dc2626);
+}
+
+/* 10: Stacked Toast Queue */
+.toast-stack[popover] {
+  position: fixed;
+  inset: auto 1.25rem 1.25rem auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  display: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+  max-width: min(420px, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.toast-stack[popover]:is(:popover-open, .\:popover-open),
+.toast-stack.is-visible {
+  display: flex;
+}
+
+.toast-stack-item {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: max-content;
+  max-width: 100%;
+  padding: 0.7rem 0.95rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: 0.85rem;
+  animation: slate-toast-in 160ms ease-out;
+}
+
+.toast-stack-item.toast--error {
+  border-color: var(--overdue-border);
+  background: var(--overdue-bg);
+  color: var(--overdue-text);
+}
+
+@keyframes slate-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 2: Smooth DnD Insertion Indicators */
+.task-card {
+  position: relative;
+  transition: transform 140ms ease, box-shadow 140ms ease, opacity 140ms ease,
+    border-color 140ms ease, background-color 140ms ease;
+}
+
+.task-card.is-dragging {
+  opacity: 0.42;
+  transform: scale(0.985);
+}
+
+.task-card.is-drop-before::before,
+.task-card.is-drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent-solid);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.task-card.is-drop-before::before {
+  top: -6px;
+}
+
+.task-card.is-drop-after::after {
+  bottom: -6px;
+}
+
+/* 6: Polished "Done" Card State (clean, legible, no harsh strikethrough) */
+.badge-completed {
+  background: color-mix(in srgb, var(--done-dot) 18%, transparent);
+  color: var(--done-text);
+  border: 1px solid color-mix(in srgb, var(--done-dot) 35%, transparent);
+}
+
+.task-card.card--done {
+  opacity: 1;
+  border-left: 3px solid var(--done-dot);
+  background: color-mix(in srgb, var(--surface-card) 92%, var(--done-dot) 8%);
+  border-color: color-mix(in srgb, var(--done-dot) 28%, var(--border));
+}
+
+.task-card.card--done:hover {
+  background: color-mix(in srgb, var(--surface-card-hover) 90%, var(--done-dot) 10%);
+}
+
+.task-card.card--done .task-title {
+  text-decoration: none;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.task-card.card--done .task-dates {
+  opacity: 0.78;
+}
+
+.card-complete-btn.is-done {
+  background: var(--done-dot);
+  border-color: var(--done-dot);
+  color: #06281c;
+}
+
+.card-complete-btn.is-done:hover {
+  background: color-mix(in srgb, var(--done-dot) 85%, #ffffff);
+  color: #06281c;
+}
+
+/* 4: Resizable Desktop Sidebar + Fluid Container Queries + Mobile Drawer */
+body.is-resizing-sidebar {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+.sidebar {
+  position: relative;
+  width: var(--sidebar-width, 270px);
+  flex: 0 0 var(--sidebar-width, 270px);
+  container-type: inline-size;
+}
+
+@container (min-width: 340px) {
+  .stats-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 15;
+}
+
+.sidebar-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+
+.sidebar-resize-handle:hover::after,
+body.is-resizing-sidebar .sidebar-resize-handle::after {
+  background: var(--accent);
+}
+
+.mobile-sidebar-toggle,
+.sidebar-mobile-header,
+.sidebar-mobile-backdrop {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .mobile-sidebar-toggle {
+    display: inline-flex;
+  }
+
+  .sidebar-resize-handle {
+    display: none;
+  }
+
+  .sidebar-mobile-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(2px);
+  }
+
+  .sidebar-mobile-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 0.65rem;
+    margin-bottom: 0.25rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sidebar-mobile-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 50;
+    width: min(320px, 86vw) !important;
+    max-width: 86vw;
+    flex: none !important;
+    height: 100vh;
+    overflow-y: auto;
+    border-right: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+    transform: translateX(-105%);
+    transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sidebar.is-mobile-open {
+    transform: translateX(0);
+  }
+}
+
+/* 8: Flexible Filter Reset + Highlighted Manual Reset Button */
+.filter-reset-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.reset-filters-btn--highlighted {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 600;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.reset-filters-btn--highlighted:hover {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  border-color: var(--accent);
+}
+
+.reset-filters-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: var(--accent-solid);
+  color: #ffffff;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.auto-reset-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  line-height: 1.3;
+}
+
+.auto-reset-toggle:hover {
+  color: var(--text-secondary);
+}
+
+.auto-reset-toggle input[type="checkbox"] {
+  accent-color: var(--accent-solid);
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  cursor: pointer;
+}

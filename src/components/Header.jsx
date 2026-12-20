@@ -1,5 +1,17 @@
 import { useRef } from 'react';
-import { Bell, BellOff, Cloud, Download, LogOut, Moon, Plus, Sun, Upload, Users } from 'lucide-react';
+import {
+  Bell,
+  BellOff,
+  Cloud,
+  Download,
+  LogOut,
+  Menu,
+  Moon,
+  Plus,
+  Sun,
+  Upload,
+  Users,
+} from 'lucide-react';
 import '../styles/auth.css';
 
 export default function Header({
@@ -17,6 +29,7 @@ export default function Header({
   onToggleEmailReminders,
   onSignOut,
   isViewingCollabProject = false,
+  onToggleMobileSidebar,
 }) {
   const fileInputRef = useRef(null);
 
@@ -37,6 +50,17 @@ export default function Header({
   return (
     <header className="app-header">
       <div className="brand">
+        {onToggleMobileSidebar && (
+          <button
+            type="button"
+            className="btn btn-icon mobile-sidebar-toggle"
+            onClick={onToggleMobileSidebar}
+            aria-label="Open projects and filters menu"
+            title="Projects & Filters"
+          >
+            <Menu size={18} aria-hidden="true" />
+          </button>
+        )}
         <span className="brand-mark" aria-hidden="true">
           <span className="brand-mark-bar" />
           <span className="brand-mark-bar" />

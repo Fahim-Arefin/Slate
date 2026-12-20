@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Mail, Trash2, UserPlus, Users, X } from 'lucide-react';
+import ConfirmModal from './ConfirmModal';
 import '../styles/collaborators.css';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -23,6 +24,7 @@ export default function CollaboratorsModal({
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [removingId, setRemovingId] = useState(null);
+  const [pendingRemove, setPendingRemove] = useState(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -111,13 +113,17 @@ export default function CollaboratorsModal({
     }
   };
 
-  const handleRemove = async (collab) => {
+  const handleConfirmRemove = async () => {
+    if (!pendingRemove) return;
+    const collab = pendingRemove;
     setRemovingId(collab.id);
     setError('');
     try {
       await onRemove(collab);
+      setPendingRemove(null);
     } catch (err) {
       setError(err?.message || 'Could not remove collaborator.');
+      setPendingRemove(null);
     } finally {
       setRemovingId(null);
     }
@@ -229,7 +235,7 @@ export default function CollaboratorsModal({
                     <button
                       type="button"
                       className="card-icon-btn card-icon-btn--danger"
-                      onClick={() => handleRemove(collab)}
+                      onClick={() => setPendingRemove(collab)}
                       disabled={removingId === collab.id}
                       aria-label={`Remove ${collab.name}`}
                       title={`Remove ${collab.name}`}
@@ -253,6 +259,20 @@ export default function CollaboratorsModal({
           </button>
         </div>
       </div>
+      <ConfirmModal
+        isOpen={Boolean(pendingRemove)}
+        title="Remove Collaborator"
+        message={
+          pendingRemove
+            ? `Remove ${pendingRemove.name} (${pendingRemove.email}) from your collaborators directory? Existing tasks assigned to them will remain untouched.`
+            : ''
+        }
+        confirmLabel="Remove"
+        variant="danger"
+        busy={Boolean(removingId)}
+        onConfirm={handleConfirmRemove}
+        onCancel={() => setPendingRemove(null)}
+      />
     </dialog>
   );
 }

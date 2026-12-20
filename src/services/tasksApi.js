@@ -41,6 +41,7 @@ export function mapTaskRow(row) {
     endDate: row.end_date ?? '',
     priority: row.priority ?? 'medium',
     status: row.status ?? 'todo',
+    position: typeof row.position === 'number' ? row.position : 0,
     assigneeName: row.assignee_name ?? '',
     assigneeEmail: row.assignee_email ?? '',
     createdAt: row.created_at,
@@ -72,6 +73,7 @@ function toInsertRow(userId, task) {
     end_date: toDbDate(task.endDate),
     priority: task.priority || 'medium',
     status: task.status || 'todo',
+    position: typeof task.position === 'number' ? task.position : 0,
     assignee_name: assigneeName,
     assignee_email: assigneeEmail,
     created_at: createdAt,
@@ -105,6 +107,9 @@ function toUpdatePatch(patch) {
   }
   if ('status' in patch) {
     updates.status = patch.status;
+  }
+  if ('position' in patch && typeof patch.position === 'number') {
+    updates.position = patch.position;
   }
   if ('projectId' in patch) {
     updates.project_id = isUuid(patch.projectId) ? patch.projectId.trim() : null;

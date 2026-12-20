@@ -349,3 +349,17 @@
   align-items: center;
   gap: 0.4rem;
 }
+
+
+.auth-resend-row {
+  margin-top: 0.6rem;
+  display: flex;
+  justify-content: center;
+}
+
+.auth-resend-btn {
+  width: 100%;
+  justify-content: center;
+  gap: 0.4rem;
+  border: 1px solid var(--border-strong);
+}

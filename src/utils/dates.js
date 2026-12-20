@@ -72,6 +72,18 @@ const PRIORITY_RANK = {
 export function sortColumnTasks(tasks, status, todayISO = getTodayISO(), sortBy = 'smart') {
   const list = [...tasks];
 
+  if (sortBy === 'manual') {
+    return list.sort((a, b) => {
+      const aPos = typeof a.position === 'number' ? a.position : 0;
+      const bPos = typeof b.position === 'number' ? b.position : 0;
+      if (aPos !== bPos) return aPos - bPos;
+
+      const aCreated = Date.parse(a.createdAt || '') || 0;
+      const bCreated = Date.parse(b.createdAt || '') || 0;
+      return bCreated - aCreated;
+    });
+  }
+
   if (sortBy === 'due_date') {
     return list.sort((a, b) => {
       const aEnd = a.endDate || '9999-12-31';

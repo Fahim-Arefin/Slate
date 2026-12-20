@@ -1,20 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Undo2, X } from 'lucide-react';
 
 const TOAST_DURATION_MS = 5000;
 
-export default function UndoToast({ toast, suppressed, onUndo, onDismiss }) {
-  const toastRef = useRef(null);
+function ToastItem({ toast, onUndo, onDismiss }) {
   const timerRef = useRef(null);
-  const isPausedRef = useRef(false);
-  const [liveMessage, setLiveMessage] = useState('');
-  const toastId = useId();
-
-  useEffect(() => {
-    if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
-      import('@oddbird/popover-polyfill');
-    }
-  }, []);
+  const pausedRef = useRef(false);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -25,53 +16,19 @@ export default function UndoToast({ toast, suppressed, onUndo, onDismiss }) {
 
   const startTimer = useCallback(() => {
     clearTimer();
-    if (!toast || suppressed || isPausedRef.current) return;
+    if (pausedRef.current) return;
     timerRef.current = window.setTimeout(() => {
-      onDismiss();
-    }, TOAST_DURATION_MS);
-  }, [toast, suppressed, clearTimer, onDismiss]);
+      onDismiss(toast.id);
+    }, toast.durationMs || TOAST_DURATION_MS);
+  }, [clearTimer, onDismiss, toast.id, toast.durationMs]);
 
   useEffect(() => {
-    const el = toastRef.current;
-    if (!el) return undefined;
-
-    if (toast && !suppressed) {
-      isPausedRef.current = false;
-      try {
-        if (typeof el.showPopover === 'function' && !el.matches(':popover-open')) {
-          el.showPopover();
-        }
-      } catch {
-        // Fallback if popover API is unavailable before polyfill finishes loading.
-      }
-
-      const announcement = toast.onUndo ? `${toast.message}. Actions available.` : toast.message;
-      if (typeof document !== 'undefined' && typeof document.ariaNotify === 'function') {
-        document.ariaNotify(announcement);
-      } else {
-        setLiveMessage(announcement);
-      }
-
-      startTimer();
-    } else {
-      clearTimer();
-      try {
-        if (typeof el.hidePopover === 'function' && el.matches(':popover-open')) {
-          el.hidePopover();
-        }
-      } catch {
-        // Ignore if already closed.
-      }
-      if (!toast) {
-        setLiveMessage('');
-      }
-    }
-
+    startTimer();
     return clearTimer;
-  }, [toast, suppressed, startTimer, clearTimer]);
+  }, [startTimer, clearTimer]);
 
   const handlePause = () => {
-    isPausedRef.current = true;
+    pausedRef.current = true;
     clearTimer();
   };
 
@@ -79,62 +36,102 @@ export default function UndoToast({ toast, suppressed, onUndo, onDismiss }) {
     if (event.type === 'blur' && event.currentTarget.contains(event.relatedTarget)) {
       return;
     }
-    isPausedRef.current = false;
+    pausedRef.current = false;
     startTimer();
   };
 
-  const handleCloseClick = () => {
-    clearTimer();
-    onDismiss();
-  };
+  return (
+    <div
+      className={`toast-stack-item${toast.variant === 'error' ? ' toast--error' : ''}`}
+      role={toast.variant === 'error' ? 'alert' : 'status'}
+      onPointerEnter={handlePause}
+      onPointerLeave={handleResume}
+      onFocus={handlePause}
+      onBlur={handleResume}
+    >
+      <span className="toast-message">{toast.message}</span>
+      <div className="toast-actions">
+        {toast.onUndo && (
+          <button
+            type="button"
+            className="toast-undo-btn"
+            onClick={() => {
+              clearTimer();
+              onUndo(toast);
+            }}
+          >
+            <Undo2 size={14} aria-hidden="true" />
+            <span>{toast.undoLabel || 'Undo'}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          className="toast-close-btn"
+          aria-label="Dismiss notification"
+          onClick={() => {
+            clearTimer();
+            onDismiss(toast.id);
+          }}
+        >
+          <X size={15} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
 
-  const handleUndoClick = () => {
-    clearTimer();
-    onUndo();
-  };
+export default function UndoToast({ toasts = [], onUndo, onDismiss }) {
+  const stackRef = useRef(null);
+
+  useEffect(() => {
+    if (!Object.hasOwn(HTMLElement.prototype, 'popover')) {
+      import('@oddbird/popover-polyfill');
+    }
+  }, []);
+
+  useEffect(() => {
+    const el = stackRef.current;
+    if (!el) return;
+    if (toasts.length > 0) {
+      try {
+        if (typeof el.showPopover === 'function' && !el.matches(':popover-open')) {
+          el.showPopover();
+        }
+      } catch {
+        // Fallback if popover API is unavailable before polyfill finishes loading.
+      }
+    } else {
+      try {
+        if (typeof el.hidePopover === 'function' && el.matches(':popover-open')) {
+          el.hidePopover();
+        }
+      } catch {
+        // Ignore if already hidden.
+      }
+    }
+  }, [toasts.length]);
+
+  const latest = toasts[toasts.length - 1];
 
   return (
     <div role="region" aria-label="Notifications" className="toast-region">
-      <p className="visually-hidden">Screen reader announcements</p>
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
-        {liveMessage}
+        {latest ? latest.message : ''}
       </div>
 
       <div
-        ref={toastRef}
-        id={toastId}
+        ref={stackRef}
         popover="manual"
-        className={`toast ${toast?.variant === 'error' ? 'toast--error' : ''} ${
-          toast && !suppressed ? 'is-visible' : ''
-        }`}
-        onPointerEnter={handlePause}
-        onPointerLeave={handleResume}
-        onFocus={handlePause}
-        onBlur={handleResume}
+        className={`toast-stack${toasts.length > 0 ? ' is-visible' : ''}`}
       >
-        {toast && (
-          <>
-            <span className="toast-message">{toast.message}</span>
-            <div className="toast-actions">
-              {toast.onUndo && (
-                <button type="button" className="toast-undo-btn" onClick={handleUndoClick}>
-                  <Undo2 size={14} aria-hidden="true" />
-                  <span>{toast.undoLabel || 'Undo'}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className="toast-close-btn"
-                popoverTarget={toastId}
-                popoverTargetAction="hide"
-                aria-label="Dismiss notification"
-                onClick={handleCloseClick}
-              >
-                <X size={15} aria-hidden="true" />
-              </button>
-            </div>
-          </>
-        )}
+        {toasts.map((toast) => (
+          <ToastItem
+            key={toast.id}
+            toast={toast}
+            onUndo={onUndo}
+            onDismiss={onDismiss}
+          />
+        ))}
       </div>
     </div>
   );

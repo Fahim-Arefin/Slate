@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AuthScreen from './components/AuthScreen';
 import CollaboratorsModal from './components/CollaboratorsModal';
+import ConfirmModal from './components/ConfirmModal';
 import Header from './components/Header';
 import KanbanBoard from './components/KanbanBoard';
 import Sidebar from './components/Sidebar';
@@ -45,6 +46,43 @@ import {
 
 const THEME_STORAGE_KEY = 'slate-color-scheme';
 const ACTIVE_PROJECT_STORAGE_KEY = 'slate-active-project';
+const SIDEBAR_WIDTH_STORAGE_KEY = 'slate-sidebar-width';
+const AUTO_RESET_FILTERS_STORAGE_KEY = 'slate-auto-reset-filters';
+const DEFAULT_SIDEBAR_WIDTH = 270;
+const MIN_SIDEBAR_WIDTH = 220;
+const MAX_SIDEBAR_WIDTH = 440;
+
+function getAuthRedirectUrl(preservePath = false) {
+  const configured = (import.meta.env.VITE_APP_URL || '').trim().replace(/\/+$/, '');
+  const origin = configured || window.location.origin;
+  if (preservePath) {
+    return `${origin}${window.location.pathname}${window.location.search}`;
+  }
+  return origin;
+}
+
+function getInitialSidebarWidth() {
+  try {
+    const raw = Number(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY));
+    if (Number.isFinite(raw) && raw >= MIN_SIDEBAR_WIDTH && raw <= MAX_SIDEBAR_WIDTH) {
+      return raw;
+    }
+  } catch {
+    // Ignore blocked storage.
+  }
+  return DEFAULT_SIDEBAR_WIDTH;
+}
+
+function getInitialAutoResetFilters() {
+  try {
+    const stored = localStorage.getItem(AUTO_RESET_FILTERS_STORAGE_KEY);
+    if (stored === 'false') return false;
+    if (stored === 'true') return true;
+  } catch {
+    // Ignore blocked storage.
+  }
+  return true;
+}
 
 function getInitialTheme() {
   try {
@@ -134,10 +172,15 @@ export default function App() {
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('smart');
+  const [autoResetFilters, setAutoResetFilters] = useState(() => getInitialAutoResetFilters());
+  const [sidebarWidth, setSidebarWidth] = useState(() => getInitialSidebarWidth());
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
   const [defaultStatus, setDefaultStatus] = useState('todo');
-  const [toast, setToast] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const [confirmDialog, setConfirmDialog] = useState(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const [todayISO, setTodayISO] = useState(() => getTodayISO());
   const [pendingDeepLinkTaskId, setPendingDeepLinkTaskId] = useState(() =>
     getInitialDeepLinkTaskId(),
@@ -165,11 +208,67 @@ export default function App() {
   }, [activeProjectId]);
 
   const showToast = useCallback((nextToast) => {
-    setToast({ id: Date.now() + Math.random(), ...nextToast });
+    const item = { id: Date.now() + Math.random(), ...nextToast };
+    setToasts((prev) => [...prev.slice(-3), item]);
   }, []);
 
-  const dismissToast = useCallback(() => {
-    setToast(null);
+  const dismissToast = useCallback((id) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const handleToggleAutoResetFilters = useCallback((enabled) => {
+    setAutoResetFilters(Boolean(enabled));
+    try {
+      localStorage.setItem(AUTO_RESET_FILTERS_STORAGE_KEY, String(Boolean(enabled)));
+    } catch {
+      // Ignore blocked storage.
+    }
+  }, []);
+
+  const handleStartSidebarResize = useCallback(
+    (event) => {
+      event.preventDefault();
+      const startX = event.clientX;
+      const startWidth = sidebarWidth;
+      document.body.classList.add('is-resizing-sidebar');
+
+      const handleMove = (moveEvent) => {
+        const delta = moveEvent.clientX - startX;
+        const clamped = Math.min(
+          MAX_SIDEBAR_WIDTH,
+          Math.max(MIN_SIDEBAR_WIDTH, startWidth + delta),
+        );
+        setSidebarWidth(clamped);
+      };
+
+      const handleUp = (upEvent) => {
+        document.body.classList.remove('is-resizing-sidebar');
+        const finalWidth = Math.min(
+          MAX_SIDEBAR_WIDTH,
+          Math.max(MIN_SIDEBAR_WIDTH, startWidth + (upEvent.clientX - startX)),
+        );
+        try {
+          localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(Math.round(finalWidth)));
+        } catch {
+          // Ignore blocked storage.
+        }
+        window.removeEventListener('pointermove', handleMove);
+        window.removeEventListener('pointerup', handleUp);
+      };
+
+      window.addEventListener('pointermove', handleMove);
+      window.addEventListener('pointerup', handleUp);
+    },
+    [sidebarWidth],
+  );
+
+  const handleResetSidebarWidth = useCallback(() => {
+    setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(DEFAULT_SIDEBAR_WIDTH));
+    } catch {
+      // Ignore blocked storage.
+    }
   }, []);
 
   const runSync = useCallback(async (operation) => {
@@ -597,8 +696,19 @@ export default function App() {
 
   const handleSignUp = useCallback(async (email, password) => {
     if (!supabase) return { error: new Error('Supabase is not configured.') };
-    const { data, error } = await supabase.auth.signUp({ email, password });
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { emailRedirectTo: getAuthRedirectUrl() },
+    });
     if (error) return { error };
+    if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      return {
+        alreadyRegistered: true,
+        message:
+          'An account with this email already exists. Try signing in, resetting your password, or resending your confirmation email below.',
+      };
+    }
     if (!data.session) {
       return {
         needsEmailConfirmation: true,
@@ -608,10 +718,21 @@ export default function App() {
     return { ok: true };
   }, []);
 
+  const handleResendConfirmation = useCallback(async (email) => {
+    if (!supabase) return { error: new Error('Supabase is not configured.') };
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email,
+      options: { emailRedirectTo: getAuthRedirectUrl() },
+    });
+    if (error) return { error };
+    return { ok: true };
+  }, []);
+
   const handleResetPassword = useCallback(async (email) => {
     if (!supabase) return { error: new Error('Supabase is not configured.') };
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: window.location.origin,
+      redirectTo: getAuthRedirectUrl(),
     });
     if (error) return { error };
     return { ok: true };
@@ -621,7 +742,7 @@ export default function App() {
     if (!supabase) return { error: new Error('Supabase is not configured.') };
     const { error } = await supabase.auth.signInWithOtp({
       email,
-      options: { emailRedirectTo: window.location.href },
+      options: { emailRedirectTo: getAuthRedirectUrl(true) },
     });
     if (error) return { error };
     return { ok: true };
@@ -644,13 +765,24 @@ export default function App() {
     setIsCollaboratorsOpen(false);
     setEditingTask(null);
     setIsPasswordRecovery(false);
-    setToast(null);
+    setConfirmDialog(null);
+    setToasts([]);
   }, []);
 
-  const handleSelectProject = useCallback((projectId) => {
-    setActiveProjectId(projectId);
-    setAssigneeFilter('all');
-  }, []);
+  const handleSelectProject = useCallback(
+    (projectId) => {
+      setActiveProjectId(projectId);
+      if (autoResetFilters) {
+        setViewFilter('all');
+        setPriorityFilter('all');
+        setAssigneeFilter('all');
+        setSearchQuery('');
+      } else {
+        setAssigneeFilter('all');
+      }
+    },
+    [autoResetFilters],
+  );
 
   const handleCreateProject = useCallback(
     async (name) => {
@@ -712,6 +844,29 @@ export default function App() {
       }
     },
     [ownedProjects, effectiveProjectId, runSync, showToast],
+  );
+
+  const handleRequestDeleteProject = useCallback(
+    (project) => {
+      if (ownedProjects.length <= 1) {
+        showToast({ message: 'You must keep at least 1 project.', variant: 'error' });
+        return;
+      }
+      const count = projectTotalCounts[project.id] || 0;
+      const message =
+        count > 0
+          ? `Delete "${project.name}" and its ${count} ${count === 1 ? 'task' : 'tasks'}? This action cannot be undone.`
+          : `Delete project "${project.name}"?`;
+
+      setConfirmDialog({
+        title: 'Delete Project',
+        message,
+        confirmLabel: 'Delete Project',
+        variant: 'danger',
+        onConfirm: () => handleDeleteProject(project),
+      });
+    },
+    [ownedProjects.length, projectTotalCounts, handleDeleteProject, showToast],
   );
 
   const handleAddCollaborator = useCallback(
@@ -874,6 +1029,16 @@ export default function App() {
         const targetProjectId =
           payload.projectId ||
           (!isViewingCollabProject ? effectiveProjectId : defaultOwnedProjectId);
+        const targetStatus = payload.status || 'todo';
+        const sameColumnTasks = tasks.filter(
+          (t) =>
+            (t.projectId || defaultOwnedProjectId) === targetProjectId &&
+            t.status === targetStatus,
+        );
+        const minPos = sameColumnTasks.reduce(
+          (min, t) => (typeof t.position === 'number' && t.position < min ? t.position : min),
+          1000,
+        );
         const newTask = {
           id: createTaskId(),
           userId,
@@ -884,7 +1049,8 @@ export default function App() {
           startDate: payload.startDate,
           endDate: payload.endDate,
           priority: payload.priority,
-          status: payload.status,
+          status: targetStatus,
+          position: sameColumnTasks.length > 0 ? minPos - 1000 : 1000,
           assigneeName: payload.assigneeName || '',
           assigneeEmail: payload.assigneeEmail || '',
           createdAt: now,
@@ -964,15 +1130,35 @@ export default function App() {
       if (!previousTask || previousTask.status === nextStatus) return;
 
       const now = new Date().toISOString();
+      const targetColumnTasks = tasks.filter(
+        (t) =>
+          t.id !== taskId &&
+          t.projectId === previousTask.projectId &&
+          t.status === nextStatus,
+      );
+      const minPos = targetColumnTasks.reduce(
+        (min, t) => (typeof t.position === 'number' && t.position < min ? t.position : min),
+        1000,
+      );
+      const nextPosition = targetColumnTasks.length > 0 ? minPos - 1000 : 1000;
+
       setTasks((prev) =>
         prev.map((task) =>
-          task.id === taskId ? { ...task, status: nextStatus, updatedAt: now } : task,
+          task.id === taskId
+            ? { ...task, status: nextStatus, position: nextPosition, updatedAt: now }
+            : task,
         ),
       );
 
-      runSync(() => updateTask(taskId, { status: nextStatus, updatedAt: now }))
+      runSync(() =>
+        updateTask(taskId, { status: nextStatus, position: nextPosition, updatedAt: now }),
+      )
         .then((saved) => {
-          setTasks((prev) => prev.map((task) => (task.id === saved.id ? saved : task)));
+          setTasks((prev) =>
+            prev.map((task) =>
+              task.id === saved.id && task.updatedAt <= saved.updatedAt ? saved : task,
+            ),
+          );
           triggerCompletionEmailIfNeeded(previousTask, saved);
         })
         .catch((err) => {
@@ -986,6 +1172,118 @@ export default function App() {
         });
     },
     [userId, tasks, runSync, showToast, triggerCompletionEmailIfNeeded],
+  );
+
+  const handleReorderTask = useCallback(
+    (taskId, targetColumnId, insertIndex, currentColumnTasks = []) => {
+      if (!userId) return;
+      const previousTask = tasks.find((task) => task.id === taskId);
+      if (!previousTask) return;
+
+      const withoutDragged = currentColumnTasks.filter((t) => t.id !== taskId);
+      const clampedIndex = Math.min(Math.max(insertIndex, 0), withoutDragged.length);
+      const sameColumn = previousTask.status === targetColumnId;
+
+      if (sameColumn) {
+        const currentIndex = currentColumnTasks.findIndex((t) => t.id === taskId);
+        if (currentIndex === clampedIndex) return;
+      }
+
+      const now = new Date().toISOString();
+      const switchedToManual = sortBy !== 'manual';
+
+      // Build clean ordered list for the target column to guarantee zero snap-back or collision
+      const reorderedColumn = [...withoutDragged];
+      reorderedColumn.splice(clampedIndex, 0, previousTask);
+
+      const positionUpdates = new Map();
+      let needBulkReindex = switchedToManual;
+
+      if (!needBulkReindex) {
+        const prevNeighbor = clampedIndex > 0 ? withoutDragged[clampedIndex - 1] : null;
+        const nextNeighbor =
+          clampedIndex < withoutDragged.length ? withoutDragged[clampedIndex] : null;
+        const prevPos = prevNeighbor ? prevNeighbor.position ?? 0 : null;
+        const nextPos = nextNeighbor ? nextNeighbor.position ?? 0 : null;
+
+        let computedPos;
+        if (prevPos === null && nextPos === null) {
+          computedPos = 1000;
+        } else if (prevPos === null) {
+          computedPos = nextPos - 1000;
+        } else if (nextPos === null) {
+          computedPos = prevPos + 1000;
+        } else if (nextPos - prevPos > 0.001) {
+          computedPos = (prevPos + nextPos) / 2;
+        } else {
+          needBulkReindex = true;
+        }
+
+        if (!needBulkReindex) {
+          positionUpdates.set(taskId, computedPos);
+        }
+      }
+
+      if (needBulkReindex) {
+        reorderedColumn.forEach((item, idx) => {
+          positionUpdates.set(item.id, (idx + 1) * 1000);
+        });
+      }
+
+      if (switchedToManual) {
+        setSortBy('manual');
+        showToast({ message: 'Switched sort to Manual (Custom Order)' });
+      }
+
+      // Immediate optimistic update (zero flicker)
+      setTasks((prev) =>
+        prev.map((task) => {
+          if (task.id === taskId) {
+            return {
+              ...task,
+              status: targetColumnId,
+              position: positionUpdates.get(taskId),
+              updatedAt: now,
+            };
+          }
+          if (positionUpdates.has(task.id)) {
+            return {
+              ...task,
+              position: positionUpdates.get(task.id),
+              updatedAt: now,
+            };
+          }
+          return task;
+        }),
+      );
+
+      // Sync dragged task + any re-indexed neighbors in background
+      const syncPromises = Array.from(positionUpdates.entries()).map(([id, pos]) => {
+        const patch =
+          id === taskId
+            ? { status: targetColumnId, position: pos, updatedAt: now }
+            : { position: pos, updatedAt: now };
+        return updateTask(id, patch);
+      });
+
+      runSync(() => Promise.all(syncPromises))
+        .then((savedRows) => {
+          const savedDragged = savedRows.find((r) => r.id === taskId);
+          if (savedDragged) {
+            triggerCompletionEmailIfNeeded(previousTask, savedDragged);
+          }
+        })
+        .catch((err) => {
+          setTasks((prev) =>
+            prev.map((task) => (task.id === previousTask.id ? previousTask : task)),
+          );
+          showToast({
+            message: err?.message || 'Failed to save new task order.',
+            variant: 'error',
+          });
+        });
+    },
+    [userId, tasks, sortBy, runSync, showToast, triggerCompletionEmailIfNeeded],
   );
 
   const handleDeleteTask = useCallback(
@@ -1247,8 +1545,54 @@ export default function App() {
     setSearchQuery('');
   }, []);
 
+  const handleRequestDeleteTask = useCallback(
+    (task) => {
+      if (!task) return;
+      setConfirmDialog({
+        title: 'Delete Task',
+        message: `Are you sure you want to delete "${task.title}"? You can still undo immediately afterward.`,
+        confirmLabel: 'Delete Task',
+        variant: 'danger',
+        onConfirm: () => handleDeleteTask(task.id),
+      });
+    },
+    [handleDeleteTask],
+  );
+
+  const handleRequestClearDone = useCallback(() => {
+    const ownedDone = projectTasks.filter(
+      (task) => task.status === 'done' && (!task.userId || task.userId === userId),
+    );
+    if (ownedDone.length === 0) return;
+    setConfirmDialog({
+      title: 'Clear Completed Tasks',
+      message: `Clear ${ownedDone.length} completed ${
+        ownedDone.length === 1 ? 'task' : 'tasks'
+      } from "${activeProject?.name || 'this project'}"? You can still undo immediately afterward.`,
+      confirmLabel: 'Clear All',
+      variant: 'danger',
+      onConfirm: () => handleClearDone(),
+    });
+  }, [projectTasks, userId, activeProject, handleClearDone]);
+
+  const handleConfirmDialogAction = useCallback(async () => {
+    if (!confirmDialog?.onConfirm || confirmBusy) return;
+    setConfirmBusy(true);
+    try {
+      await confirmDialog.onConfirm();
+    } finally {
+      setConfirmBusy(false);
+      setConfirmDialog(null);
+    }
+  }, [confirmDialog, confirmBusy]);
+
   useKeyboardShortcuts({
-    isModalOpen: isModalOpen || isCollaboratorsOpen || !session || isPasswordRecovery,
+    isModalOpen:
+      isModalOpen ||
+      isCollaboratorsOpen ||
+      Boolean(confirmDialog) ||
+      !session ||
+      isPasswordRecovery,
     onNewTask: handleShortcutNewTask,
     onFocusSearch: handleFocusSearch,
     onClearSearch: handleClearSearch,
@@ -1287,6 +1631,7 @@ export default function App() {
         onToggleTheme={handleToggleTheme}
         onSignIn={handleSignIn}
         onSignUp={handleSignUp}
+        onResendConfirmation={handleResendConfirmation}
         onResetPassword={handleResetPassword}
         onSendMagicLink={handleSendMagicLink}
         onUpdatePassword={handleUpdatePassword}
@@ -1313,6 +1658,7 @@ export default function App() {
         onToggleEmailReminders={handleToggleEmailReminders}
         onSignOut={handleSignOut}
         isViewingCollabProject={isViewingCollabProject}
+        onToggleMobileSidebar={() => setMobileSidebarOpen((open) => !open)}
       />
 
       {localImportTasks.length > 0 && (
@@ -1344,20 +1690,27 @@ export default function App() {
 
       <div className="app-workspace">
         <Sidebar
+          sidebarWidth={sidebarWidth}
+          onStartResize={handleStartSidebarResize}
+          onResetSidebarWidth={handleResetSidebarWidth}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
           ownedProjects={ownedProjects}
           collabProjects={collabProjects}
           activeProjectId={effectiveProjectId}
           isViewingCollabProject={isViewingCollabProject}
           projectOpenCounts={projectOpenCounts}
-          projectTotalCounts={projectTotalCounts}
           onSelectProject={handleSelectProject}
           onCreateProject={handleCreateProject}
           onRenameProject={handleRenameProject}
-          onDeleteProject={handleDeleteProject}
+          onRequestDeleteProject={handleRequestDeleteProject}
           stats={stats}
           viewFilter={viewFilter}
           priorityFilter={priorityFilter}
           assigneeFilter={assigneeFilter}
+          searchQuery={searchQuery}
+          autoResetFilters={autoResetFilters}
+          onToggleAutoResetFilters={handleToggleAutoResetFilters}
           collaborators={collaborators}
           onChangeViewFilter={setViewFilter}
           onChangePriorityFilter={setPriorityFilter}
@@ -1378,10 +1731,11 @@ export default function App() {
           totalVisible={filteredTasks.length}
           totalTasks={projectTasks.length}
           ownedDoneCount={stats.ownedDone}
-          onClearDone={handleClearDone}
+          onClearDone={handleRequestClearDone}
           onMoveTask={handleMoveTask}
+          onReorderTask={handleReorderTask}
           onEditTask={handleOpenEditTask}
-          onDeleteTask={handleDeleteTask}
+          onDeleteTask={handleRequestDeleteTask}
           onAddTaskInColumn={handleOpenNewTask}
           onQuickAddTask={handleQuickAddTask}
         />
@@ -1408,12 +1762,24 @@ export default function App() {
         onRemove={handleRemoveCollaborator}
       />
 
+      <ConfirmModal
+        isOpen={Boolean(confirmDialog)}
+        title={confirmDialog?.title}
+        message={confirmDialog?.message}
+        confirmLabel={confirmDialog?.confirmLabel}
+        variant={confirmDialog?.variant || 'danger'}
+        busy={confirmBusy}
+        onConfirm={handleConfirmDialogAction}
+        onCancel={() => {
+          if (!confirmBusy) setConfirmDialog(null);
+        }}
+      />
+
       <UndoToast
-        toast={toast}
-        suppressed={isModalOpen || isCollaboratorsOpen}
-        onUndo={() => {
-          toast?.onUndo?.();
-          dismissToast();
+        toasts={toasts}
+        onUndo={(toastItem) => {
+          toastItem?.onUndo?.();
+          dismissToast(toastItem.id);
         }}
         onDismiss={dismissToast}
       />

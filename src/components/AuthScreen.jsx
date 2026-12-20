@@ -1,6 +1,20 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Cloud, Loader2, Mail, Moon, Sun } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Cloud, Loader2, Mail, Moon, RefreshCw, Sun } from 'lucide-react';
 import '../styles/auth.css';
+
+function formatAuthError(err) {
+  const raw = err?.message || String(err || 'Authentication failed. Please try again.');
+  if (/rate limit|too many requests|429|over_email_send_rate_limit/i.test(raw)) {
+    return 'Email rate limit reached. Please wait a few minutes and try again—or connect Brevo SMTP in Supabase Auth Settings for 300 emails/day.';
+  }
+  if (/invalid login credentials/i.test(raw)) {
+    return 'Incorrect email or password. Double-check your details or use "Forgot password?".';
+  }
+  if (/email not confirmed/i.test(raw)) {
+    return 'Please confirm your email address before signing in. You can resend the confirmation email below.';
+  }
+  return raw;
+}
 
 export default function AuthScreen({
   isConfigured,
@@ -8,6 +22,7 @@ export default function AuthScreen({
   onToggleTheme,
   onSignIn,
   onSignUp,
+  onResendConfirmation,
   onResetPassword,
   onSendMagicLink,
   onUpdatePassword,
@@ -19,6 +34,8 @@ export default function AuthScreen({
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [showResendEmail, setShowResendEmail] = useState('');
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
 
@@ -27,6 +44,7 @@ export default function AuthScreen({
       setMode('recovery');
       setError('');
       setInfoMessage('');
+      setShowResendEmail('');
       setPassword('');
       setConfirmPassword('');
     }
@@ -39,8 +57,28 @@ export default function AuthScreen({
     setMode(nextMode);
     setError('');
     setInfoMessage('');
+    setShowResendEmail('');
     setPassword('');
     setConfirmPassword('');
+  };
+
+  const handleResend = async () => {
+    const targetEmail = (showResendEmail || email).trim();
+    if (!targetEmail || resending || !onResendConfirmation) return;
+    setResending(true);
+    setError('');
+    try {
+      const result = await onResendConfirmation(targetEmail);
+      if (result?.error) {
+        setError(formatAuthError(result.error));
+      } else {
+        setInfoMessage(`Confirmation email resent to ${targetEmail}. Check your inbox and spam folder.`);
+      }
+    } catch (err) {
+      setError(formatAuthError(err));
+    } finally {
+      setResending(false);
+    }
   };
 
   const handleSubmit = async (event) => {
@@ -49,6 +87,7 @@ export default function AuthScreen({
 
     setError('');
     setInfoMessage('');
+    setShowResendEmail('');
 
     if (mode === 'recovery') {
       if (password.length < 6) {
@@ -63,13 +102,13 @@ export default function AuthScreen({
       try {
         const result = await onUpdatePassword(password);
         if (result?.error) {
-          setError(result.error.message || String(result.error));
+          setError(formatAuthError(result.error));
         } else {
           setInfoMessage('Password updated! Opening your Slate board…');
           onExitRecovery?.();
         }
       } catch (err) {
-        setError(err?.message || 'Could not update password.');
+        setError(formatAuthError(err));
       } finally {
         setSubmitting(false);
       }
@@ -87,14 +126,14 @@ export default function AuthScreen({
       try {
         const result = await onResetPassword(trimmedEmail);
         if (result?.error) {
-          setError(result.error.message || String(result.error));
+          setError(formatAuthError(result.error));
         } else {
           setInfoMessage(
             'Password reset link sent! Check your email inbox and open the link to choose a new password.',
           );
         }
       } catch (err) {
-        setError(err?.message || 'Could not send reset email.');
+        setError(formatAuthError(err));
       } finally {
         setSubmitting(false);
       }
@@ -106,12 +145,12 @@ export default function AuthScreen({
       try {
         const result = await onSendMagicLink(trimmedEmail);
         if (result?.error) {
-          setError(result.error.message || String(result.error));
+          setError(formatAuthError(result.error));
         } else {
           setInfoMessage('Magic sign-in link sent! Check your email inbox to open Slate.');
         }
       } catch (err) {
-        setError(err?.message || 'Could not send magic link.');
+        setError(formatAuthError(err));
       } finally {
         setSubmitting(false);
       }
@@ -130,16 +169,28 @@ export default function AuthScreen({
       const result = await action(trimmedEmail, password);
 
       if (result?.error) {
-        setError(result.error.message || String(result.error));
+        const formatted = formatAuthError(result.error);
+        setError(formatted);
+        if (/email not confirmed/i.test(result.error.message || '')) {
+          setShowResendEmail(trimmedEmail);
+        }
+      } else if (mode === 'signup' && result?.alreadyRegistered) {
+        setError(
+          result.message ||
+            'An account with this email already exists. Try signing in, resetting your password, or resending your confirmation email below.',
+        );
+        setShowResendEmail(trimmedEmail);
+        setPassword('');
       } else if (mode === 'signup' && result?.needsEmailConfirmation) {
         setInfoMessage(
           result.message ||
             'Account created! Check your email inbox to confirm your address before signing in.',
         );
+        setShowResendEmail(trimmedEmail);
         setPassword('');
       }
     } catch (err) {
-      setError(err?.message || 'Authentication failed. Please try again.');
+      setError(formatAuthError(err));
     } finally {
       setSubmitting(false);
     }
@@ -279,6 +330,26 @@ export default function AuthScreen({
               <div className="auth-info-banner" role="status">
                 <CheckCircle2 size={16} aria-hidden="true" />
                 <span>{infoMessage}</span>
+              </div>
+            )}
+
+            {showResendEmail && onResendConfirmation && (
+              <div className="auth-resend-row">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm auth-resend-btn"
+                  onClick={handleResend}
+                  disabled={resending}
+                >
+                  <RefreshCw
+                    size={13}
+                    className={resending ? 'auth-spinner' : ''}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {resending ? 'Resending…' : `Resend confirmation email to ${showResendEmail}`}
+                  </span>
+                </button>
               </div>
             )}
 

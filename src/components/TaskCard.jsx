@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Calendar,
   Check,
+  CheckCircle2,
   Clock,
   FileText,
   MessageSquare,
@@ -28,8 +29,11 @@ export default function TaskCard({
   currentUserId,
   todayISO,
   isDragging,
+  dropPosition = null,
   onDragStart,
   onDragEnd,
+  onDragOverCard,
+  onDropOnCard,
   onEdit,
   onDelete,
   onStatusChange,
@@ -61,6 +65,13 @@ export default function TaskCard({
           ? 'card--done'
           : '';
 
+  const dropClass =
+    dropPosition === 'before'
+      ? 'is-drop-before'
+      : dropPosition === 'after'
+        ? 'is-drop-after'
+        : '';
+
   const handleCardClick = (event) => {
     if (event.target.closest('button, select, input, a')) return;
     onEdit(task);
@@ -73,18 +84,27 @@ export default function TaskCard({
 
   return (
     <article
-      className={`task-card ${cardStateClass} ${isDragging ? 'is-dragging' : ''}`}
+      className={`task-card ${cardStateClass} ${isDragging ? 'is-dragging' : ''} ${dropClass}`}
       draggable
       onDragStart={(event) => onDragStart(event, task.id)}
       onDragEnd={onDragEnd}
+      onDragOver={(event) => onDragOverCard?.(event, task)}
+      onDrop={(event) => onDropOnCard?.(event, task)}
       onClick={handleCardClick}
     >
       <div className="task-card-top">
         <div className="task-badges">
-          <span className={`badge badge-priority badge-priority--${task.priority}`}>
-            <span className="priority-dot" aria-hidden="true" />
-            {PRIORITY_LABELS[task.priority] ?? 'Medium'}
-          </span>
+          {isDone ? (
+            <span className="badge badge-completed">
+              <CheckCircle2 size={12} aria-hidden="true" />
+              Completed
+            </span>
+          ) : (
+            <span className={`badge badge-priority badge-priority--${task.priority}`}>
+              <span className="priority-dot" aria-hidden="true" />
+              {PRIORITY_LABELS[task.priority] ?? 'Medium'}
+            </span>
+          )}
 
           {deadlineState === 'overdue' && (
             <span className="badge badge-overdue">
@@ -120,7 +140,7 @@ export default function TaskCard({
             type="button"
             className={`card-icon-btn card-complete-btn${isDone ? ' is-done' : ''}`}
             onClick={handleToggleDone}
-            aria-label={isDone ? `Mark "${task.title}" as To Do` : `Mark "${task.title}" as Done`}
+            aria-label={isDone ? `Reopen "${task.title}"` : `Mark "${task.title}" as Done`}
             title={isDone ? 'Reopen task' : 'Mark as Done'}
           >
             <Check size={14} aria-hidden="true" />
@@ -138,7 +158,7 @@ export default function TaskCard({
             <button
               type="button"
               className="card-icon-btn card-icon-btn--danger"
-              onClick={() => onDelete(task.id)}
+              onClick={() => onDelete(task)}
               aria-label={`Delete "${task.title}"`}
               title="Delete task"
             >

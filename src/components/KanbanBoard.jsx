@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Folder, Plus, Users } from 'lucide-react';
 import { sortColumnTasks } from '../utils/dates';
 import BoardToolbar from './BoardToolbar';
@@ -25,6 +25,7 @@ export default function KanbanBoard({
   ownedDoneCount = 0,
   onClearDone,
   onMoveTask,
+  onReorderTask,
   onEditTask,
   onDeleteTask,
   onAddTaskInColumn,
@@ -32,7 +33,27 @@ export default function KanbanBoard({
 }) {
   const [draggingId, setDraggingId] = useState(null);
   const [dragOverColumn, setDragOverColumn] = useState(null);
+  const [dropTarget, setDropTarget] = useState(null);
   const [quickTitle, setQuickTitle] = useState('');
+
+  const sortedByColumn = useMemo(() => {
+    const map = {};
+    for (const col of COLUMNS) {
+      map[col.id] = sortColumnTasks(
+        tasks.filter((task) => task.status === col.id),
+        col.id,
+        todayISO,
+        sortBy,
+      );
+    }
+    return map;
+  }, [tasks, todayISO, sortBy]);
+
+  const resetDragState = () => {
+    setDraggingId(null);
+    setDragOverColumn(null);
+    setDropTarget(null);
+  };
 
   const handleDragStart = (event, taskId) => {
     setDraggingId(taskId);
@@ -41,30 +62,96 @@ export default function KanbanBoard({
   };
 
   const handleDragEnd = () => {
-    setDraggingId(null);
-    setDragOverColumn(null);
+    resetDragState();
   };
 
-  const handleDragOver = (event, columnId) => {
+  const handleDragOverColumn = (event, columnId) => {
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     if (dragOverColumn !== columnId) {
       setDragOverColumn(columnId);
     }
-  };
-
-  const handleDragLeave = (event, columnId) => {
-    if (!event.currentTarget.contains(event.relatedTarget) && dragOverColumn === columnId) {
-      setDragOverColumn(null);
+    // If hovering empty column space (not a card), clear card-specific indicator
+    if (!event.target.closest('.task-card') && dropTarget !== null) {
+      setDropTarget(null);
     }
   };
 
-  const handleDrop = (event, columnId) => {
+  const handleDragLeaveColumn = (event, columnId) => {
+    if (!event.currentTarget.contains(event.relatedTarget) && dragOverColumn === columnId) {
+      setDragOverColumn(null);
+      if (dropTarget?.columnId === columnId) {
+        setDropTarget(null);
+      }
+    }
+  };
+
+  const handleDragOverCard = (event, targetTask) => {
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'move';
+
+    const columnId = targetTask.status;
+    if (dragOverColumn !== columnId) {
+      setDragOverColumn(columnId);
+    }
+
+    if (targetTask.id === draggingId) {
+      if (dropTarget !== null) setDropTarget(null);
+      return;
+    }
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+
+    if (
+      !dropTarget ||
+      dropTarget.columnId !== columnId ||
+      dropTarget.targetTaskId !== targetTask.id ||
+      dropTarget.position !== position
+    ) {
+      setDropTarget({ columnId, targetTaskId: targetTask.id, position });
+    }
+  };
+
+  const handleDropOnCard = (event, targetTask) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const taskId = event.dataTransfer.getData('text/plain') || draggingId;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    const columnId = targetTask.status;
+    const columnTasks = sortedByColumn[columnId] || [];
+
+    resetDragState();
+
+    if (!taskId || taskId === targetTask.id) return;
+
+    const withoutDragged = columnTasks.filter((t) => t.id !== taskId);
+    const targetIdx = withoutDragged.findIndex((t) => t.id === targetTask.id);
+    if (targetIdx === -1) return;
+
+    const insertIndex = position === 'before' ? targetIdx : targetIdx + 1;
+    if (onReorderTask) {
+      onReorderTask(taskId, columnId, insertIndex, columnTasks);
+    } else {
+      onMoveTask(taskId, columnId);
+    }
+  };
+
+  const handleDropOnColumn = (event, columnId) => {
     event.preventDefault();
     const taskId = event.dataTransfer.getData('text/plain') || draggingId;
-    setDraggingId(null);
-    setDragOverColumn(null);
-    if (taskId) {
+    const columnTasks = sortedByColumn[columnId] || [];
+
+    resetDragState();
+
+    if (!taskId) return;
+
+    const withoutDragged = columnTasks.filter((t) => t.id !== taskId);
+    if (onReorderTask) {
+      onReorderTask(taskId, columnId, withoutDragged.length, columnTasks);
+    } else {
       onMoveTask(taskId, columnId);
     }
   };
@@ -118,12 +205,7 @@ export default function KanbanBoard({
 
       <div className="kanban-grid">
         {COLUMNS.map((column) => {
-          const columnTasks = sortColumnTasks(
-            tasks.filter((task) => task.status === column.id),
-            column.id,
-            todayISO,
-            sortBy,
-          );
+          const columnTasks = sortedByColumn[column.id] || [];
           const isOver = dragOverColumn === column.id;
 
           return (
@@ -131,9 +213,9 @@ export default function KanbanBoard({
               key={column.id}
               className={`kanban-column kanban-column--${column.id} ${isOver ? 'is-drag-over' : ''}`}
               aria-labelledby={`col-heading-${column.id}`}
-              onDragOver={(event) => handleDragOver(event, column.id)}
-              onDragLeave={(event) => handleDragLeave(event, column.id)}
-              onDrop={(event) => handleDrop(event, column.id)}
+              onDragOver={(event) => handleDragOverColumn(event, column.id)}
+              onDragLeave={(event) => handleDragLeaveColumn(event, column.id)}
+              onDrop={(event) => handleDropOnColumn(event, column.id)}
             >
               <header className="column-header">
                 <div className="column-title-group">
@@ -191,20 +273,32 @@ export default function KanbanBoard({
                     <p>{hasSearch ? 'No matching tasks' : column.emptyText}</p>
                   </div>
                 ) : (
-                  columnTasks.map((task) => (
-                    <TaskCard
-                      key={task.id}
-                      task={task}
-                      currentUserId={currentUserId}
-                      todayISO={todayISO}
-                      isDragging={draggingId === task.id}
-                      onDragStart={handleDragStart}
-                      onDragEnd={handleDragEnd}
-                      onEdit={onEditTask}
-                      onDelete={onDeleteTask}
-                      onStatusChange={onMoveTask}
-                    />
-                  ))
+                  columnTasks.map((task) => {
+                    const cardDropPos =
+                      dropTarget &&
+                      dropTarget.columnId === column.id &&
+                      dropTarget.targetTaskId === task.id
+                        ? dropTarget.position
+                        : null;
+
+                    return (
+                      <TaskCard
+                        key={task.id}
+                        task={task}
+                        currentUserId={currentUserId}
+                        todayISO={todayISO}
+                        isDragging={draggingId === task.id}
+                        dropPosition={cardDropPos}
+                        onDragStart={handleDragStart}
+                        onDragEnd={handleDragEnd}
+                        onDragOverCard={handleDragOverCard}
+                        onDropOnCard={handleDropOnCard}
+                        onEdit={onEditTask}
+                        onDelete={onDeleteTask}
+                        onStatusChange={onMoveTask}
+                      />
+                    );
+                  })
                 )}
               </div>
             </section>

@@ -3,6 +3,7 @@ import { ArrowUpDown, Search, X } from 'lucide-react';
 import '../styles/toolbar.css';
 
 export const SORT_OPTIONS = [
+  { value: 'manual', label: 'Manual (Custom Order)' },
   { value: 'smart', label: 'Smart (Urgency)' },
   { value: 'due_date', label: 'Due Date' },
   { value: 'priority', label: 'Priority' },
