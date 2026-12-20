@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   Loader2,
   LogOut,
+  Mail,
   Menu,
   Moon,
   RefreshCw,
@@ -54,11 +55,18 @@ const ACTION_META = {
   collaborator_removed: { label: 'Collab Removed', tone: 'warn' },
 };
 
+const EMAIL_KIND_META = {
+  task_assigned: { label: 'Task Assigned', tone: 'purple' },
+  task_completed: { label: 'Task Completed', tone: 'success' },
+  daily_digest: { label: 'Daily Digest', tone: 'accent' },
+};
+
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, sub: 'Executive overview & workspace health' },
   { id: 'users', label: 'Users & Roles', icon: Users, sub: 'Create accounts, assign roles, reset passwords' },
   { id: 'projects', label: 'Projects', icon: Folder, sub: 'All workspace projects & completion status' },
   { id: 'activities', label: 'Activities', icon: Activity, sub: 'Audit feed for users, admins & super admins' },
+  { id: 'emails', label: 'Emails', icon: Mail, sub: 'Brevo daily free quota & delivery logs' },
   { id: 'security', label: 'Security', icon: ShieldCheck, sub: 'Manage your admin password & role boundaries' },
 ];
 
@@ -146,9 +154,10 @@ export default function AdminDashboard({
   const [resetPasswordVal, setResetPasswordVal] = useState('');
   const [showResetPassword, setShowResetPassword] = useState(false);
 
-  // Activity filters
+  // Activity & Email filters
   const [activityFilter, setActivityFilter] = useState('all');
   const [activitySearch, setActivitySearch] = useState('');
+  const [emailSearch, setEmailSearch] = useState('');
 
   // Own password change
   const [ownPassword, setOwnPassword] = useState('');
@@ -179,7 +188,26 @@ export default function AdminDashboard({
   const currentUser = data?.currentUser || null;
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const summary = data?.summary || null;
+  const emailStats = data?.emailStats || null;
   const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeNav) || NAV_ITEMS[0];
+
+  const emailUsagePct =
+    emailStats && emailStats.dailyLimit > 0
+      ? Math.min(100, Math.round((emailStats.sentToday / emailStats.dailyLimit) * 100))
+      : 0;
+  const emailQuotaTone =
+    emailUsagePct >= 90 ? 'danger' : emailUsagePct >= 75 ? 'warn' : 'ok';
+
+  const filteredEmailLogs = useMemo(() => {
+    const list = data?.emailLogs || [];
+    const q = emailSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((log) => {
+      const kindLabel = EMAIL_KIND_META[log.kind]?.label || log.kind || '';
+      const text = `${log.recipient_email || ''} ${log.subject || ''} ${kindLabel} ${log.status || ''}`.toLowerCase();
+      return text.includes(q);
+    });
+  }, [data?.emailLogs, emailSearch]);
 
   const filteredUsers = useMemo(() => {
     const list = data?.users || [];
@@ -368,14 +396,16 @@ export default function AdminDashboard({
 
         <nav className="admin-nav">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-            const count =
+            const badge =
               id === 'users'
                 ? data?.users?.length
                 : id === 'projects'
                   ? data?.projects?.length
                   : id === 'activities'
                     ? data?.activityLogs?.length
-                    : null;
+                    : id === 'emails' && emailStats
+                      ? `${emailStats.sentToday}/${emailStats.dailyLimit}`
+                      : null;
             return (
               <button
                 key={id}
@@ -388,7 +418,9 @@ export default function AdminDashboard({
                   <Icon size={16} aria-hidden="true" />
                   <span>{label}</span>
                 </span>
-                {typeof count === 'number' && <span className="admin-nav-count">{count}</span>}
+                {badge !== null && badge !== undefined && (
+                  <span className="admin-nav-count">{badge}</span>
+                )}
               </button>
             );
           })}
@@ -533,6 +565,40 @@ export default function AdminDashboard({
                       <div className="admin-kpi-value">{summary.overdueTasks}</div>
                       <div className="admin-kpi-meta">Across all projects</div>
                     </div>
+
+                    <button
+                      type="button"
+                      className={`admin-kpi-card admin-kpi-card--clickable${
+                        emailQuotaTone === 'danger'
+                          ? ' admin-kpi-card--danger'
+                          : emailQuotaTone === 'warn'
+                            ? ' admin-kpi-card--warn'
+                            : ''
+                      }`}
+                      onClick={() => handleSelectNav('emails')}
+                    >
+                      <div className="admin-kpi-top">
+                        <span className="admin-kpi-label">Brevo Quota Today</span>
+                        <Mail
+                          size={16}
+                          className={`admin-kpi-icon ${
+                            emailQuotaTone === 'danger'
+                              ? 'admin-kpi-icon--red'
+                              : emailQuotaTone === 'warn'
+                                ? 'admin-kpi-icon--amber'
+                                : 'admin-kpi-icon--green'
+                          }`}
+                        />
+                      </div>
+                      <div className="admin-kpi-value">
+                        {emailStats ? `${emailStats.sentToday} / ${emailStats.dailyLimit}` : '—'}
+                      </div>
+                      <div className="admin-kpi-meta">
+                        {emailStats
+                          ? `${emailStats.remainingToday} remaining · Resets ${emailStats.resetsAt}`
+                          : 'Loading quota…'}
+                      </div>
+                    </button>
                   </section>
 
                   <div className="admin-insights-grid">
@@ -1077,7 +1143,174 @@ export default function AdminDashboard({
                 </section>
               )}
 
-              {/* VIEW 5: SECURITY */}
+              {/* VIEW 5: EMAILS (BREVO DAILY QUOTA & LOGS) */}
+              {activeNav === 'emails' && (
+                <div className="admin-panel-stack">
+                  <section className="admin-card" aria-label="Brevo daily email quota">
+                    <div className="admin-card-header admin-card-header--split">
+                      <div>
+                        <h2 className="admin-card-title">
+                          <Mail size={16} aria-hidden="true" />
+                          <span>Brevo Daily Free-Tier Quota</span>
+                        </h2>
+                        <p className="admin-card-sub">
+                          Resets daily at {emailStats?.resetsAt || '00:00 UTC'} (6:00 AM Asia/Dhaka).
+                          Tracks all Brevo emails including Slate notifications &amp; Auth emails.
+                        </p>
+                      </div>
+                      <span
+                        className={`admin-email-source-pill${
+                          emailStats?.source === 'brevo_live' ? ' is-live' : ''
+                        }`}
+                      >
+                        <span className="admin-email-source-dot" aria-hidden="true" />
+                        {emailStats?.source === 'brevo_live' ? 'Live from Brevo' : 'Tracked by Slate'}
+                      </span>
+                    </div>
+
+                    <div className="admin-email-quota-grid">
+                      <div className="admin-quota-stat">
+                        <span className="admin-kpi-label">Sent Today</span>
+                        <strong className="admin-quota-stat-val">
+                          {emailStats?.sentToday ?? 0}
+                        </strong>
+                        <span className="admin-kpi-meta">
+                          {emailStats?.slateSentToday ?? 0} via Slate functions
+                        </span>
+                      </div>
+                      <div className="admin-quota-stat">
+                        <span className="admin-kpi-label">Remaining Today</span>
+                        <strong
+                          className={`admin-quota-stat-val admin-quota-stat-val--${emailQuotaTone}`}
+                        >
+                          {emailStats?.remainingToday ?? 300}
+                        </strong>
+                        <span className="admin-kpi-meta">
+                          {100 - emailUsagePct}% available
+                        </span>
+                      </div>
+                      <div className="admin-quota-stat">
+                        <span className="admin-kpi-label">Daily Free Limit</span>
+                        <strong className="admin-quota-stat-val">
+                          {emailStats?.dailyLimit ?? 300}
+                        </strong>
+                        <span className="admin-kpi-meta">
+                          Plan: {emailStats?.planType || 'free'}
+                        </span>
+                      </div>
+                      <div className="admin-quota-stat">
+                        <span className="admin-kpi-label">Failed Today</span>
+                        <strong
+                          className={`admin-quota-stat-val${
+                            (emailStats?.failedToday ?? 0) > 0 ? ' admin-quota-stat-val--danger' : ''
+                          }`}
+                        >
+                          {emailStats?.failedToday ?? 0}
+                        </strong>
+                        <span className="admin-kpi-meta">Delivery errors logged</span>
+                      </div>
+                    </div>
+
+                    <div className="admin-quota-bar-wrap">
+                      <div className="admin-quota-bar" role="progressbar" aria-valuenow={emailUsagePct} aria-valuemin={0} aria-valuemax={100}>
+                        <div
+                          className={`admin-quota-fill admin-quota-fill--${emailQuotaTone}`}
+                          style={{ width: `${emailUsagePct}%` }}
+                        />
+                      </div>
+                      <div className="admin-quota-bar-caption">
+                        <span>{emailUsagePct}% of daily free limit used</span>
+                        <span>
+                          {emailStats?.sentToday ?? 0} / {emailStats?.dailyLimit ?? 300} emails
+                        </span>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="admin-card" aria-label="Recent email delivery logs">
+                    <div className="admin-card-header admin-card-header--split">
+                      <div>
+                        <h2 className="admin-card-title">
+                          Recent Email Deliveries ({filteredEmailLogs.length})
+                        </h2>
+                        <p className="admin-card-sub">
+                          Latest transactional emails sent by Slate (Task Assigned, Task Completed, Daily Digest).
+                        </p>
+                      </div>
+                      <div className="admin-search-box">
+                        <Search size={14} aria-hidden="true" />
+                        <input
+                          type="search"
+                          placeholder="Search recipient, subject, or type…"
+                          value={emailSearch}
+                          onChange={(e) => setEmailSearch(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    {filteredEmailLogs.length === 0 ? (
+                      <p className="admin-empty-state">
+                        No email deliveries logged yet. New Task Assigned, Task Completed, and Daily Digest emails will appear here automatically.
+                      </p>
+                    ) : (
+                      <div className="admin-table-wrap">
+                        <table className="admin-table">
+                          <thead>
+                            <tr>
+                              <th>Type</th>
+                              <th>Recipient</th>
+                              <th>Subject</th>
+                              <th>Status</th>
+                              <th>Sent At</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredEmailLogs.map((log) => {
+                              const kindMeta = EMAIL_KIND_META[log.kind] || {
+                                label: log.kind || 'Email',
+                                tone: 'neutral',
+                              };
+                              const isFailed = log.status === 'failed';
+                              return (
+                                <tr key={log.id}>
+                                  <td>
+                                    <span className={`activity-badge activity-badge--${kindMeta.tone}`}>
+                                      {kindMeta.label}
+                                    </span>
+                                  </td>
+                                  <td>
+                                    <span className="admin-user-email">{log.recipient_email}</span>
+                                  </td>
+                                  <td>{log.subject || '—'}</td>
+                                  <td>
+                                    <span
+                                      className={`activity-badge ${
+                                        isFailed ? 'activity-badge--danger' : 'activity-badge--success'
+                                      }`}
+                                    >
+                                      {isFailed ? 'Failed' : 'Sent'}
+                                    </span>
+                                    {isFailed && log.error_message && (
+                                      <div className="admin-email-error-note" title={log.error_message}>
+                                        {log.error_message}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="admin-muted-cell">
+                                    {formatDateTime(log.created_at)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {/* VIEW 6: SECURITY */}
               {activeNav === 'security' && (
                 <div className="admin-insights-grid">
                   <section className="admin-card">

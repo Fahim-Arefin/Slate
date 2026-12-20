@@ -225,15 +225,32 @@ Deno.serve(async (req: Request) => {
     });
   }
 
+  const providerKey = useResend ? "resend" : "brevo";
   if (!sendRes.ok) {
     const errBody = await sendRes.text();
     const providerName = useResend ? "Resend" : "Brevo";
     console.error(`${providerName} completion email error (${sendRes.status}): ${errBody}`);
+    await adminClient.from("email_logs").insert({
+      provider: providerKey,
+      kind: "task_completed",
+      recipient_email: ownerEmail,
+      subject,
+      status: "failed",
+      error_message: `${providerName} error (${sendRes.status})`,
+    });
     return jsonResponse(
-      { ok: false, provider: useResend ? "resend" : "brevo", error: `${providerName} error (${sendRes.status})` },
+      { ok: false, provider: providerKey, error: `${providerName} error (${sendRes.status})` },
       502,
     );
   }
+
+  await adminClient.from("email_logs").insert({
+    provider: providerKey,
+    kind: "task_completed",
+    recipient_email: ownerEmail,
+    subject,
+    status: "sent",
+  });
 
   const { error: stampError } = await adminClient
     .from("tasks")
@@ -244,5 +261,5 @@ Deno.serve(async (req: Request) => {
     console.error("Failed to stamp completed_notified_at:", stampError.message);
   }
 
-  return jsonResponse({ ok: true, provider: useResend ? "resend" : "brevo", to: ownerEmail });
+  return jsonResponse({ ok: true, provider: providerKey, to: ownerEmail });
 });

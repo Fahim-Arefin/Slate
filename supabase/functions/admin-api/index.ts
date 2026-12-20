@@ -118,12 +118,15 @@ Deno.serve(async (req: Request) => {
       if (list.length < 1000) break;
     }
 
+    const todayStartUTC = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
     const [
       { data: rolesRows },
       { data: projectsRows },
       { data: tasksRows },
       { data: collabRows },
       { data: logsRows },
+      { data: emailLogsRows },
+      { data: todayEmailRows },
     ] = await Promise.all([
       adminClient.from("user_roles").select("user_id, role, updated_at"),
       adminClient.from("projects").select("id, owner_id, owner_email, name, created_at"),
@@ -136,7 +139,58 @@ Deno.serve(async (req: Request) => {
         .select("id, actor_id, actor_email, actor_role, action, entity_type, entity_id, details, created_at")
         .order("created_at", { ascending: false })
         .limit(150),
+      adminClient
+        .from("email_logs")
+        .select("id, provider, kind, recipient_email, subject, status, error_message, created_at")
+        .order("created_at", { ascending: false })
+        .limit(80),
+      adminClient
+        .from("email_logs")
+        .select("id, status")
+        .gte("created_at", todayStartUTC),
     ]);
+
+    const slateSentToday = (todayEmailRows || []).filter((r) => r.status === "sent").length;
+    const slateFailedToday = (todayEmailRows || []).filter((r) => r.status === "failed").length;
+
+    // Fetch live Brevo daily remaining quota (covers BOTH Slate app emails + Supabase Auth SMTP!)
+    const brevoApiKey = Deno.env.get("BREVO_API_KEY")?.trim();
+    const dailyLimit = 300;
+    let brevoLiveRemaining: number | null = null;
+    let brevoPlanType: string | null = null;
+    let brevoSource: "brevo_live" | "slate_logs" = "slate_logs";
+
+    if (brevoApiKey) {
+      try {
+        const brevoRes = await fetch("https://api.brevo.com/v3/account", {
+          headers: { "api-key": brevoApiKey, accept: "application/json" },
+        });
+        if (brevoRes.ok) {
+          const acc = await brevoRes.json();
+          const plans = Array.isArray(acc?.plan) ? acc.plan : [];
+          const emailPlan =
+            plans.find((p: Record<string, unknown>) => p?.type === "free") ||
+            plans.find((p: Record<string, unknown>) => p?.creditsType === "sendLimit") ||
+            plans[0];
+          if (emailPlan && typeof emailPlan.credits === "number") {
+            brevoLiveRemaining = Math.max(0, Math.round(emailPlan.credits));
+            brevoPlanType = typeof emailPlan.type === "string" ? emailPlan.type : "free";
+            brevoSource = "brevo_live";
+          }
+        }
+      } catch (e) {
+        console.error("Brevo account quota check error:", e);
+      }
+    }
+
+    const remainingToday =
+      brevoLiveRemaining !== null
+        ? brevoLiveRemaining
+        : Math.max(0, dailyLimit - slateSentToday);
+    const sentToday =
+      brevoLiveRemaining !== null
+        ? Math.max(slateSentToday, dailyLimit - brevoLiveRemaining)
+        : slateSentToday;
 
     const roleMap = new Map<string, string>();
     for (const r of rolesRows || []) {
@@ -256,6 +310,18 @@ Deno.serve(async (req: Request) => {
       users,
       projects,
       activityLogs: logsRows || [],
+      emailStats: {
+        provider: "brevo",
+        planType: brevoPlanType || "free",
+        source: brevoSource,
+        dailyLimit,
+        sentToday,
+        remainingToday,
+        slateSentToday,
+        failedToday: slateFailedToday,
+        resetsAt: "00:00 UTC",
+      },
+      emailLogs: emailLogsRows || [],
     });
   }
 

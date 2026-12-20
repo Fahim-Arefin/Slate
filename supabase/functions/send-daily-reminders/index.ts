@@ -521,14 +521,31 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const providerKey = useResend ? "resend" : "brevo";
     if (!sendRes.ok) {
       const errBody = await sendRes.text();
       const providerName = useResend ? "Resend" : "Brevo";
       const message = `${providerName} error for ${recipientEmail} (${sendRes.status}): ${errBody}`;
       console.error(message);
       errors.push(message);
+      await supabase.from("email_logs").insert({
+        provider: providerKey,
+        kind: "daily_digest",
+        recipient_email: recipientEmail,
+        subject,
+        status: "failed",
+        error_message: `${providerName} error (${sendRes.status})`,
+      });
       continue;
     }
+
+    await supabase.from("email_logs").insert({
+      provider: providerKey,
+      kind: "daily_digest",
+      recipient_email: recipientEmail,
+      subject,
+      status: "sent",
+    });
 
     usersNotified += 1;
     tasksFlagged += totalForUser;
