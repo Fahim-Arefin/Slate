@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Folder, Plus, Users } from 'lucide-react';
 import { sortColumnTasks } from '../utils/dates';
 import BoardToolbar from './BoardToolbar';
@@ -36,6 +37,9 @@ export default function KanbanBoard({
   const [dropTarget, setDropTarget] = useState(null);
   const [quickTitle, setQuickTitle] = useState('');
 
+  const draggingIdRef = useRef(null);
+  const columnBodyRefs = useRef({});
+
   const sortedByColumn = useMemo(() => {
     const map = {};
     for (const col of COLUMNS) {
@@ -50,12 +54,58 @@ export default function KanbanBoard({
   }, [tasks, todayISO, sortBy]);
 
   const resetDragState = () => {
+    draggingIdRef.current = null;
     setDraggingId(null);
     setDragOverColumn(null);
     setDropTarget(null);
   };
 
+  // Gap-free drop slot calculation: measures every non-dragged card in the column
+  const computeDropSlot = (columnId, clientY, activeDraggedId) => {
+    const bodyEl = columnBodyRefs.current[columnId];
+    const columnTasks = sortedByColumn[columnId] || [];
+    const withoutDragged = columnTasks.filter((t) => t.id !== activeDraggedId);
+
+    if (!bodyEl || withoutDragged.length === 0) {
+      return { insertIndex: 0, indicator: null };
+    }
+
+    const cardEls = Array.from(bodyEl.querySelectorAll('[data-task-id]')).filter(
+      (el) => el.getAttribute('data-task-id') !== activeDraggedId,
+    );
+
+    if (cardEls.length === 0) {
+      return { insertIndex: 0, indicator: null };
+    }
+
+    for (let i = 0; i < cardEls.length; i += 1) {
+      const rect = cardEls[i].getBoundingClientRect();
+      const midpoint = rect.top + rect.height / 2;
+      if (clientY < midpoint) {
+        return {
+          insertIndex: i,
+          indicator: {
+            columnId,
+            targetTaskId: cardEls[i].getAttribute('data-task-id'),
+            position: 'before',
+          },
+        };
+      }
+    }
+
+    const lastEl = cardEls[cardEls.length - 1];
+    return {
+      insertIndex: cardEls.length,
+      indicator: {
+        columnId,
+        targetTaskId: lastEl.getAttribute('data-task-id'),
+        position: 'after',
+      },
+    };
+  };
+
   const handleDragStart = (event, taskId) => {
+    draggingIdRef.current = taskId;
     setDraggingId(taskId);
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', taskId);
@@ -68,89 +118,48 @@ export default function KanbanBoard({
   const handleDragOverColumn = (event, columnId) => {
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
+
     if (dragOverColumn !== columnId) {
       setDragOverColumn(columnId);
     }
-    // If hovering empty column space (not a card), clear card-specific indicator
-    if (!event.target.closest('.task-card') && dropTarget !== null) {
-      setDropTarget(null);
-    }
+
+    const activeDraggedId = draggingIdRef.current || draggingId;
+    const { indicator } = computeDropSlot(columnId, event.clientY, activeDraggedId);
+
+    setDropTarget((prev) => {
+      if (
+        prev?.columnId === indicator?.columnId &&
+        prev?.targetTaskId === indicator?.targetTaskId &&
+        prev?.position === indicator?.position
+      ) {
+        return prev;
+      }
+      return indicator;
+    });
   };
 
   const handleDragLeaveColumn = (event, columnId) => {
     if (!event.currentTarget.contains(event.relatedTarget) && dragOverColumn === columnId) {
       setDragOverColumn(null);
-      if (dropTarget?.columnId === columnId) {
-        setDropTarget(null);
-      }
-    }
-  };
-
-  const handleDragOverCard = (event, targetTask) => {
-    event.preventDefault();
-    event.stopPropagation();
-    event.dataTransfer.dropEffect = 'move';
-
-    const columnId = targetTask.status;
-    if (dragOverColumn !== columnId) {
-      setDragOverColumn(columnId);
-    }
-
-    if (targetTask.id === draggingId) {
-      if (dropTarget !== null) setDropTarget(null);
-      return;
-    }
-
-    const rect = event.currentTarget.getBoundingClientRect();
-    const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-
-    if (
-      !dropTarget ||
-      dropTarget.columnId !== columnId ||
-      dropTarget.targetTaskId !== targetTask.id ||
-      dropTarget.position !== position
-    ) {
-      setDropTarget({ columnId, targetTaskId: targetTask.id, position });
-    }
-  };
-
-  const handleDropOnCard = (event, targetTask) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const taskId = event.dataTransfer.getData('text/plain') || draggingId;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-    const columnId = targetTask.status;
-    const columnTasks = sortedByColumn[columnId] || [];
-
-    resetDragState();
-
-    if (!taskId || taskId === targetTask.id) return;
-
-    const withoutDragged = columnTasks.filter((t) => t.id !== taskId);
-    const targetIdx = withoutDragged.findIndex((t) => t.id === targetTask.id);
-    if (targetIdx === -1) return;
-
-    const insertIndex = position === 'before' ? targetIdx : targetIdx + 1;
-    if (onReorderTask) {
-      onReorderTask(taskId, columnId, insertIndex, columnTasks);
-    } else {
-      onMoveTask(taskId, columnId);
+      setDropTarget((prev) => (prev?.columnId === columnId ? null : prev));
     }
   };
 
   const handleDropOnColumn = (event, columnId) => {
     event.preventDefault();
-    const taskId = event.dataTransfer.getData('text/plain') || draggingId;
+    const taskId = event.dataTransfer.getData('text/plain') || draggingIdRef.current || draggingId;
     const columnTasks = sortedByColumn[columnId] || [];
+    const { insertIndex } = computeDropSlot(columnId, event.clientY, taskId);
 
-    resetDragState();
+    // Clear drag chrome synchronously with the optimistic reorder so there is zero frame jump
+    flushSync(() => {
+      resetDragState();
+    });
 
     if (!taskId) return;
 
-    const withoutDragged = columnTasks.filter((t) => t.id !== taskId);
     if (onReorderTask) {
-      onReorderTask(taskId, columnId, withoutDragged.length, columnTasks);
+      onReorderTask(taskId, columnId, insertIndex, columnTasks);
     } else {
       onMoveTask(taskId, columnId);
     }
@@ -253,7 +262,12 @@ export default function KanbanBoard({
                 </div>
               </header>
 
-              <div className="column-body">
+              <div
+                className="column-body"
+                ref={(el) => {
+                  columnBodyRefs.current[column.id] = el;
+                }}
+              >
                 {!isViewingCollabProject && column.id === 'todo' && onQuickAddTask && (
                   <form className="quick-add-form" onSubmit={handleQuickAddSubmit}>
                     <Plus size={15} className="quick-add-icon" aria-hidden="true" />
@@ -291,8 +305,6 @@ export default function KanbanBoard({
                         dropPosition={cardDropPos}
                         onDragStart={handleDragStart}
                         onDragEnd={handleDragEnd}
-                        onDragOverCard={handleDragOverCard}
-                        onDropOnCard={handleDropOnCard}
                         onEdit={onEditTask}
                         onDelete={onDeleteTask}
                         onStatusChange={onMoveTask}

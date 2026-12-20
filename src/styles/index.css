@@ -1773,16 +1773,14 @@ dialog::backdrop {
   }
 }
 
-/* 2: Smooth DnD Insertion Indicators */
+/* 2: Smooth DnD Insertion Indicators (no transform jank on release) */
 .task-card {
   position: relative;
-  transition: transform 140ms ease, box-shadow 140ms ease, opacity 140ms ease,
-    border-color 140ms ease, background-color 140ms ease;
+  transition: box-shadow 120ms ease, border-color 120ms ease, background-color 120ms ease;
 }
 
 .task-card.is-dragging {
-  opacity: 0.42;
-  transform: scale(0.985);
+  opacity: 0.35;
 }
 
 .task-card.is-drop-before::before,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Shield } from 'lucide-react';
 import AdminDashboard from './components/AdminDashboard';
 import AuthScreen from './components/AuthScreen';
@@ -176,8 +177,16 @@ export default function App() {
   );
 
   const pendingDeletesRef = useRef(new Map());
+  const pendingLocalMutationsRef = useRef(new Map());
   const lastFocusRefreshRef = useRef(0);
   const projectIdsRef = useRef(new Set());
+
+  const markLocalMutation = useCallback((ids, ttlMs = 3000) => {
+    const expiresAt = Date.now() + ttlMs;
+    for (const id of ids) {
+      pendingLocalMutationsRef.current.set(id, expiresAt);
+    }
+  }, []);
 
   const userId = session?.user?.id ?? null;
   const userEmail = (session?.user?.email || '').trim().toLowerCase();
@@ -471,6 +480,13 @@ export default function App() {
 
           const rawRow = payload.new;
           if (!rawRow || !rawRow.id) return;
+
+          // Ignore our own recent optimistic mutation echoes so drag-and-drop never flickers
+          const muteUntil = pendingLocalMutationsRef.current.get(rawRow.id);
+          if (muteUntil && muteUntil > Date.now()) {
+            return;
+          }
+
           const mapped = mapTaskRow(rawRow);
           const isVisibleToMe =
             mapped.userId === userId ||
@@ -1153,23 +1169,21 @@ export default function App() {
       );
       const nextPosition = targetColumnTasks.length > 0 ? minPos - 1000 : 1000;
 
-      setTasks((prev) =>
-        prev.map((task) =>
-          task.id === taskId
-            ? { ...task, status: nextStatus, position: nextPosition, updatedAt: now }
-            : task,
-        ),
-      );
+      markLocalMutation([taskId]);
+      flushSync(() => {
+        setTasks((prev) =>
+          prev.map((task) =>
+            task.id === taskId
+              ? { ...task, status: nextStatus, position: nextPosition, updatedAt: now }
+              : task,
+          ),
+        );
+      });
 
       runSync(() =>
         updateTask(taskId, { status: nextStatus, position: nextPosition, updatedAt: now }),
       )
         .then((saved) => {
-          setTasks((prev) =>
-            prev.map((task) =>
-              task.id === saved.id && task.updatedAt <= saved.updatedAt ? saved : task,
-            ),
-          );
           triggerCompletionEmailIfNeeded(previousTask, saved);
         })
         .catch((err) => {
@@ -1241,32 +1255,38 @@ export default function App() {
         });
       }
 
+      markLocalMutation(Array.from(positionUpdates.keys()));
+
+      // Synchronous optimistic paint inside the drop tick — zero frame flicker or jump-back
+      flushSync(() => {
+        if (switchedToManual) {
+          setSortBy('manual');
+        }
+        setTasks((prev) =>
+          prev.map((task) => {
+            if (task.id === taskId) {
+              return {
+                ...task,
+                status: targetColumnId,
+                position: positionUpdates.get(taskId),
+                updatedAt: now,
+              };
+            }
+            if (positionUpdates.has(task.id)) {
+              return {
+                ...task,
+                position: positionUpdates.get(task.id),
+                updatedAt: now,
+              };
+            }
+            return task;
+          }),
+        );
+      });
+
       if (switchedToManual) {
-        setSortBy('manual');
         showToast({ message: 'Switched sort to Manual (Custom Order)' });
       }
-
-      // Immediate optimistic update (zero flicker)
-      setTasks((prev) =>
-        prev.map((task) => {
-          if (task.id === taskId) {
-            return {
-              ...task,
-              status: targetColumnId,
-              position: positionUpdates.get(taskId),
-              updatedAt: now,
-            };
-          }
-          if (positionUpdates.has(task.id)) {
-            return {
-              ...task,
-              position: positionUpdates.get(task.id),
-              updatedAt: now,
-            };
-          }
-          return task;
-        }),
-      );
 
       // Sync dragged task + any re-indexed neighbors in background
       const syncPromises = Array.from(positionUpdates.entries()).map(([id, pos]) => {

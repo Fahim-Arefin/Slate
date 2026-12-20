@@ -85,11 +85,10 @@ export default function TaskCard({
   return (
     <article
       className={`task-card ${cardStateClass} ${isDragging ? 'is-dragging' : ''} ${dropClass}`}
+      data-task-id={task.id}
       draggable
       onDragStart={(event) => onDragStart(event, task.id)}
       onDragEnd={onDragEnd}
-      onDragOver={(event) => onDragOverCard?.(event, task)}
-      onDrop={(event) => onDropOnCard?.(event, task)}
       onClick={handleCardClick}
     >
       <div className="task-card-top">
