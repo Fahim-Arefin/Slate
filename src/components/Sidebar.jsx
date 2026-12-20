@@ -30,7 +30,6 @@ const PRIORITY_OPTIONS = [
 ];
 
 export default function Sidebar({
-  sidebarWidth = 270,
   onStartResize,
   onResetSidebarWidth,
   mobileOpen = false,
@@ -135,7 +134,6 @@ export default function Sidebar({
 
       <aside
         className={`sidebar${mobileOpen ? ' is-mobile-open' : ''}`}
-        style={{ '--sidebar-width': `${sidebarWidth}px` }}
         aria-label="Projects, collaboration, and filters"
       >
         <div className="sidebar-mobile-header">

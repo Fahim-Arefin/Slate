@@ -6,7 +6,6 @@ import {
   Eye,
   EyeOff,
   Loader2,
-  Mail,
   Moon,
   RefreshCw,
   Sun,
@@ -35,7 +34,6 @@ export default function AuthScreen({
   onSignUp,
   onResendConfirmation,
   onResetPassword,
-  onSendMagicLink,
   onUpdatePassword,
   isPasswordRecovery = false,
   onExitRecovery,
@@ -155,23 +153,6 @@ export default function AuthScreen({
       return;
     }
 
-    if (mode === 'magic') {
-      setSubmitting(true);
-      try {
-        const result = await onSendMagicLink(trimmedEmail);
-        if (result?.error) {
-          setError(formatAuthError(result.error));
-        } else {
-          setInfoMessage('Magic sign-in link sent! Check your email inbox to open Slate.');
-        }
-      } catch (err) {
-        setError(formatAuthError(err));
-      } finally {
-        setSubmitting(false);
-      }
-      return;
-    }
-
     if (password.length < 6) {
       setError('Password must be at least 6 characters.');
       return;
@@ -215,7 +196,6 @@ export default function AuthScreen({
     signin: 'Welcome back',
     signup: 'Create your account',
     forgot: 'Reset your password',
-    magic: 'Sign in with a magic link',
     recovery: 'Choose a new password',
   };
 
@@ -223,7 +203,6 @@ export default function AuthScreen({
     signin: 'Sign in to access your synced Slate task board.',
     signup: 'Create an account to sync your tasks across devices.',
     forgot: 'Enter your account email and we will send you a password reset link.',
-    magic: 'We will email you a one-click sign-in link—no password needed.',
     recovery: 'Enter a new password for your Slate account.',
   };
 
@@ -231,7 +210,6 @@ export default function AuthScreen({
     signin: submitting ? 'Signing in…' : 'Sign In',
     signup: submitting ? 'Creating account…' : 'Create Account',
     forgot: submitting ? 'Sending link…' : 'Send Reset Link',
-    magic: submitting ? 'Sending link…' : 'Email Magic Link',
     recovery: submitting ? 'Updating…' : 'Update Password',
   };
 
@@ -487,21 +465,7 @@ export default function AuthScreen({
               </button>
             </form>
 
-            {mode === 'signin' && onSendMagicLink && (
-              <div className="auth-secondary-actions">
-                <button
-                  type="button"
-                  className="auth-inline-link auth-magic-btn"
-                  onClick={() => handleModeChange('magic')}
-                  disabled={submitting}
-                >
-                  <Mail size={14} aria-hidden="true" />
-                  <span>Or sign in with a 1-click email link</span>
-                </button>
-              </div>
-            )}
-
-            {(mode === 'forgot' || mode === 'magic') && (
+            {mode === 'forgot' && (
               <div className="auth-secondary-actions">
                 <button
                   type="button"

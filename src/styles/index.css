@@ -262,7 +262,7 @@ button {
 /* Workspace Layout */
 .app-workspace {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width, 270px) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -1854,8 +1854,8 @@ body.is-resizing-sidebar {
 
 .sidebar {
   position: relative;
-  width: var(--sidebar-width, 270px);
-  flex: 0 0 var(--sidebar-width, 270px);
+  width: 100%;
+  min-width: 0;
   container-type: inline-size;
 }
 
@@ -1898,6 +1898,10 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 }
 
 @media (max-width: 960px) {
+  .app-workspace {
+    grid-template-columns: 1fr !important;
+  }
+
   .mobile-sidebar-toggle {
     display: inline-flex;
   }

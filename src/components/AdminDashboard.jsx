@@ -3,7 +3,6 @@ import {
   Activity,
   AlertCircle,
   ArrowLeft,
-  BarChart3,
   CheckCircle2,
   Crown,
   Eye,
@@ -11,16 +10,20 @@ import {
   Folder,
   KeyRound,
   Layers,
+  LayoutDashboard,
   Loader2,
   LogOut,
+  Menu,
   Moon,
   RefreshCw,
   Search,
   Shield,
+  ShieldCheck,
   Sun,
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import {
   adminCreateUser,
@@ -50,6 +53,14 @@ const ACTION_META = {
   collaborator_added: { label: 'Collab Added', tone: 'success' },
   collaborator_removed: { label: 'Collab Removed', tone: 'warn' },
 };
+
+const NAV_ITEMS = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, sub: 'Executive overview & workspace health' },
+  { id: 'users', label: 'Users & Roles', icon: Users, sub: 'Create accounts, assign roles, reset passwords' },
+  { id: 'projects', label: 'Projects', icon: Folder, sub: 'All workspace projects & completion status' },
+  { id: 'activities', label: 'Activities', icon: Activity, sub: 'Audit feed for users, admins & super admins' },
+  { id: 'security', label: 'Security', icon: ShieldCheck, sub: 'Manage your admin password & role boundaries' },
+];
 
 function formatDateTime(iso) {
   if (!iso) return 'Never';
@@ -115,9 +126,10 @@ export default function AdminDashboard({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const [activeTab, setActiveTab] = useState('users');
+  const [activeNav, setActiveNav] = useState('dashboard');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  // Create user form
+  // Create user form (inline on Users page)
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -125,8 +137,9 @@ export default function AdminDashboard({
   const [autoConfirm, setAutoConfirm] = useState(true);
   const [creating, setCreating] = useState(false);
 
-  // User search + actions
+  // Search & actions
   const [userSearch, setUserSearch] = useState('');
+  const [projectSearch, setProjectSearch] = useState('');
   const [busyUserId, setBusyUserId] = useState(null);
   const [pendingDeleteUser, setPendingDeleteUser] = useState(null);
   const [resetTargetUser, setResetTargetUser] = useState(null);
@@ -166,15 +179,23 @@ export default function AdminDashboard({
   const currentUser = data?.currentUser || null;
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const summary = data?.summary || null;
+  const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeNav) || NAV_ITEMS[0];
 
   const filteredUsers = useMemo(() => {
     const list = data?.users || [];
     const q = userSearch.trim().toLowerCase();
     if (!q) return list;
-    return list.filter(
-      (u) => u.email.includes(q) || u.role.replace('_', ' ').includes(q),
-    );
+    return list.filter((u) => u.email.includes(q) || u.role.replace('_', ' ').includes(q));
   }, [data?.users, userSearch]);
+
+  const filteredProjects = useMemo(() => {
+    const list = data?.projects || [];
+    const q = projectSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.ownerEmail.toLowerCase().includes(q),
+    );
+  }, [data?.projects, projectSearch]);
 
   const filteredLogs = useMemo(() => {
     const list = data?.activityLogs || [];
@@ -196,6 +217,11 @@ export default function AdminDashboard({
       .sort((a, b) => b.tasksOwned + b.tasksAssigned - (a.tasksOwned + a.tasksAssigned))
       .slice(0, 6);
   }, [data?.users]);
+
+  const handleSelectNav = (id) => {
+    setActiveNav(id);
+    setMobileNavOpen(false);
+  };
 
   const handleCreateUser = async (event) => {
     event.preventDefault();
@@ -303,436 +329,676 @@ export default function AdminDashboard({
       : 0;
 
   return (
-    <div className="admin-shell">
-      <header className="admin-header">
-        <div className="admin-header-left">
-          <button type="button" className="btn btn-ghost" onClick={onBackToBoard}>
-            <ArrowLeft size={16} aria-hidden="true" />
-            <span>Back to Board</span>
-          </button>
+    <div className="admin-layout">
+      {mobileNavOpen && (
+        <div
+          className="sidebar-mobile-backdrop"
+          aria-hidden="true"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      {/* Left Sidebar Navigation */}
+      <aside className={`admin-sidebar${mobileNavOpen ? ' is-open' : ''}`} aria-label="Admin navigation">
+        <div className="admin-sidebar-top">
           <div className="admin-brand">
             <span className="admin-brand-icon" aria-hidden="true">
               <Shield size={17} />
             </span>
-            <div>
-              <h1 className="admin-brand-title">Slate Admin Console</h1>
-              <span className="admin-brand-sub">
-                {currentUser?.email || 'Super Admin Control Center'}
-              </span>
+            <div className="admin-brand-text">
+              <span className="admin-brand-title">Slate Admin</span>
+              {currentUser?.role && (
+                <span className={`role-pill role-pill--${currentUser.role}`}>
+                  {currentUser.role === 'super_admin' && <Crown size={10} aria-hidden="true" />}
+                  <span>{currentUser.role.replace('_', ' ')}</span>
+                </span>
+              )}
             </div>
-            {currentUser?.role && (
-              <span className={`role-pill role-pill--${currentUser.role}`}>
-                {currentUser.role === 'super_admin' && <Crown size={11} aria-hidden="true" />}
-                <span>{currentUser.role.replace('_', ' ')}</span>
-              </span>
-            )}
           </div>
+
+          <button
+            type="button"
+            className="card-icon-btn admin-mobile-close"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="Close admin menu"
+          >
+            <X size={17} aria-hidden="true" />
+          </button>
         </div>
 
-        <div className="admin-header-actions">
+        <nav className="admin-nav">
+          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+            const count =
+              id === 'users'
+                ? data?.users?.length
+                : id === 'projects'
+                  ? data?.projects?.length
+                  : id === 'activities'
+                    ? data?.activityLogs?.length
+                    : null;
+            return (
+              <button
+                key={id}
+                type="button"
+                className={`admin-nav-item${activeNav === id ? ' is-active' : ''}`}
+                onClick={() => handleSelectNav(id)}
+                aria-current={activeNav === id ? 'page' : undefined}
+              >
+                <span className="admin-nav-item-left">
+                  <Icon size={16} aria-hidden="true" />
+                  <span>{label}</span>
+                </span>
+                {typeof count === 'number' && <span className="admin-nav-count">{count}</span>}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="admin-sidebar-footer">
+          {currentUser?.email && (
+            <div className="admin-signedin-box" title={currentUser.email}>
+              <span className="admin-signedin-label">Signed in as</span>
+              <span className="admin-signedin-email">{currentUser.email}</span>
+            </div>
+          )}
+
+          <button type="button" className="btn btn-ghost admin-footer-btn" onClick={onBackToBoard}>
+            <ArrowLeft size={15} aria-hidden="true" />
+            <span>Back to Slate Board</span>
+          </button>
+
+          <div className="admin-footer-row">
+            <button
+              type="button"
+              className="btn btn-ghost admin-footer-half"
+              onClick={onToggleTheme}
+            >
+              {isDark ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
+              <span>{isDark ? 'Light' : 'Dark'}</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost header-signout-btn admin-footer-half"
+              onClick={onSignOut}
+            >
+              <LogOut size={15} aria-hidden="true" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Right Main Content */}
+      <div className="admin-content-shell">
+        <header className="admin-topbar">
+          <div className="admin-topbar-left">
+            <button
+              type="button"
+              className="btn btn-icon admin-mobile-menu-btn"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open admin menu"
+            >
+              <Menu size={18} aria-hidden="true" />
+            </button>
+            <div>
+              <h1 className="admin-page-title">{activeNavMeta.label}</h1>
+              <p className="admin-page-sub">{activeNavMeta.sub}</p>
+            </div>
+          </div>
+
           <button
             type="button"
             className="btn btn-ghost"
             onClick={() => loadOverview(true)}
             disabled={refreshing}
-            title="Refresh admin data"
           >
             <RefreshCw size={15} className={refreshing ? 'auth-spinner' : ''} aria-hidden="true" />
-            <span className="btn-label">Refresh</span>
+            <span>Refresh</span>
           </button>
+        </header>
 
-          <button
-            type="button"
-            className="btn btn-icon"
-            onClick={onToggleTheme}
-            aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-          >
-            {isDark ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
-          </button>
-
-          <button type="button" className="btn btn-ghost header-signout-btn" onClick={onSignOut}>
-            <LogOut size={16} aria-hidden="true" />
-            <span className="btn-label">Sign Out</span>
-          </button>
-        </div>
-      </header>
-
-      <main className="admin-main">
-        {loading ? (
-          <div className="admin-loading">
-            <Loader2 size={24} className="auth-spinner" aria-hidden="true" />
-            <span>Loading admin telemetry…</span>
-          </div>
-        ) : error ? (
-          <div className="admin-error-card" role="alert">
-            <AlertCircle size={20} aria-hidden="true" />
-            <div>
-              <strong>Could not load Admin Dashboard</strong>
-              <p>{error}</p>
+        <main className="admin-main">
+          {loading ? (
+            <div className="admin-loading">
+              <Loader2 size={24} className="auth-spinner" aria-hidden="true" />
+              <span>Loading admin telemetry…</span>
             </div>
-            <button type="button" className="btn btn-primary" onClick={() => loadOverview(false)}>
-              Retry
-            </button>
-          </div>
-        ) : (
-          <>
-            {/* Executive KPI Strip */}
-            <section className="admin-kpi-grid" aria-label="Workspace metrics">
-              <div className="admin-kpi-card">
-                <div className="admin-kpi-top">
-                  <span className="admin-kpi-label">Total Users</span>
-                  <Users size={16} className="admin-kpi-icon admin-kpi-icon--blue" />
-                </div>
-                <div className="admin-kpi-value">{summary.totalUsers}</div>
-                <div className="admin-kpi-meta">
-                  {summary.confirmedUsers} confirmed · {summary.superAdmins} super admin
-                  {summary.superAdmins === 1 ? '' : 's'}
-                </div>
+          ) : error ? (
+            <div className="admin-error-card" role="alert">
+              <AlertCircle size={20} aria-hidden="true" />
+              <div>
+                <strong>Could not load Admin Dashboard</strong>
+                <p>{error}</p>
               </div>
-
-              <div className="admin-kpi-card">
-                <div className="admin-kpi-top">
-                  <span className="admin-kpi-label">Projects</span>
-                  <Folder size={16} className="admin-kpi-icon admin-kpi-icon--purple" />
-                </div>
-                <div className="admin-kpi-value">{summary.totalProjects}</div>
-                <div className="admin-kpi-meta">
-                  {summary.totalCollaborators} collaborator link
-                  {summary.totalCollaborators === 1 ? '' : 's'}
-                </div>
-              </div>
-
-              <div className="admin-kpi-card">
-                <div className="admin-kpi-top">
-                  <span className="admin-kpi-label">Total Tasks</span>
-                  <Layers size={16} className="admin-kpi-icon admin-kpi-icon--blue" />
-                </div>
-                <div className="admin-kpi-value">{summary.totalTasks}</div>
-                <div className="admin-kpi-meta">
-                  {summary.todoTasks} To Do · {summary.inProgressTasks} In Progress
-                </div>
-              </div>
-
-              <div className="admin-kpi-card">
-                <div className="admin-kpi-top">
-                  <span className="admin-kpi-label">Completed</span>
-                  <CheckCircle2 size={16} className="admin-kpi-icon admin-kpi-icon--green" />
-                </div>
-                <div className="admin-kpi-value">{summary.doneTasks}</div>
-                <div className="admin-kpi-meta">{completionPct}% overall completion rate</div>
-              </div>
-
-              <div
-                className={`admin-kpi-card${summary.overdueTasks > 0 ? ' admin-kpi-card--danger' : ''}`}
-              >
-                <div className="admin-kpi-top">
-                  <span className="admin-kpi-label">Overdue Tasks</span>
-                  <AlertCircle size={16} className="admin-kpi-icon admin-kpi-icon--red" />
-                </div>
-                <div className="admin-kpi-value">{summary.overdueTasks}</div>
-                <div className="admin-kpi-meta">Across all projects</div>
-              </div>
-            </section>
-
-            {/* Navigation Tabs */}
-            <nav className="admin-tabs" aria-label="Admin sections">
-              <button
-                type="button"
-                className={`admin-tab${activeTab === 'users' ? ' is-active' : ''}`}
-                onClick={() => setActiveTab('users')}
-              >
-                <Users size={15} aria-hidden="true" />
-                <span>Users &amp; Roles</span>
-                <span className="admin-tab-count">{data.users.length}</span>
+              <button type="button" className="btn btn-primary" onClick={() => loadOverview(false)}>
+                Retry
               </button>
-              <button
-                type="button"
-                className={`admin-tab${activeTab === 'activity' ? ' is-active' : ''}`}
-                onClick={() => setActiveTab('activity')}
-              >
-                <Activity size={15} aria-hidden="true" />
-                <span>Activity Feed</span>
-                <span className="admin-tab-count">{data.activityLogs.length}</span>
-              </button>
-              <button
-                type="button"
-                className={`admin-tab${activeTab === 'insights' ? ' is-active' : ''}`}
-                onClick={() => setActiveTab('insights')}
-              >
-                <BarChart3 size={15} aria-hidden="true" />
-                <span>Insights &amp; Security</span>
-              </button>
-            </nav>
+            </div>
+          ) : (
+            <>
+              {/* VIEW 1: DASHBOARD OVERVIEW */}
+              {activeNav === 'dashboard' && (
+                <div className="admin-panel-stack">
+                  <section className="admin-kpi-grid" aria-label="Workspace metrics">
+                    <div className="admin-kpi-card">
+                      <div className="admin-kpi-top">
+                        <span className="admin-kpi-label">Total Users</span>
+                        <Users size={16} className="admin-kpi-icon admin-kpi-icon--blue" />
+                      </div>
+                      <div className="admin-kpi-value">{summary.totalUsers}</div>
+                      <div className="admin-kpi-meta">
+                        {summary.confirmedUsers} verified · {summary.superAdmins} super admin
+                      </div>
+                    </div>
 
-            {/* TAB 1: USERS & ROLES */}
-            {activeTab === 'users' && (
-              <div className="admin-panel-stack">
-                <section className="admin-card" aria-label="Create new user">
-                  <div className="admin-card-header">
-                    <div>
+                    <div className="admin-kpi-card">
+                      <div className="admin-kpi-top">
+                        <span className="admin-kpi-label">Projects</span>
+                        <Folder size={16} className="admin-kpi-icon admin-kpi-icon--purple" />
+                      </div>
+                      <div className="admin-kpi-value">{summary.totalProjects}</div>
+                      <div className="admin-kpi-meta">
+                        {summary.totalCollaborators} collaborator link
+                        {summary.totalCollaborators === 1 ? '' : 's'}
+                      </div>
+                    </div>
+
+                    <div className="admin-kpi-card">
+                      <div className="admin-kpi-top">
+                        <span className="admin-kpi-label">Total Tasks</span>
+                        <Layers size={16} className="admin-kpi-icon admin-kpi-icon--blue" />
+                      </div>
+                      <div className="admin-kpi-value">{summary.totalTasks}</div>
+                      <div className="admin-kpi-meta">
+                        {summary.todoTasks} To Do · {summary.inProgressTasks} In Progress
+                      </div>
+                    </div>
+
+                    <div className="admin-kpi-card">
+                      <div className="admin-kpi-top">
+                        <span className="admin-kpi-label">Completed</span>
+                        <CheckCircle2 size={16} className="admin-kpi-icon admin-kpi-icon--green" />
+                      </div>
+                      <div className="admin-kpi-value">{summary.doneTasks}</div>
+                      <div className="admin-kpi-meta">{completionPct}% completion rate</div>
+                    </div>
+
+                    <div
+                      className={`admin-kpi-card${summary.overdueTasks > 0 ? ' admin-kpi-card--danger' : ''}`}
+                    >
+                      <div className="admin-kpi-top">
+                        <span className="admin-kpi-label">Overdue</span>
+                        <AlertCircle size={16} className="admin-kpi-icon admin-kpi-icon--red" />
+                      </div>
+                      <div className="admin-kpi-value">{summary.overdueTasks}</div>
+                      <div className="admin-kpi-meta">Across all projects</div>
+                    </div>
+                  </section>
+
+                  <div className="admin-insights-grid">
+                    <section className="admin-card">
+                      <h2 className="admin-card-title">Task Status Distribution</h2>
+                      <p className="admin-card-sub">
+                        Live breakdown across {summary.totalTasks} tasks.
+                      </p>
+                      <div className="admin-progress-bar">
+                        <div
+                          className="admin-progress-seg admin-progress-seg--todo"
+                          style={{
+                            width: `${summary.totalTasks ? (summary.todoTasks / summary.totalTasks) * 100 : 0}%`,
+                          }}
+                        />
+                        <div
+                          className="admin-progress-seg admin-progress-seg--progress"
+                          style={{
+                            width: `${summary.totalTasks ? (summary.inProgressTasks / summary.totalTasks) * 100 : 0}%`,
+                          }}
+                        />
+                        <div
+                          className="admin-progress-seg admin-progress-seg--done"
+                          style={{
+                            width: `${summary.totalTasks ? (summary.doneTasks / summary.totalTasks) * 100 : 0}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="admin-legend">
+                        <span>
+                          <i className="dot dot--todo" /> To Do ({summary.todoTasks})
+                        </span>
+                        <span>
+                          <i className="dot dot--progress" /> In Progress ({summary.inProgressTasks})
+                        </span>
+                        <span>
+                          <i className="dot dot--done" /> Done ({summary.doneTasks})
+                        </span>
+                      </div>
+                    </section>
+
+                    <section className="admin-card">
+                      <h2 className="admin-card-title">Top Active Users</h2>
+                      <p className="admin-card-sub">Ranked by owned + assigned workload.</p>
+                      <ul className="admin-leaderboard">
+                        {topUsers.map((u) => {
+                          const total = u.tasksOwned + u.tasksAssigned;
+                          const pct =
+                            u.tasksOwned > 0 ? Math.round((u.tasksDone / u.tasksOwned) * 100) : 0;
+                          return (
+                            <li key={u.id} className="admin-leader-row">
+                              <div className="admin-leader-info">
+                                <span className="admin-user-email">{u.email}</span>
+                                <span className={`role-pill role-pill--${u.role}`}>
+                                  {u.role.replace('_', ' ')}
+                                </span>
+                              </div>
+                              <div className="admin-leader-bar-wrap">
+                                <div className="admin-leader-bar">
+                                  <div className="admin-leader-fill" style={{ width: `${pct}%` }} />
+                                </div>
+                                <span className="admin-leader-stat">
+                                  {total} tasks · {pct}%
+                                </span>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+
+                    <section className="admin-card admin-card--span2">
+                      <div className="admin-card-header admin-card-header--split">
+                        <div>
+                          <h2 className="admin-card-title">Recent Activity</h2>
+                          <p className="admin-card-sub">Latest actions across your workspace.</p>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => handleSelectNav('activities')}
+                        >
+                          View All Activity
+                        </button>
+                      </div>
+                      {(data?.activityLogs || []).length === 0 ? (
+                        <p className="admin-empty-state">No activity recorded yet.</p>
+                      ) : (
+                        <ul className="admin-activity-list">
+                          {(data?.activityLogs || []).slice(0, 6).map((log) => {
+                            const meta = ACTION_META[log.action] || {
+                              label: log.action,
+                              tone: 'neutral',
+                            };
+                            return (
+                              <li key={log.id} className="admin-activity-row">
+                                <span className={`activity-badge activity-badge--${meta.tone}`}>
+                                  {meta.label}
+                                </span>
+                                <div className="admin-activity-body">
+                                  <span className="admin-activity-desc">{describeActivity(log)}</span>
+                                  <span className="admin-activity-actor">
+                                    by <strong>{log.actor_email || 'system'}</strong>
+                                    <span className={`role-pill role-pill--${log.actor_role}`}>
+                                      {log.actor_role.replace('_', ' ')}
+                                    </span>
+                                  </span>
+                                </div>
+                                <time className="admin-activity-time" dateTime={log.created_at}>
+                                  {formatDateTime(log.created_at)}
+                                </time>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </section>
+                  </div>
+                </div>
+              )}
+
+              {/* VIEW 2: USERS & ROLES (inline Create New User — no pop-up modal) */}
+              {activeNav === 'users' && (
+                <div className="admin-panel-stack">
+                  <section className="admin-card" aria-label="Create new user">
+                    <div className="admin-card-header">
                       <h2 className="admin-card-title">
                         <UserPlus size={16} aria-hidden="true" />
                         <span>Create New User</span>
                       </h2>
                       <p className="admin-card-sub">
-                        Instant account creation with auto-confirmation — bypasses email rate limits.
+                        Create accounts inline with auto-confirmation — bypasses email rate limits.
                       </p>
                     </div>
-                  </div>
 
-                  <form className="admin-create-form" onSubmit={handleCreateUser}>
-                    <div className="field">
-                      <label className="field-label" htmlFor="admin-new-email">
-                        Email
-                      </label>
-                      <input
-                        id="admin-new-email"
-                        type="email"
-                        className="field-input"
-                        placeholder="teammate@example.com"
-                        value={newEmail}
-                        onChange={(e) => setNewEmail(e.target.value)}
-                        required
-                        disabled={creating}
-                      />
-                    </div>
-
-                    <div className="field">
-                      <label className="field-label" htmlFor="admin-new-password">
-                        Password
-                      </label>
-                      <div className="password-input-wrap">
+                    <form className="admin-create-form" onSubmit={handleCreateUser}>
+                      <div className="field">
+                        <label className="field-label" htmlFor="admin-new-email">
+                          Email
+                        </label>
                         <input
-                          id="admin-new-password"
-                          type={showNewPassword ? 'text' : 'password'}
-                          className="field-input password-field-input"
-                          placeholder="Min 6 characters"
-                          value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
-                          minLength={6}
+                          id="admin-new-email"
+                          type="email"
+                          className="field-input"
+                          placeholder="teammate@example.com"
+                          value={newEmail}
+                          onChange={(e) => setNewEmail(e.target.value)}
                           required
                           disabled={creating}
                         />
-                        <button
-                          type="button"
-                          className="password-eye-btn"
-                          onClick={() => setShowNewPassword((v) => !v)}
-                          aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                      </div>
+
+                      <div className="field">
+                        <label className="field-label" htmlFor="admin-new-password">
+                          Password
+                        </label>
+                        <div className="password-input-wrap">
+                          <input
+                            id="admin-new-password"
+                            type={showNewPassword ? 'text' : 'password'}
+                            className="field-input password-field-input"
+                            placeholder="Min 6 characters"
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            minLength={6}
+                            required
+                            disabled={creating}
+                          />
+                          <button
+                            type="button"
+                            className="password-eye-btn"
+                            onClick={() => setShowNewPassword((v) => !v)}
+                            aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                          >
+                            {showNewPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="field">
+                        <label className="field-label" htmlFor="admin-new-role">
+                          Role
+                        </label>
+                        <select
+                          id="admin-new-role"
+                          className="field-select"
+                          value={newRole}
+                          onChange={(e) => setNewRole(e.target.value)}
+                          disabled={creating}
                         >
-                          {showNewPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                          <option value="user">User</option>
+                          <option value="admin">Admin</option>
+                          {isSuperAdmin && <option value="super_admin">Super Admin</option>}
+                        </select>
+                      </div>
+
+                      <div className="admin-create-submit-col">
+                        <button type="submit" className="btn btn-primary" disabled={creating}>
+                          {creating ? (
+                            <Loader2 size={15} className="auth-spinner" />
+                          ) : (
+                            <UserPlus size={15} />
+                          )}
+                          <span>{creating ? 'Creating…' : 'Create User'}</span>
                         </button>
+                      </div>
+                    </form>
+
+                    <label className="auto-reset-toggle admin-autoconfirm-toggle">
+                      <input
+                        type="checkbox"
+                        checked={autoConfirm}
+                        onChange={(e) => setAutoConfirm(e.target.checked)}
+                      />
+                      <span>Auto-confirm email so the user can sign in immediately</span>
+                    </label>
+                  </section>
+
+                  <section className="admin-card" aria-label="User directory">
+                    <div className="admin-card-header admin-card-header--split">
+                      <div>
+                        <h2 className="admin-card-title">All Users ({filteredUsers.length})</h2>
+                        <p className="admin-card-sub">
+                          Assign roles, set passwords, inspect workload, or remove accounts.
+                        </p>
+                      </div>
+                      <div className="admin-search-box">
+                        <Search size={14} aria-hidden="true" />
+                        <input
+                          type="search"
+                          placeholder="Search by email or role…"
+                          value={userSearch}
+                          onChange={(e) => setUserSearch(e.target.value)}
+                        />
                       </div>
                     </div>
 
-                    <div className="field">
-                      <label className="field-label" htmlFor="admin-new-role">
-                        Role
-                      </label>
-                      <select
-                        id="admin-new-role"
-                        className="field-select"
-                        value={newRole}
-                        onChange={(e) => setNewRole(e.target.value)}
-                        disabled={creating}
-                      >
-                        <option value="user">User</option>
-                        <option value="admin">Admin</option>
-                        {isSuperAdmin && <option value="super_admin">Super Admin</option>}
-                      </select>
+                    {resetTargetUser && (
+                      <form className="admin-reset-pwd-bar" onSubmit={handleResetPasswordSubmit}>
+                        <span>
+                          Set new password for <strong>{resetTargetUser.email}</strong>:
+                        </span>
+                        <div className="password-input-wrap admin-reset-pwd-input">
+                          <input
+                            type={showResetPassword ? 'text' : 'password'}
+                            className="field-input password-field-input"
+                            placeholder="New password (min 6 chars)"
+                            value={resetPasswordVal}
+                            onChange={(e) => setResetPasswordVal(e.target.value)}
+                            minLength={6}
+                            required
+                            autoFocus
+                          />
+                          <button
+                            type="button"
+                            className="password-eye-btn"
+                            onClick={() => setShowResetPassword((v) => !v)}
+                            aria-label={showResetPassword ? 'Hide password' : 'Show password'}
+                          >
+                            {showResetPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                          </button>
+                        </div>
+                        <button
+                          type="submit"
+                          className="btn btn-primary btn-sm"
+                          disabled={busyUserId === resetTargetUser.id}
+                        >
+                          Save Password
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            setResetTargetUser(null);
+                            setResetPasswordVal('');
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                    )}
+
+                    <div className="admin-table-wrap">
+                      <table className="admin-table">
+                        <thead>
+                          <tr>
+                            <th>User</th>
+                            <th>Role</th>
+                            <th>Projects</th>
+                            <th>Tasks</th>
+                            <th>Last Sign In</th>
+                            <th className="admin-th-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredUsers.map((u) => {
+                            const isSelf = u.id === currentUser?.id;
+                            const canChangeRole =
+                              !isSelf && (isSuperAdmin || u.role !== 'super_admin');
+                            const canDelete = !isSelf && (isSuperAdmin || u.role === 'user');
+                            const canResetPwd = isSuperAdmin || u.role !== 'super_admin';
+
+                            return (
+                              <tr key={u.id}>
+                                <td>
+                                  <div className="admin-user-cell">
+                                    <span className="admin-user-email">
+                                      {u.email}
+                                      {isSelf && <span className="admin-you-tag">YOU</span>}
+                                    </span>
+                                    <span className="admin-user-meta">
+                                      {u.emailConfirmed ? 'Verified' : 'Unconfirmed'} · Joined{' '}
+                                      {formatDateTime(u.createdAt)}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td>
+                                  {canChangeRole ? (
+                                    <select
+                                      className="admin-role-select"
+                                      value={u.role}
+                                      disabled={busyUserId === u.id}
+                                      onChange={(e) => handleRoleChange(u, e.target.value)}
+                                      aria-label={`Role for ${u.email}`}
+                                    >
+                                      <option value="user">User</option>
+                                      <option value="admin">Admin</option>
+                                      {isSuperAdmin && (
+                                        <option value="super_admin">Super Admin</option>
+                                      )}
+                                    </select>
+                                  ) : (
+                                    <span className={`role-pill role-pill--${u.role}`}>
+                                      {u.role === 'super_admin' && <Crown size={11} />}
+                                      <span>{u.role.replace('_', ' ')}</span>
+                                    </span>
+                                  )}
+                                </td>
+                                <td>
+                                  <span className="admin-num-pill">{u.projectsCount} / 3</span>
+                                </td>
+                                <td>
+                                  <div className="admin-task-metrics">
+                                    <span>{u.tasksOwned} owned</span>
+                                    <span>·</span>
+                                    <span>{u.tasksAssigned} assigned</span>
+                                    <span>·</span>
+                                    <span className="is-done">{u.tasksDone} done</span>
+                                    {u.tasksOverdue > 0 && (
+                                      <>
+                                        <span>·</span>
+                                        <span className="is-overdue">{u.tasksOverdue} overdue</span>
+                                      </>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="admin-muted-cell">
+                                  {formatDateTime(u.lastSignInAt)}
+                                </td>
+                                <td className="admin-actions-cell">
+                                  {canResetPwd && (
+                                    <button
+                                      type="button"
+                                      className="card-icon-btn"
+                                      onClick={() => {
+                                        setResetTargetUser(u);
+                                        setResetPasswordVal('');
+                                      }}
+                                      title={`Set password for ${u.email}`}
+                                      aria-label={`Set password for ${u.email}`}
+                                    >
+                                      <KeyRound size={14} />
+                                    </button>
+                                  )}
+                                  {canDelete && (
+                                    <button
+                                      type="button"
+                                      className="card-icon-btn card-icon-btn--danger"
+                                      onClick={() => setPendingDeleteUser(u)}
+                                      disabled={busyUserId === u.id}
+                                      title={`Delete ${u.email}`}
+                                      aria-label={`Delete ${u.email}`}
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
+                  </section>
+                </div>
+              )}
 
-                    <div className="admin-create-submit-col">
-                      <button type="submit" className="btn btn-primary" disabled={creating}>
-                        {creating ? (
-                          <Loader2 size={15} className="auth-spinner" />
-                        ) : (
-                          <UserPlus size={15} />
-                        )}
-                        <span>{creating ? 'Creating…' : 'Create User'}</span>
-                      </button>
-                    </div>
-                  </form>
-
-                  <label className="auto-reset-toggle admin-autoconfirm-toggle">
-                    <input
-                      type="checkbox"
-                      checked={autoConfirm}
-                      onChange={(e) => setAutoConfirm(e.target.checked)}
-                    />
-                    <span>Auto-confirm email so the user can sign in immediately</span>
-                  </label>
-                </section>
-
-                <section className="admin-card" aria-label="User directory">
+              {/* VIEW 3: PROJECTS */}
+              {activeNav === 'projects' && (
+                <section className="admin-card" aria-label="All workspace projects">
                   <div className="admin-card-header admin-card-header--split">
                     <div>
-                      <h2 className="admin-card-title">All Users ({filteredUsers.length})</h2>
+                      <h2 className="admin-card-title">
+                        All Projects ({filteredProjects.length})
+                      </h2>
                       <p className="admin-card-sub">
-                        Assign roles, reset passwords, inspect workload, or remove accounts.
+                        Every user can own up to 3 projects and collaborate on others.
                       </p>
                     </div>
                     <div className="admin-search-box">
                       <Search size={14} aria-hidden="true" />
                       <input
                         type="search"
-                        placeholder="Search by email or role…"
-                        value={userSearch}
-                        onChange={(e) => setUserSearch(e.target.value)}
+                        placeholder="Search project or owner…"
+                        value={projectSearch}
+                        onChange={(e) => setProjectSearch(e.target.value)}
                       />
                     </div>
                   </div>
-
-                  {resetTargetUser && (
-                    <form className="admin-reset-pwd-bar" onSubmit={handleResetPasswordSubmit}>
-                      <span>
-                        Set new password for <strong>{resetTargetUser.email}</strong>:
-                      </span>
-                      <div className="password-input-wrap admin-reset-pwd-input">
-                        <input
-                          type={showResetPassword ? 'text' : 'password'}
-                          className="field-input password-field-input"
-                          placeholder="New password (min 6 chars)"
-                          value={resetPasswordVal}
-                          onChange={(e) => setResetPasswordVal(e.target.value)}
-                          minLength={6}
-                          required
-                          autoFocus
-                        />
-                        <button
-                          type="button"
-                          className="password-eye-btn"
-                          onClick={() => setShowResetPassword((v) => !v)}
-                          aria-label={showResetPassword ? 'Hide password' : 'Show password'}
-                        >
-                          {showResetPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                        </button>
-                      </div>
-                      <button
-                        type="submit"
-                        className="btn btn-primary btn-sm"
-                        disabled={busyUserId === resetTargetUser.id}
-                      >
-                        Save Password
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => {
-                          setResetTargetUser(null);
-                          setResetPasswordVal('');
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </form>
-                  )}
 
                   <div className="admin-table-wrap">
                     <table className="admin-table">
                       <thead>
                         <tr>
-                          <th>User</th>
-                          <th>Role</th>
-                          <th>Projects</th>
-                          <th>Tasks (Owned / Assigned / Done)</th>
-                          <th>Last Sign In</th>
-                          <th className="admin-th-right">Actions</th>
+                          <th>Project</th>
+                          <th>Owner</th>
+                          <th>Tasks</th>
+                          <th>Progress</th>
+                          <th>Created</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredUsers.map((u) => {
-                          const isSelf = u.id === currentUser?.id;
-                          const canChangeRole =
-                            !isSelf && (isSuperAdmin || u.role !== 'super_admin');
-                          const canDelete =
-                            !isSelf && (isSuperAdmin || u.role === 'user');
-                          const canResetPwd = isSuperAdmin || u.role !== 'super_admin';
-
+                        {filteredProjects.map((p) => {
+                          const pct =
+                            p.tasksCount > 0 ? Math.round((p.doneCount / p.tasksCount) * 100) : 0;
                           return (
-                            <tr key={u.id}>
+                            <tr key={p.id}>
                               <td>
-                                <div className="admin-user-cell">
-                                  <span className="admin-user-email">
-                                    {u.email}
-                                    {isSelf && <span className="admin-you-tag">YOU</span>}
-                                  </span>
-                                  <span className="admin-user-meta">
-                                    {u.emailConfirmed ? 'Verified' : 'Unconfirmed'} · Joined{' '}
-                                    {formatDateTime(u.createdAt)}
-                                  </span>
-                                </div>
+                                <span className="admin-user-email">
+                                  <Folder size={14} className="admin-kpi-icon--blue" />
+                                  {p.name}
+                                </span>
                               </td>
-                              <td>
-                                {canChangeRole ? (
-                                  <select
-                                    className="admin-role-select"
-                                    value={u.role}
-                                    disabled={busyUserId === u.id}
-                                    onChange={(e) => handleRoleChange(u, e.target.value)}
-                                    aria-label={`Role for ${u.email}`}
-                                  >
-                                    <option value="user">User</option>
-                                    <option value="admin">Admin</option>
-                                    {isSuperAdmin && (
-                                      <option value="super_admin">Super Admin</option>
-                                    )}
-                                  </select>
-                                ) : (
-                                  <span className={`role-pill role-pill--${u.role}`}>
-                                    {u.role === 'super_admin' && <Crown size={11} />}
-                                    <span>{u.role.replace('_', ' ')}</span>
-                                  </span>
-                                )}
-                              </td>
-                              <td>
-                                <span className="admin-num-pill">{u.projectsCount} / 3</span>
-                              </td>
+                              <td className="admin-muted-cell">{p.ownerEmail || '—'}</td>
                               <td>
                                 <div className="admin-task-metrics">
-                                  <span>{u.tasksOwned} owned</span>
+                                  <span>{p.tasksCount} total</span>
                                   <span>·</span>
-                                  <span>{u.tasksAssigned} assigned</span>
-                                  <span>·</span>
-                                  <span className="is-done">{u.tasksDone} done</span>
-                                  {u.tasksOverdue > 0 && (
+                                  <span className="is-done">{p.doneCount} done</span>
+                                  {p.overdueCount > 0 && (
                                     <>
                                       <span>·</span>
-                                      <span className="is-overdue">{u.tasksOverdue} overdue</span>
+                                      <span className="is-overdue">{p.overdueCount} overdue</span>
                                     </>
                                   )}
                                 </div>
                               </td>
-                              <td className="admin-muted-cell">
-                                {formatDateTime(u.lastSignInAt)}
+                              <td>
+                                <div className="admin-leader-bar-wrap">
+                                  <div className="admin-leader-bar">
+                                    <div className="admin-leader-fill" style={{ width: `${pct}%` }} />
+                                  </div>
+                                  <span className="admin-leader-stat">{pct}%</span>
+                                </div>
                               </td>
-                              <td className="admin-actions-cell">
-                                {canResetPwd && (
-                                  <button
-                                    type="button"
-                                    className="card-icon-btn"
-                                    onClick={() => {
-                                      setResetTargetUser(u);
-                                      setResetPasswordVal('');
-                                    }}
-                                    title={`Set password for ${u.email}`}
-                                    aria-label={`Set password for ${u.email}`}
-                                  >
-                                    <KeyRound size={14} />
-                                  </button>
-                                )}
-                                {canDelete && (
-                                  <button
-                                    type="button"
-                                    className="card-icon-btn card-icon-btn--danger"
-                                    onClick={() => setPendingDeleteUser(u)}
-                                    disabled={busyUserId === u.id}
-                                    title={`Delete ${u.email}`}
-                                    aria-label={`Delete ${u.email}`}
-                                  >
-                                    <Trash2 size={14} />
-                                  </button>
-                                )}
-                              </td>
+                              <td className="admin-muted-cell">{formatDateTime(p.createdAt)}</td>
                             </tr>
                           );
                         })}
@@ -740,194 +1006,153 @@ export default function AdminDashboard({
                     </table>
                   </div>
                 </section>
-              </div>
-            )}
+              )}
 
-            {/* TAB 2: ACTIVITY FEED */}
-            {activeTab === 'activity' && (
-              <section className="admin-card" aria-label="Activity audit log">
-                <div className="admin-card-header admin-card-header--split">
-                  <div className="admin-filter-pills" role="group" aria-label="Filter activity">
-                    {[
-                      { id: 'all', label: 'All Activity' },
-                      { id: 'my', label: 'My Activity' },
-                      { id: 'super_admin', label: 'Super Admin Activity' },
-                      { id: 'users', label: 'Users Activity' },
-                    ].map((pill) => (
-                      <button
-                        key={pill.id}
-                        type="button"
-                        className={`admin-filter-pill${activityFilter === pill.id ? ' is-active' : ''}`}
-                        onClick={() => setActivityFilter(pill.id)}
-                      >
-                        {pill.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="admin-search-box">
-                    <Search size={14} aria-hidden="true" />
-                    <input
-                      type="search"
-                      placeholder="Filter by email or action…"
-                      value={activitySearch}
-                      onChange={(e) => setActivitySearch(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                {filteredLogs.length === 0 ? (
-                  <p className="admin-empty-state">
-                    No activity recorded for this filter yet. Actions on tasks, projects,
-                    collaborators, and admin changes will appear here automatically.
-                  </p>
-                ) : (
-                  <ul className="admin-activity-list">
-                    {filteredLogs.map((log) => {
-                      const meta = ACTION_META[log.action] || {
-                        label: log.action,
-                        tone: 'neutral',
-                      };
-                      return (
-                        <li key={log.id} className="admin-activity-row">
-                          <span className={`activity-badge activity-badge--${meta.tone}`}>
-                            {meta.label}
-                          </span>
-                          <div className="admin-activity-body">
-                            <span className="admin-activity-desc">{describeActivity(log)}</span>
-                            <span className="admin-activity-actor">
-                              by <strong>{log.actor_email || 'system'}</strong>
-                              <span className={`role-pill role-pill--${log.actor_role}`}>
-                                {log.actor_role.replace('_', ' ')}
-                              </span>
-                            </span>
-                          </div>
-                          <time className="admin-activity-time" dateTime={log.created_at}>
-                            {formatDateTime(log.created_at)}
-                          </time>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
-            )}
-
-            {/* TAB 3: INSIGHTS & SECURITY */}
-            {activeTab === 'insights' && (
-              <div className="admin-insights-grid">
-                <section className="admin-card">
-                  <h2 className="admin-card-title">Workspace Task Distribution</h2>
-                  <p className="admin-card-sub">
-                    Live status breakdown across all {summary.totalTasks} tasks.
-                  </p>
-                  <div className="admin-progress-bar">
-                    <div
-                      className="admin-progress-seg admin-progress-seg--todo"
-                      style={{
-                        width: `${summary.totalTasks ? (summary.todoTasks / summary.totalTasks) * 100 : 0}%`,
-                      }}
-                      title={`To Do: ${summary.todoTasks}`}
-                    />
-                    <div
-                      className="admin-progress-seg admin-progress-seg--progress"
-                      style={{
-                        width: `${summary.totalTasks ? (summary.inProgressTasks / summary.totalTasks) * 100 : 0}%`,
-                      }}
-                      title={`In Progress: ${summary.inProgressTasks}`}
-                    />
-                    <div
-                      className="admin-progress-seg admin-progress-seg--done"
-                      style={{
-                        width: `${summary.totalTasks ? (summary.doneTasks / summary.totalTasks) * 100 : 0}%`,
-                      }}
-                      title={`Done: ${summary.doneTasks}`}
-                    />
-                  </div>
-                  <div className="admin-legend">
-                    <span>
-                      <i className="dot dot--todo" /> To Do ({summary.todoTasks})
-                    </span>
-                    <span>
-                      <i className="dot dot--progress" /> In Progress ({summary.inProgressTasks})
-                    </span>
-                    <span>
-                      <i className="dot dot--done" /> Done ({summary.doneTasks})
-                    </span>
-                  </div>
-                </section>
-
-                <section className="admin-card">
-                  <h2 className="admin-card-title">Change My Password</h2>
-                  <p className="admin-card-sub">
-                    Signed in as <strong>{currentUser?.email}</strong>. Update your password anytime.
-                  </p>
-                  <form className="admin-own-pwd-form" onSubmit={handleOwnPasswordSubmit}>
-                    <div className="password-input-wrap">
-                      <input
-                        type={showOwnPassword ? 'text' : 'password'}
-                        className="field-input password-field-input"
-                        placeholder="Enter new password (min 6 chars)"
-                        value={ownPassword}
-                        onChange={(e) => setOwnPassword(e.target.value)}
-                        minLength={6}
-                        required
-                        disabled={updatingOwnPwd}
-                      />
-                      <button
-                        type="button"
-                        className="password-eye-btn"
-                        onClick={() => setShowOwnPassword((v) => !v)}
-                        aria-label={showOwnPassword ? 'Hide password' : 'Show password'}
-                      >
-                        {showOwnPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                      </button>
+              {/* VIEW 4: ACTIVITIES */}
+              {activeNav === 'activities' && (
+                <section className="admin-card" aria-label="Activity audit log">
+                  <div className="admin-card-header admin-card-header--split">
+                    <div className="admin-filter-pills" role="group" aria-label="Filter activity">
+                      {[
+                        { id: 'all', label: 'All Activity' },
+                        { id: 'my', label: 'My Activity' },
+                        { id: 'super_admin', label: 'Super Admin Activity' },
+                        { id: 'users', label: 'Users Activity' },
+                      ].map((pill) => (
+                        <button
+                          key={pill.id}
+                          type="button"
+                          className={`admin-filter-pill${activityFilter === pill.id ? ' is-active' : ''}`}
+                          onClick={() => setActivityFilter(pill.id)}
+                        >
+                          {pill.label}
+                        </button>
+                      ))}
                     </div>
-                    <button
-                      type="submit"
-                      className="btn btn-primary"
-                      disabled={updatingOwnPwd || ownPassword.length < 6}
-                    >
-                      {updatingOwnPwd ? 'Updating…' : 'Update My Password'}
-                    </button>
-                  </form>
-                </section>
 
-                <section className="admin-card admin-card--span2">
-                  <h2 className="admin-card-title">User Workload &amp; Completion Insights</h2>
-                  <p className="admin-card-sub">
-                    Most active accounts ranked by total owned + assigned tasks.
-                  </p>
-                  <ul className="admin-leaderboard">
-                    {topUsers.map((u) => {
-                      const total = u.tasksOwned + u.tasksAssigned;
-                      const pct = u.tasksOwned > 0 ? Math.round((u.tasksDone / u.tasksOwned) * 100) : 0;
-                      return (
-                        <li key={u.id} className="admin-leader-row">
-                          <div className="admin-leader-info">
-                            <span className="admin-user-email">{u.email}</span>
-                            <span className={`role-pill role-pill--${u.role}`}>
-                              {u.role.replace('_', ' ')}
+                    <div className="admin-search-box">
+                      <Search size={14} aria-hidden="true" />
+                      <input
+                        type="search"
+                        placeholder="Filter by email or action…"
+                        value={activitySearch}
+                        onChange={(e) => setActivitySearch(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {filteredLogs.length === 0 ? (
+                    <p className="admin-empty-state">
+                      No activity recorded for this filter yet.
+                    </p>
+                  ) : (
+                    <ul className="admin-activity-list">
+                      {filteredLogs.map((log) => {
+                        const meta = ACTION_META[log.action] || {
+                          label: log.action,
+                          tone: 'neutral',
+                        };
+                        return (
+                          <li key={log.id} className="admin-activity-row">
+                            <span className={`activity-badge activity-badge--${meta.tone}`}>
+                              {meta.label}
                             </span>
-                          </div>
-                          <div className="admin-leader-bar-wrap">
-                            <div className="admin-leader-bar">
-                              <div className="admin-leader-fill" style={{ width: `${pct}%` }} />
+                            <div className="admin-activity-body">
+                              <span className="admin-activity-desc">{describeActivity(log)}</span>
+                              <span className="admin-activity-actor">
+                                by <strong>{log.actor_email || 'system'}</strong>
+                                <span className={`role-pill role-pill--${log.actor_role}`}>
+                                  {log.actor_role.replace('_', ' ')}
+                                </span>
+                              </span>
                             </div>
-                            <span className="admin-leader-stat">
-                              {total} tasks · {pct}% done
-                            </span>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                            <time className="admin-activity-time" dateTime={log.created_at}>
+                              {formatDateTime(log.created_at)}
+                            </time>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </section>
-              </div>
-            )}
-          </>
-        )}
-      </main>
+              )}
+
+              {/* VIEW 5: SECURITY */}
+              {activeNav === 'security' && (
+                <div className="admin-insights-grid">
+                  <section className="admin-card">
+                    <h2 className="admin-card-title">Change My Password</h2>
+                    <p className="admin-card-sub">
+                      Signed in as <strong>{currentUser?.email}</strong>. Update your password
+                      anytime.
+                    </p>
+                    <form className="admin-own-pwd-form" onSubmit={handleOwnPasswordSubmit}>
+                      <div className="password-input-wrap">
+                        <input
+                          type={showOwnPassword ? 'text' : 'password'}
+                          className="field-input password-field-input"
+                          placeholder="Enter new password (min 6 chars)"
+                          value={ownPassword}
+                          onChange={(e) => setOwnPassword(e.target.value)}
+                          minLength={6}
+                          required
+                          disabled={updatingOwnPwd}
+                        />
+                        <button
+                          type="button"
+                          className="password-eye-btn"
+                          onClick={() => setShowOwnPassword((v) => !v)}
+                          aria-label={showOwnPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showOwnPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                        </button>
+                      </div>
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={updatingOwnPwd || ownPassword.length < 6}
+                      >
+                        {updatingOwnPwd ? 'Updating…' : 'Update My Password'}
+                      </button>
+                    </form>
+                  </section>
+
+                  <section className="admin-card">
+                    <h2 className="admin-card-title">Role Boundaries</h2>
+                    <p className="admin-card-sub">
+                      How permissions work across Slate.
+                    </p>
+                    <ul className="admin-role-guide">
+                      <li>
+                        <span className="role-pill role-pill--user">User</span>
+                        <span>
+                          Full control over their own projects (max 3), tasks, and collaborators.
+                          Restricted to Status + Collaborator Notes only on others&apos; shared
+                          projects. No access to <code>/admin</code>.
+                        </span>
+                      </li>
+                      <li>
+                        <span className="role-pill role-pill--admin">Admin</span>
+                        <span>
+                          Full workspace controls plus <code>/admin</code> access to create users,
+                          reset user passwords, and view analytics &amp; activity logs.
+                        </span>
+                      </li>
+                      <li>
+                        <span className="role-pill role-pill--super_admin">Super Admin</span>
+                        <span>
+                          Ultimate control — can promote/demote Admins &amp; Super Admins and delete
+                          any account.
+                        </span>
+                      </li>
+                    </ul>
+                  </section>
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      </div>
 
       <ConfirmModal
         isOpen={Boolean(pendingDeleteUser)}

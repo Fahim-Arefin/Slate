@@ -1,16 +1,13 @@
-import { useRef } from 'react';
 import {
   Bell,
   BellOff,
   Cloud,
-  Download,
   LogOut,
   Menu,
   Moon,
   Plus,
   Shield,
   Sun,
-  Upload,
   Users,
 } from 'lucide-react';
 import '../styles/auth.css';
@@ -19,8 +16,6 @@ export default function Header({
   theme,
   onToggleTheme,
   onNewTask,
-  onExport,
-  onImportFile,
   userEmail,
   syncing = false,
   collaboratorCount = 0,
@@ -34,20 +29,6 @@ export default function Header({
   isAdmin = false,
   onOpenAdmin,
 }) {
-  const fileInputRef = useRef(null);
-
-  const handleImportClick = () => {
-    fileInputRef.current?.click();
-  };
-
-  const handleFileChange = (event) => {
-    const file = event.target.files?.[0];
-    if (file) {
-      onImportFile(file);
-    }
-    event.target.value = '';
-  };
-
   const isDark = theme === 'dark';
 
   return (
@@ -112,38 +93,6 @@ export default function Header({
               <span className="header-count-pill">{collaboratorCount}</span>
             )}
           </button>
-        )}
-
-        {!isViewingCollabProject && (
-          <>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={onExport}
-              title="Export current project tasks as JSON"
-            >
-              <Download size={16} aria-hidden="true" />
-              <span className="btn-label">Export</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={handleImportClick}
-              title="Import tasks into current project from JSON"
-            >
-              <Upload size={16} aria-hidden="true" />
-              <span className="btn-label">Import</span>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              className="visually-hidden"
-              aria-label="Import tasks JSON file"
-              onChange={handleFileChange}
-            />
-          </>
         )}
 
         {userEmail && onToggleEmailReminders && (

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Shield } from 'lucide-react';
 import AdminDashboard from './components/AdminDashboard';
 import AuthScreen from './components/AuthScreen';
 import CollaboratorsModal from './components/CollaboratorsModal';
@@ -32,19 +33,13 @@ import {
   mapTaskRow,
   notifyTaskAssigned,
   notifyTaskCompleted,
-  replaceAllTasks,
   restoreTasks,
   setEmailNotificationsEnabled,
   syncUserTimezone,
   updateTask,
 } from './services/tasksApi';
 import { getTaskDeadlineState, getTodayISO } from './utils/dates';
-import {
-  STORAGE_KEY,
-  createTaskId,
-  exportTasksToJson,
-  parseImportedTasks,
-} from './utils/storage';
+import { createTaskId } from './utils/storage';
 
 const THEME_STORAGE_KEY = 'slate-color-scheme';
 const ACTIVE_PROJECT_STORAGE_KEY = 'slate-active-project';
@@ -134,17 +129,6 @@ function applyThemeMeta(theme) {
   }
 }
 
-function readLocalImportTasks() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = parseImportedTasks(raw);
-    return parsed.ok && parsed.tasks.length > 0 ? parsed.tasks : [];
-  } catch {
-    return [];
-  }
-}
-
 export default function App() {
   const [tasks, setTasks] = useState([]);
   const [projects, setProjects] = useState([]);
@@ -167,8 +151,6 @@ export default function App() {
   const [tasksLoading, setTasksLoading] = useState(false);
   const [tasksLoadedOnce, setTasksLoadedOnce] = useState(false);
   const [pendingSyncs, setPendingSyncs] = useState(0);
-  const [localImportTasks, setLocalImportTasks] = useState(() => readLocalImportTasks());
-  const [importingLocal, setImportingLocal] = useState(false);
   const [emailRemindersEnabled, setEmailRemindersEnabled] = useState(true);
   const [userTimezone, setUserTimezone] = useState(() => getBrowserTimezone() || 'Asia/Dhaka');
   const [collaborators, setCollaborators] = useState([]);
@@ -772,16 +754,6 @@ export default function App() {
     if (!supabase) return { error: new Error('Supabase is not configured.') };
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
       redirectTo: getAuthRedirectUrl(),
-    });
-    if (error) return { error };
-    return { ok: true };
-  }, []);
-
-  const handleSendMagicLink = useCallback(async (email) => {
-    if (!supabase) return { error: new Error('Supabase is not configured.') };
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: getAuthRedirectUrl(true) },
     });
     if (error) return { error };
     return { ok: true };
@@ -1438,132 +1410,6 @@ export default function App() {
     });
   }, [userId, isViewingCollabProject, effectiveProjectId, projectTasks, showToast, runSync]);
 
-  const handleExport = useCallback(() => {
-    const exportList = projectTasks.filter((task) => !task.userId || task.userId === userId);
-    exportTasksToJson(exportList);
-    showToast({
-      message: `Exported ${exportList.length} ${exportList.length === 1 ? 'task' : 'tasks'} from "${
-        activeProject?.name || 'Project'
-      }"`,
-    });
-  }, [projectTasks, userId, activeProject, showToast]);
-
-  const handleImportFile = useCallback(
-    async (file) => {
-      if (!userId || isViewingCollabProject || !effectiveProjectId) return;
-      try {
-        const text = await file.text();
-        const result = parseImportedTasks(text);
-        if (!result.ok) {
-          showToast({ message: result.error, variant: 'error' });
-          return;
-        }
-        const otherTasks = tasks.filter(
-          (task) => task.userId !== userId || task.projectId !== effectiveProjectId,
-        );
-        const previousProjectTasks = tasks.filter(
-          (task) => task.userId === userId && task.projectId === effectiveProjectId,
-        );
-        const importedWithOwner = result.tasks.map((task) => ({
-          ...task,
-          userId,
-          projectId: effectiveProjectId,
-        }));
-
-        setTasks([...importedWithOwner, ...otherTasks]);
-        setViewFilter('all');
-        setPriorityFilter('all');
-        setAssigneeFilter('all');
-        setSearchQuery('');
-
-        const importPromise = runSync(() =>
-          replaceAllTasks(userId, importedWithOwner, effectiveProjectId),
-        );
-
-        importPromise
-          .then((saved) => {
-            setTasks([...saved, ...otherTasks]);
-          })
-          .catch((err) => {
-            setTasks([...previousProjectTasks, ...otherTasks]);
-            showToast({
-              message: err?.message || 'Failed to import tasks to cloud.',
-              variant: 'error',
-            });
-          });
-
-        showToast({
-          message: `Imported ${result.tasks.length} ${
-            result.tasks.length === 1 ? 'task' : 'tasks'
-          } into "${activeProject?.name || 'Project'}"`,
-          undoLabel: 'Undo',
-          onUndo: () => {
-            setTasks([...previousProjectTasks, ...otherTasks]);
-            importPromise
-              .catch(() => {})
-              .then(() =>
-                runSync(() => replaceAllTasks(userId, previousProjectTasks, effectiveProjectId)),
-              )
-              .then((restored) => {
-                setTasks([...restored, ...otherTasks]);
-              })
-              .catch((err) => {
-                setTasks([...importedWithOwner, ...otherTasks]);
-                showToast({
-                  message: err?.message || 'Failed to undo import.',
-                  variant: 'error',
-                });
-              });
-          },
-        });
-      } catch {
-        showToast({ message: 'Could not read that file.', variant: 'error' });
-      }
-    },
-    [userId, isViewingCollabProject, effectiveProjectId, activeProject, tasks, showToast, runSync],
-  );
-
-  const handleImportLocalTasks = useCallback(async () => {
-    if (!userId || localImportTasks.length === 0 || importingLocal) return;
-    setImportingLocal(true);
-    try {
-      const localWithProject = localImportTasks.map((t) => ({
-        ...t,
-        projectId: defaultOwnedProjectId,
-      }));
-      const imported = await runSync(() => restoreTasks(userId, localWithProject));
-      setTasks((prev) => {
-        const byId = new Map(prev.map((task) => [task.id, task]));
-        for (const task of imported) {
-          byId.set(task.id, task);
-        }
-        return Array.from(byId.values());
-      });
-      try {
-        localStorage.removeItem(STORAGE_KEY);
-      } catch {
-        // Ignore blocked storage.
-      }
-      setLocalImportTasks([]);
-      showToast({
-        message: `Imported ${imported.length} local ${
-          imported.length === 1 ? 'task' : 'tasks'
-        } to Cloud`,
-      });
-    } catch (err) {
-      showToast({
-        message: err?.message || 'Failed to import local tasks.',
-        variant: 'error',
-      });
-    } finally {
-      setImportingLocal(false);
-    }
-  }, [userId, localImportTasks, importingLocal, runSync, showToast]);
-
-  const handleDismissLocalImport = useCallback(() => {
-    setLocalImportTasks([]);
-  }, []);
-
   const handleResetFilters = useCallback(() => {
     setViewFilter('all');
     setPriorityFilter('all');
@@ -1673,7 +1519,6 @@ export default function App() {
         onSignUp={handleSignUp}
         onResendConfirmation={handleResendConfirmation}
         onResetPassword={handleResetPassword}
-        onSendMagicLink={handleSendMagicLink}
         onUpdatePassword={handleUpdatePassword}
         isPasswordRecovery={isPasswordRecovery}
         onExitRecovery={() => setIsPasswordRecovery(false)}
@@ -1694,21 +1539,24 @@ export default function App() {
 
     if (!isAdmin) {
       return (
-        <main className="auth-loading">
-          <div className="admin-error-card" style={{ maxWidth: 460 }}>
-            <div>
-              <strong>Admin Access Required</strong>
-              <p>
-                Signed in as <strong>{session.user.email}</strong>. You do not have permission to
-                view the Admin Console.
-              </p>
-              <div style={{ marginTop: 14 }}>
-                <button type="button" className="btn btn-primary" onClick={() => navigateTo('/')}>
-                  Return to Slate Board
-                </button>
-              </div>
+        <main className="access-denied-page">
+          <section className="access-denied-card" aria-labelledby="access-denied-heading">
+            <span className="access-denied-icon" aria-hidden="true">
+              <Shield size={22} />
+            </span>
+            <h1 id="access-denied-heading" className="access-denied-title">
+              Admin access denied
+            </h1>
+            <p className="access-denied-desc">
+              You don&apos;t have permission to view this area. If you believe this is a mistake,
+              please contact your workspace administrator.
+            </p>
+            <div className="access-denied-actions">
+              <button type="button" className="btn btn-primary" onClick={() => navigateTo('/')}>
+                Return to Slate
+              </button>
             </div>
-          </div>
+          </section>
         </main>
       );
     }
@@ -1741,8 +1589,6 @@ export default function App() {
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onNewTask={() => handleOpenNewTask('todo')}
-        onExport={handleExport}
-        onImportFile={handleImportFile}
         userEmail={session.user.email}
         syncing={syncing}
         collaboratorCount={collaborators.length}
@@ -1757,36 +1603,8 @@ export default function App() {
         onOpenAdmin={() => navigateTo('/admin')}
       />
 
-      {localImportTasks.length > 0 && (
-        <div className="import-banner" role="region" aria-label="Import local tasks">
-          <span className="import-banner-text">
-            Found {localImportTasks.length} local{' '}
-            {localImportTasks.length === 1 ? 'task' : 'tasks'} in this browser — Import to Cloud
-          </span>
-          <div className="import-banner-actions">
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={handleImportLocalTasks}
-              disabled={importingLocal}
-            >
-              {importingLocal ? 'Importing…' : 'Import'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={handleDismissLocalImport}
-              disabled={importingLocal}
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="app-workspace">
+      <div className="app-workspace" style={{ '--sidebar-width': `${sidebarWidth}px` }}>
         <Sidebar
-          sidebarWidth={sidebarWidth}
           onStartResize={handleStartSidebarResize}
           onResetSidebarWidth={handleResetSidebarWidth}
           mobileOpen={mobileSidebarOpen}

@@ -126,10 +126,10 @@ Deno.serve(async (req: Request) => {
       { data: logsRows },
     ] = await Promise.all([
       adminClient.from("user_roles").select("user_id, role, updated_at"),
-      adminClient.from("projects").select("id, owner_id, name, created_at"),
+      adminClient.from("projects").select("id, owner_id, owner_email, name, created_at"),
       adminClient
         .from("tasks")
-        .select("id, user_id, assignee_email, status, priority, end_date, created_at"),
+        .select("id, user_id, project_id, assignee_email, status, priority, end_date, created_at"),
       adminClient.from("collaborators").select("id, owner_id"),
       adminClient
         .from("activity_logs")
@@ -153,6 +153,7 @@ Deno.serve(async (req: Request) => {
     const assignedTasksCount = new Map<string, number>();
     const doneTasksCount = new Map<string, number>();
     const overdueTasksCount = new Map<string, number>();
+    const projectStats = new Map<string, { total: number; done: number; overdue: number }>();
 
     let todoTotal = 0;
     let inProgressTotal = 0;
@@ -161,22 +162,53 @@ Deno.serve(async (req: Request) => {
 
     for (const t of tasksRows || []) {
       ownedTasksCount.set(t.user_id, (ownedTasksCount.get(t.user_id) || 0) + 1);
+      const pStat = t.project_id
+        ? projectStats.get(t.project_id) || { total: 0, done: 0, overdue: 0 }
+        : null;
+      if (pStat) pStat.total += 1;
+
       if (t.status === "done") {
         doneTotal += 1;
         doneTasksCount.set(t.user_id, (doneTasksCount.get(t.user_id) || 0) + 1);
+        if (pStat) pStat.done += 1;
       } else {
         if (t.status === "in_progress") inProgressTotal += 1;
         else todoTotal += 1;
         if (t.end_date && t.end_date < todayISO) {
           overdueTotal += 1;
           overdueTasksCount.set(t.user_id, (overdueTasksCount.get(t.user_id) || 0) + 1);
+          if (pStat) pStat.overdue += 1;
         }
+      }
+      if (t.project_id && pStat) {
+        projectStats.set(t.project_id, pStat);
       }
       if (t.assignee_email) {
         const clean = String(t.assignee_email).trim().toLowerCase();
         assignedTasksCount.set(clean, (assignedTasksCount.get(clean) || 0) + 1);
       }
     }
+
+    const emailById = new Map<string, string>();
+    for (const u of allUsers) {
+      if (u.email) emailById.set(u.id, u.email.trim().toLowerCase());
+    }
+
+    const projects = (projectsRows || [])
+      .map((p) => {
+        const st = projectStats.get(p.id) || { total: 0, done: 0, overdue: 0 };
+        return {
+          id: p.id,
+          name: p.name,
+          ownerId: p.owner_id,
+          ownerEmail: (p.owner_email || emailById.get(p.owner_id) || "").trim().toLowerCase(),
+          tasksCount: st.total,
+          doneCount: st.done,
+          overdueCount: st.overdue,
+          createdAt: p.created_at,
+        };
+      })
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
     let superAdminCount = 0;
     let adminCount = 0;
@@ -222,6 +254,7 @@ Deno.serve(async (req: Request) => {
         totalCollaborators: (collabRows || []).length,
       },
       users,
+      projects,
       activityLogs: logsRows || [],
     });
   }
