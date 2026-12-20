@@ -1,4 +1,14 @@
-import { AlertCircle, Calendar, Clock, FileText, Pencil, Trash2, User } from 'lucide-react';
+import {
+  AlertCircle,
+  Calendar,
+  Check,
+  Clock,
+  FileText,
+  MessageSquare,
+  Pencil,
+  Trash2,
+  User,
+} from 'lucide-react';
 import { formatShortDate, getTaskDeadlineState } from '../utils/dates';
 
 const PRIORITY_LABELS = {
@@ -28,6 +38,8 @@ export default function TaskCard({
   const assigneeDisplay = task.assigneeName || task.assigneeEmail;
   const deadlineState = getTaskDeadlineState(task, todayISO);
   const hasNotes = Boolean(task.notes && task.notes.trim());
+  const hasCollabNote = Boolean(task.collaboratorNote && task.collaboratorNote.trim());
+  const isDone = task.status === 'done';
   const startLabel = formatShortDate(task.startDate, todayISO);
   const endLabel = formatShortDate(task.endDate, todayISO);
 
@@ -45,9 +57,19 @@ export default function TaskCard({
       ? 'card--overdue'
       : deadlineState === 'due_today'
         ? 'card--due-today'
-        : task.status === 'done'
+        : isDone
           ? 'card--done'
           : '';
+
+  const handleCardClick = (event) => {
+    if (event.target.closest('button, select, input, a')) return;
+    onEdit(task);
+  };
+
+  const handleToggleDone = (event) => {
+    event.stopPropagation();
+    onStatusChange(task.id, isDone ? 'todo' : 'done');
+  };
 
   return (
     <article
@@ -55,6 +77,7 @@ export default function TaskCard({
       draggable
       onDragStart={(event) => onDragStart(event, task.id)}
       onDragEnd={onDragEnd}
+      onClick={handleCardClick}
     >
       <div className="task-card-top">
         <div className="task-badges">
@@ -95,10 +118,19 @@ export default function TaskCard({
         <div className="task-card-actions">
           <button
             type="button"
+            className={`card-icon-btn card-complete-btn${isDone ? ' is-done' : ''}`}
+            onClick={handleToggleDone}
+            aria-label={isDone ? `Mark "${task.title}" as To Do` : `Mark "${task.title}" as Done`}
+            title={isDone ? 'Reopen task' : 'Mark as Done'}
+          >
+            <Check size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             className="card-icon-btn"
             onClick={() => onEdit(task)}
-            aria-label={`Edit "${task.title}"`}
-            title="Edit task"
+            aria-label={isOwner ? `Edit "${task.title}"` : `View "${task.title}"`}
+            title={isOwner ? 'Edit task' : 'View task & update note'}
           >
             <Pencil size={14} aria-hidden="true" />
           </button>
@@ -141,9 +173,19 @@ export default function TaskCard({
             <span
               className="note-indicator"
               title={task.notes.trim().slice(0, 140)}
-              aria-label="Has notes"
+              aria-label="Has instructions"
             >
               <FileText size={13} aria-hidden="true" />
+            </span>
+          )}
+
+          {hasCollabNote && (
+            <span
+              className="note-indicator note-indicator--collab"
+              title={`Collaborator note: ${task.collaboratorNote.trim().slice(0, 140)}`}
+              aria-label="Has collaborator note"
+            >
+              <MessageSquare size={13} aria-hidden="true" />
             </span>
           )}
         </div>

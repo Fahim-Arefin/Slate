@@ -20,15 +20,17 @@ export default function KanbanBoard({
   onSortChange,
   totalVisible,
   totalTasks,
-  doneCount = 0,
+  ownedDoneCount = 0,
   onClearDone,
   onMoveTask,
   onEditTask,
   onDeleteTask,
   onAddTaskInColumn,
+  onQuickAddTask,
 }) {
   const [draggingId, setDraggingId] = useState(null);
   const [dragOverColumn, setDragOverColumn] = useState(null);
+  const [quickTitle, setQuickTitle] = useState('');
 
   const handleDragStart = (event, taskId) => {
     setDraggingId(taskId);
@@ -63,6 +65,14 @@ export default function KanbanBoard({
     if (taskId) {
       onMoveTask(taskId, columnId);
     }
+  };
+
+  const handleQuickAddSubmit = (event) => {
+    event.preventDefault();
+    const trimmed = quickTitle.trim();
+    if (!trimmed) return;
+    onQuickAddTask?.(trimmed);
+    setQuickTitle('');
   };
 
   const hasSearch = searchQuery.trim().length > 0;
@@ -107,13 +117,13 @@ export default function KanbanBoard({
                 </div>
 
                 <div className="column-header-actions">
-                  {column.id === 'done' && doneCount > 0 && (
+                  {column.id === 'done' && ownedDoneCount > 0 && (
                     <button
                       type="button"
                       className="column-clear-btn"
                       onClick={onClearDone}
-                      aria-label="Clear all completed tasks"
-                      title="Clear all completed tasks"
+                      aria-label="Clear all your completed tasks"
+                      title="Clear all your completed tasks"
                     >
                       Clear All
                     </button>
@@ -132,6 +142,20 @@ export default function KanbanBoard({
               </header>
 
               <div className="column-body">
+                {column.id === 'todo' && onQuickAddTask && (
+                  <form className="quick-add-form" onSubmit={handleQuickAddSubmit}>
+                    <Plus size={15} className="quick-add-icon" aria-hidden="true" />
+                    <input
+                      type="text"
+                      className="quick-add-input"
+                      value={quickTitle}
+                      onChange={(event) => setQuickTitle(event.target.value)}
+                      placeholder="Quick add a task… (Enter)"
+                      aria-label="Quick add a task to To Do"
+                    />
+                  </form>
+                )}
+
                 {columnTasks.length === 0 ? (
                   <div className="column-empty">
                     <p>{hasSearch ? 'No matching tasks' : column.emptyText}</p>

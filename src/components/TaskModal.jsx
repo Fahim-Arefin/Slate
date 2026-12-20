@@ -1,27 +1,31 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { X } from 'lucide-react';
-import { getTodayISO } from '../utils/dates';
+import { Lock, Mail, MessageSquare, X } from 'lucide-react';
+import { addDaysISO, getTodayISO } from '../utils/dates';
 
 function createInitialForm(editingTask, defaultStatus) {
   if (editingTask) {
     return {
       title: editingTask.title || '',
       notes: editingTask.notes || '',
+      collaboratorNote: editingTask.collaboratorNote || '',
       startDate: editingTask.startDate || '',
       endDate: editingTask.endDate || '',
       priority: editingTask.priority || 'medium',
       status: editingTask.status || 'todo',
       assigneeEmail: editingTask.assigneeEmail || '',
+      sendEmail: true,
     };
   }
   return {
     title: '',
     notes: '',
+    collaboratorNote: '',
     startDate: getTodayISO(),
     endDate: '',
     priority: 'medium',
     status: defaultStatus || 'todo',
     assigneeEmail: '',
+    sendEmail: true,
   };
 }
 
@@ -30,7 +34,7 @@ export default function TaskModal({
   editingTask,
   defaultStatus,
   collaborators = [],
-  canEditAssignee = true,
+  isOwner = true,
   onClose,
   onSave,
 }) {
@@ -38,11 +42,13 @@ export default function TaskModal({
   const titleId = useId();
   const titleInputId = useId();
   const notesInputId = useId();
+  const collabNoteInputId = useId();
   const startDateId = useId();
   const endDateId = useId();
   const priorityId = useId();
   const statusId = useId();
   const assigneeId = useId();
+  const sendEmailId = useId();
   const errorId = useId();
 
   const [form, setForm] = useState(() => createInitialForm(editingTask, defaultStatus));
@@ -104,13 +110,51 @@ export default function TaskModal({
   };
 
   const handleChange = (field) => (event) => {
-    const value = event.target.value;
+    const value = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
     setForm((prev) => ({ ...prev, [field]: value }));
     if (error) setError('');
   };
 
+  const applyDueDatePreset = (offsetDays) => {
+    if (!isOwner) return;
+    if (offsetDays === null) {
+      setForm((prev) => ({ ...prev, endDate: '' }));
+      return;
+    }
+    const today = getTodayISO();
+    const target = offsetDays === 0 ? today : addDaysISO(today, offsetDays);
+    setForm((prev) => ({
+      ...prev,
+      endDate: target,
+      startDate: prev.startDate && prev.startDate > target ? target : prev.startDate,
+    }));
+    if (error) setError('');
+  };
+
+  const prevAssignee = (editingTask?.assigneeEmail || '').trim().toLowerCase();
+  const nextAssignee = form.assigneeEmail.trim().toLowerCase();
+  const willTriggerAssignEmail =
+    isOwner && Boolean(nextAssignee) && (!editingTask || nextAssignee !== prevAssignee);
+
+  const selectedCollab = collaborators.find(
+    (c) => c.email.toLowerCase() === nextAssignee,
+  );
+  const selectedAssigneeLabel =
+    selectedCollab?.name || editingTask?.assigneeName || nextAssignee;
+
   const handleSubmit = (event) => {
     event.preventDefault();
+
+    if (!isOwner && editingTask) {
+      onSave({
+        id: editingTask.id,
+        status: form.status,
+        collaboratorNote: form.collaboratorNote.trim(),
+        isCollaboratorUpdate: true,
+      });
+      return;
+    }
+
     const trimmedTitle = form.title.trim();
     if (!trimmedTitle) {
       setError('Please enter a task title.');
@@ -121,13 +165,8 @@ export default function TaskModal({
       return;
     }
 
-    const selectedCollab = collaborators.find(
-      (c) => c.email.toLowerCase() === form.assigneeEmail.trim().toLowerCase(),
-    );
-    const assigneeEmail = form.assigneeEmail.trim().toLowerCase();
-    const assigneeName = assigneeEmail
-      ? selectedCollab?.name || editingTask?.assigneeName || assigneeEmail
-      : '';
+    const assigneeEmail = nextAssignee;
+    const assigneeName = assigneeEmail ? selectedAssigneeLabel : '';
 
     onSave({
       id: editingTask?.id,
@@ -139,6 +178,7 @@ export default function TaskModal({
       status: form.status,
       assigneeName,
       assigneeEmail,
+      sendEmail: Boolean(form.sendEmail),
     });
   };
 
@@ -153,7 +193,7 @@ export default function TaskModal({
       <form className="modal-form" onSubmit={handleSubmit} noValidate>
         <div className="modal-header">
           <h1 id={titleId} className="modal-title">
-            {editingTask ? 'Edit Task' : 'New Task'}
+            {!editingTask ? 'New Task' : isOwner ? 'Edit Task' : 'Assigned Task'}
           </h1>
           <button
             type="button"
@@ -166,6 +206,16 @@ export default function TaskModal({
         </div>
 
         <div className="modal-body">
+          {!isOwner && editingTask && (
+            <div className="modal-role-banner" role="note">
+              <Lock size={14} aria-hidden="true" />
+              <span>
+                Assigned to you. You can update <strong>Status</strong> and leave a{' '}
+                <strong>Collaborator Note</strong>; other fields are locked by the owner.
+              </span>
+            </div>
+          )}
+
           <div className="field">
             <label htmlFor={titleInputId} className="field-label">
               Title <span className="required-mark">*</span>
@@ -178,22 +228,25 @@ export default function TaskModal({
               value={form.title}
               onChange={handleChange('title')}
               required
-              autoFocus
+              disabled={!isOwner}
+              autoFocus={isOwner}
               aria-describedby={error ? errorId : undefined}
             />
           </div>
 
           <div className="field">
             <label htmlFor={notesInputId} className="field-label">
-              Notes <span className="optional-mark">(optional)</span>
+              {isOwner ? 'Notes' : 'Owner Instructions'}{' '}
+              <span className="optional-mark">(optional)</span>
             </label>
             <textarea
               id={notesInputId}
               className="field-textarea"
               rows={3}
-              placeholder="Add links, context, or details..."
+              placeholder={isOwner ? 'Add links, context, or details...' : 'No instructions provided.'}
               value={form.notes}
               onChange={handleChange('notes')}
+              disabled={!isOwner}
             />
           </div>
 
@@ -208,6 +261,7 @@ export default function TaskModal({
                 className="field-input"
                 value={form.startDate}
                 onChange={handleChange('startDate')}
+                disabled={!isOwner}
               />
             </div>
 
@@ -222,9 +276,46 @@ export default function TaskModal({
                 value={form.endDate}
                 min={form.startDate || undefined}
                 onChange={handleChange('endDate')}
+                disabled={!isOwner}
               />
             </div>
           </div>
+
+          {isOwner && (
+            <div className="date-presets" role="group" aria-label="Quick due date presets">
+              <span className="date-presets-label">Due:</span>
+              <button
+                type="button"
+                className="date-preset-chip"
+                onClick={() => applyDueDatePreset(0)}
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                className="date-preset-chip"
+                onClick={() => applyDueDatePreset(1)}
+              >
+                Tomorrow
+              </button>
+              <button
+                type="button"
+                className="date-preset-chip"
+                onClick={() => applyDueDatePreset(7)}
+              >
+                Next Week
+              </button>
+              {form.endDate && (
+                <button
+                  type="button"
+                  className="date-preset-chip date-preset-chip--clear"
+                  onClick={() => applyDueDatePreset(null)}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="field-row">
             <div className="field">
@@ -236,6 +327,7 @@ export default function TaskModal({
                 className="field-select"
                 value={form.priority}
                 onChange={handleChange('priority')}
+                disabled={!isOwner}
               >
                 <option value="high">High</option>
                 <option value="medium">Medium</option>
@@ -260,33 +352,79 @@ export default function TaskModal({
             </div>
           </div>
 
-          <div className="field">
-            <label htmlFor={assigneeId} className="field-label">
-              Assign To <span className="optional-mark">(optional)</span>
-            </label>
-            <select
-              id={assigneeId}
-              className="field-select"
-              value={form.assigneeEmail}
-              onChange={handleChange('assigneeEmail')}
-              disabled={!canEditAssignee}
-            >
-              <option value="">Unassigned (Me)</option>
-              {collaborators.map((collab) => (
-                <option key={collab.id} value={collab.email}>
-                  {collab.name} ({collab.email})
-                </option>
-              ))}
-              {form.assigneeEmail &&
-                !collaborators.some(
-                  (c) => c.email.toLowerCase() === form.assigneeEmail.toLowerCase(),
-                ) && (
-                  <option value={form.assigneeEmail}>
-                    {editingTask?.assigneeName || form.assigneeEmail} ({form.assigneeEmail})
+          {isOwner && (
+            <div className="field">
+              <label htmlFor={assigneeId} className="field-label">
+                Assign To <span className="optional-mark">(optional)</span>
+              </label>
+              <select
+                id={assigneeId}
+                className="field-select"
+                value={form.assigneeEmail}
+                onChange={handleChange('assigneeEmail')}
+              >
+                <option value="">Unassigned (Me)</option>
+                {collaborators.map((collab) => (
+                  <option key={collab.id} value={collab.email}>
+                    {collab.name} ({collab.email})
                   </option>
-                )}
-            </select>
-          </div>
+                ))}
+                {form.assigneeEmail &&
+                  !collaborators.some(
+                    (c) => c.email.toLowerCase() === form.assigneeEmail.toLowerCase(),
+                  ) && (
+                    <option value={form.assigneeEmail}>
+                      {editingTask?.assigneeName || form.assigneeEmail} ({form.assigneeEmail})
+                    </option>
+                  )}
+              </select>
+
+              {willTriggerAssignEmail && (
+                <label htmlFor={sendEmailId} className="email-notify-toggle">
+                  <input
+                    id={sendEmailId}
+                    type="checkbox"
+                    checked={form.sendEmail}
+                    onChange={handleChange('sendEmail')}
+                  />
+                  <Mail size={14} aria-hidden="true" />
+                  <span>Send email notification to {selectedAssigneeLabel}</span>
+                </label>
+              )}
+            </div>
+          )}
+
+          {!isOwner && editingTask && (
+            <div className="field">
+              <label htmlFor={collabNoteInputId} className="field-label field-label--collab">
+                <MessageSquare size={13} aria-hidden="true" />
+                <span>Collaborator Note</span>
+                <span className="optional-mark">(visible to owner)</span>
+              </label>
+              <textarea
+                id={collabNoteInputId}
+                className="field-textarea"
+                rows={3}
+                placeholder="Share a quick progress update, blocker, or completion note..."
+                value={form.collaboratorNote}
+                onChange={handleChange('collaboratorNote')}
+                autoFocus
+              />
+            </div>
+          )}
+
+          {isOwner && editingTask?.collaboratorNote?.trim() && (
+            <div className="collab-note-readonly" role="note">
+              <div className="collab-note-readonly-header">
+                <MessageSquare size={13} aria-hidden="true" />
+                <span>
+                  Collaborator Note
+                  {editingTask.assigneeName ? ` from ${editingTask.assigneeName}` : ''}
+                </span>
+              </div>
+              <p className="collab-note-readonly-body">{editingTask.collaboratorNote.trim()}</p>
+            </div>
+          )}
 
           {error && (
             <p id={errorId} className="form-error" role="alert">
@@ -304,7 +442,7 @@ export default function TaskModal({
             Cancel
           </button>
           <button type="submit" className="btn btn-primary">
-            {editingTask ? 'Save Changes' : 'Create Task'}
+            {!editingTask ? 'Create Task' : isOwner ? 'Save Changes' : 'Update Progress'}
           </button>
         </div>
       </form>

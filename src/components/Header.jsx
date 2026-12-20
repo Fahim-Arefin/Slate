@@ -13,6 +13,7 @@ export default function Header({
   collaboratorCount = 0,
   onOpenCollaborators,
   emailRemindersEnabled = true,
+  userTimezone = '',
   onToggleEmailReminders,
   onSignOut,
 }) {
@@ -114,7 +115,7 @@ export default function Header({
             }
             title={
               emailRemindersEnabled
-                ? 'Daily email reminders: ON (8:00 AM) — click to pause'
+                ? `Daily email reminders: ON${userTimezone ? ` (${userTimezone})` : ''} — click to pause`
                 : 'Daily email reminders: PAUSED — click to enable'
             }
           >

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { CheckCircle2, Cloud, Loader2, Moon, Sun } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, CheckCircle2, Cloud, Loader2, Mail, Moon, Sun } from 'lucide-react';
 import '../styles/auth.css';
 
 export default function AuthScreen({
@@ -8,13 +8,29 @@ export default function AuthScreen({
   onToggleTheme,
   onSignIn,
   onSignUp,
+  onResetPassword,
+  onSendMagicLink,
+  onUpdatePassword,
+  isPasswordRecovery = false,
+  onExitRecovery,
 }) {
-  const [mode, setMode] = useState('signin');
+  const [mode, setMode] = useState(isPasswordRecovery ? 'recovery' : 'signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
+
+  useEffect(() => {
+    if (isPasswordRecovery) {
+      setMode('recovery');
+      setError('');
+      setInfoMessage('');
+      setPassword('');
+      setConfirmPassword('');
+    }
+  }, [isPasswordRecovery]);
 
   const isDark = theme === 'dark';
 
@@ -23,24 +39,90 @@ export default function AuthScreen({
     setMode(nextMode);
     setError('');
     setInfoMessage('');
+    setPassword('');
+    setConfirmPassword('');
   };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (submitting) return;
 
+    setError('');
+    setInfoMessage('');
+
+    if (mode === 'recovery') {
+      if (password.length < 6) {
+        setError('New password must be at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const result = await onUpdatePassword(password);
+        if (result?.error) {
+          setError(result.error.message || String(result.error));
+        } else {
+          setInfoMessage('Password updated! Opening your Slate board…');
+          onExitRecovery?.();
+        }
+      } catch (err) {
+        setError(err?.message || 'Could not update password.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
       setError('Please enter your email address.');
       return;
     }
+
+    if (mode === 'forgot') {
+      setSubmitting(true);
+      try {
+        const result = await onResetPassword(trimmedEmail);
+        if (result?.error) {
+          setError(result.error.message || String(result.error));
+        } else {
+          setInfoMessage(
+            'Password reset link sent! Check your email inbox and open the link to choose a new password.',
+          );
+        }
+      } catch (err) {
+        setError(err?.message || 'Could not send reset email.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (mode === 'magic') {
+      setSubmitting(true);
+      try {
+        const result = await onSendMagicLink(trimmedEmail);
+        if (result?.error) {
+          setError(result.error.message || String(result.error));
+        } else {
+          setInfoMessage('Magic sign-in link sent! Check your email inbox to open Slate.');
+        }
+      } catch (err) {
+        setError(err?.message || 'Could not send magic link.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     if (password.length < 6) {
       setError('Password must be at least 6 characters.');
       return;
     }
 
-    setError('');
-    setInfoMessage('');
     setSubmitting(true);
 
     try {
@@ -52,7 +134,7 @@ export default function AuthScreen({
       } else if (mode === 'signup' && result?.needsEmailConfirmation) {
         setInfoMessage(
           result.message ||
-            'Account created! Check your email inbox to confirm your address before signing in.'
+            'Account created! Check your email inbox to confirm your address before signing in.',
         );
         setPassword('');
       }
@@ -61,6 +143,30 @@ export default function AuthScreen({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const headingByMode = {
+    signin: 'Welcome back',
+    signup: 'Create your account',
+    forgot: 'Reset your password',
+    magic: 'Sign in with a magic link',
+    recovery: 'Choose a new password',
+  };
+
+  const subheadingByMode = {
+    signin: 'Sign in to access your synced Slate task board.',
+    signup: 'Create an account to sync your tasks across devices.',
+    forgot: 'Enter your account email and we will send you a password reset link.',
+    magic: 'We will email you a one-click sign-in link—no password needed.',
+    recovery: 'Enter a new password for your Slate account.',
+  };
+
+  const submitLabelByMode = {
+    signin: submitting ? 'Signing in…' : 'Sign In',
+    signup: submitting ? 'Creating account…' : 'Create Account',
+    forgot: submitting ? 'Sending link…' : 'Send Reset Link',
+    magic: submitting ? 'Sending link…' : 'Email Magic Link',
+    recovery: submitting ? 'Updating…' : 'Update Password',
   };
 
   return (
@@ -106,13 +212,9 @@ export default function AuthScreen({
           ) : (
             <>
               <h1 id="auth-card-heading" className="auth-heading">
-                {mode === 'signin' ? 'Welcome back' : 'Create your account'}
+                {headingByMode[mode]}
               </h1>
-              <p className="auth-subheading">
-                {mode === 'signin'
-                  ? 'Sign in to access your synced Slate task board.'
-                  : 'Create an account to sync your tasks across devices.'}
-              </p>
+              <p className="auth-subheading">{subheadingByMode[mode]}</p>
             </>
           )}
         </div>
@@ -142,28 +244,30 @@ export default function AuthScreen({
           </ol>
         ) : (
           <>
-            <div className="auth-tabs" role="tablist" aria-label="Authentication mode">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'signin'}
-                className={`auth-tab${mode === 'signin' ? ' is-active' : ''}`}
-                onClick={() => handleModeChange('signin')}
-                disabled={submitting}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'signup'}
-                className={`auth-tab${mode === 'signup' ? ' is-active' : ''}`}
-                onClick={() => handleModeChange('signup')}
-                disabled={submitting}
-              >
-                Create Account
-              </button>
-            </div>
+            {(mode === 'signin' || mode === 'signup') && (
+              <div className="auth-tabs" role="tablist" aria-label="Authentication mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'signin'}
+                  className={`auth-tab${mode === 'signin' ? ' is-active' : ''}`}
+                  onClick={() => handleModeChange('signin')}
+                  disabled={submitting}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'signup'}
+                  className={`auth-tab${mode === 'signup' ? ' is-active' : ''}`}
+                  onClick={() => handleModeChange('signup')}
+                  disabled={submitting}
+                >
+                  Create Account
+                </button>
+              </div>
+            )}
 
             {error && (
               <p className="form-error" role="alert">
@@ -179,43 +283,81 @@ export default function AuthScreen({
             )}
 
             <form className="auth-form" onSubmit={handleSubmit} noValidate>
-              <div className="field">
-                <label className="field-label" htmlFor="auth-email">
-                  Email
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  className="field-input"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  autoComplete="email"
-                  required
-                  disabled={submitting}
-                />
-              </div>
+              {mode !== 'recovery' && (
+                <div className="field">
+                  <label className="field-label" htmlFor="auth-email">
+                    Email
+                  </label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    className="field-input"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    required
+                    disabled={submitting}
+                  />
+                </div>
+              )}
 
-              <div className="field">
-                <label className="field-label" htmlFor="auth-password">
-                  Password
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  className="field-input"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={mode === 'signin' ? 'Enter your password' : 'At least 6 characters'}
-                  minLength={6}
-                  autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-                  required
-                  disabled={submitting}
-                />
-                {mode === 'signup' && (
-                  <p className="auth-hint">Must be at least 6 characters.</p>
-                )}
-              </div>
+              {(mode === 'signin' || mode === 'signup' || mode === 'recovery') && (
+                <div className="field">
+                  <div className="auth-field-header">
+                    <label className="field-label" htmlFor="auth-password">
+                      {mode === 'recovery' ? 'New Password' : 'Password'}
+                    </label>
+                    {mode === 'signin' && (
+                      <button
+                        type="button"
+                        className="auth-inline-link"
+                        onClick={() => handleModeChange('forgot')}
+                        disabled={submitting}
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="auth-password"
+                    type="password"
+                    className="field-input"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={
+                      mode === 'signin' ? 'Enter your password' : 'At least 6 characters'
+                    }
+                    minLength={6}
+                    autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                    required
+                    disabled={submitting}
+                  />
+                  {(mode === 'signup' || mode === 'recovery') && (
+                    <p className="auth-hint">Must be at least 6 characters.</p>
+                  )}
+                </div>
+              )}
+
+              {mode === 'recovery' && (
+                <div className="field">
+                  <label className="field-label" htmlFor="auth-confirm-password">
+                    Confirm New Password
+                  </label>
+                  <input
+                    id="auth-confirm-password"
+                    type="password"
+                    className="field-input"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter your new password"
+                    minLength={6}
+                    autoComplete="new-password"
+                    required
+                    disabled={submitting}
+                  />
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -223,17 +365,37 @@ export default function AuthScreen({
                 disabled={submitting}
               >
                 {submitting && <Loader2 size={16} className="auth-spinner" aria-hidden="true" />}
-                <span>
-                  {submitting
-                    ? mode === 'signin'
-                      ? 'Signing in…'
-                      : 'Creating account…'
-                    : mode === 'signin'
-                      ? 'Sign In'
-                      : 'Create Account'}
-                </span>
+                <span>{submitLabelByMode[mode]}</span>
               </button>
             </form>
+
+            {mode === 'signin' && onSendMagicLink && (
+              <div className="auth-secondary-actions">
+                <button
+                  type="button"
+                  className="auth-inline-link auth-magic-btn"
+                  onClick={() => handleModeChange('magic')}
+                  disabled={submitting}
+                >
+                  <Mail size={14} aria-hidden="true" />
+                  <span>Or sign in with a 1-click email link</span>
+                </button>
+              </div>
+            )}
+
+            {(mode === 'forgot' || mode === 'magic') && (
+              <div className="auth-secondary-actions">
+                <button
+                  type="button"
+                  className="auth-inline-link auth-magic-btn"
+                  onClick={() => handleModeChange('signin')}
+                  disabled={submitting}
+                >
+                  <ArrowLeft size={14} aria-hidden="true" />
+                  <span>Back to Sign In</span>
+                </button>
+              </div>
+            )}
           </>
         )}
       </section>

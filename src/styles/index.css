@@ -1175,3 +1175,174 @@ dialog::backdrop {
   padding: 0 0.75rem;
   font-size: 0.8125rem;
 }
+
+
+/* Phase 2: Quick-add, 1-click complete, date presets, & collaborator note UI */
+.task-card {
+  cursor: pointer;
+}
+
+.quick-add-form {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.65rem;
+  margin-bottom: 0.55rem;
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+  border: 1px dashed var(--border-strong);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.quick-add-form:focus-within {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--surface-input);
+}
+
+.quick-add-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.quick-add-input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 0.875rem;
+  color: var(--text);
+}
+
+.quick-add-input::placeholder {
+  color: var(--text-muted);
+}
+
+.card-complete-btn:hover {
+  color: var(--done-text);
+  border-color: color-mix(in srgb, var(--done-dot) 45%, transparent);
+  background: color-mix(in srgb, var(--done-dot) 14%, transparent);
+}
+
+.card-complete-btn.is-done {
+  color: var(--done-text);
+  background: color-mix(in srgb, var(--done-dot) 18%, transparent);
+  border-color: color-mix(in srgb, var(--done-dot) 40%, transparent);
+}
+
+.note-indicator--collab {
+  color: var(--accent);
+}
+
+.modal-role-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.modal-role-banner svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.date-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: -0.35rem;
+}
+
+.date-presets-label {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-right: 0.15rem;
+}
+
+.date-preset-chip {
+  height: 26px;
+  padding: 0 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.date-preset-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--accent-soft);
+}
+
+.date-preset-chip--clear {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.email-notify-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.email-notify-toggle input[type="checkbox"] {
+  accent-color: var(--accent-solid);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.field-label--collab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--accent);
+}
+
+.collab-note-readonly {
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+}
+
+.collab-note-readonly-header {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 0.3rem;
+}
+
+.collab-note-readonly-body {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+.field-input:disabled,
+.field-textarea:disabled,
+.field-select:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}

@@ -116,6 +116,7 @@ export default function Sidebar({
             onChange={(event) => onChangeAssigneeFilter(event.target.value)}
           >
             <option value="all">Everyone</option>
+            <option value="my_work">My Work (Mine + Assigned)</option>
             <option value="me">My Tasks (Unassigned)</option>
             <option value="assigned_to_me">Assigned to Me</option>
             {collaborators.map((collab) => (

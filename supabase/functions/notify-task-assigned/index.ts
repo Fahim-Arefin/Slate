@@ -1,7 +1,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-const APP_URL = Deno.env.get("SLATE_APP_URL") || "https://slate-pi-five.vercel.app";
+const APP_URL = (Deno.env.get("SLATE_APP_URL") || "https://slate-pi-five.vercel.app").replace(/\/+$/, "");
+const ASSIGN_COOLDOWN_MS = 60_000;
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -80,7 +81,9 @@ Deno.serve(async (req: Request) => {
 
   const { data: task, error: taskError } = await adminClient
     .from("tasks")
-    .select("id, user_id, title, notes, start_date, end_date, priority, status, assignee_name, assignee_email")
+    .select(
+      "id, user_id, title, notes, start_date, end_date, priority, status, assignee_name, assignee_email, assigned_notified_at",
+    )
     .eq("id", taskId)
     .single();
 
@@ -92,9 +95,27 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: "Only the task owner can send assignment notifications" }, 403);
   }
 
-  const recipientEmail = typeof task.assignee_email === "string" ? task.assignee_email.trim() : "";
+  const recipientEmail =
+    typeof task.assignee_email === "string" ? task.assignee_email.trim().toLowerCase() : "";
   if (!recipientEmail) {
     return jsonResponse({ ok: true, skipped: true, reason: "Task has no assignee email" });
+  }
+
+  // Never send assignment emails to yourself
+  if (user.email && recipientEmail === user.email.trim().toLowerCase()) {
+    return jsonResponse({ ok: true, skipped: true, reason: "Self-assignment skipped" });
+  }
+
+  // Cooldown guard to prevent quota burn / duplicate sends
+  if (task.assigned_notified_at) {
+    const lastSentMs = Date.parse(task.assigned_notified_at);
+    if (!Number.isNaN(lastSentMs) && Date.now() - lastSentMs < ASSIGN_COOLDOWN_MS) {
+      return jsonResponse({
+        ok: true,
+        skipped: true,
+        reason: "Assignment notification recently sent (cooldown active)",
+      });
+    }
   }
 
   const resendApiKey = Deno.env.get("RESEND_API_KEY")?.trim();
@@ -118,6 +139,7 @@ Deno.serve(async (req: Request) => {
   if (task.start_date) dateBits.push(`Start: ${task.start_date}`);
   if (task.end_date) dateBits.push(`Due: ${task.end_date}`);
   const scheduleText = dateBits.length > 0 ? dateBits.join(" · ") : "No dates set";
+  const taskUrl = `${APP_URL}/?task=${encodeURIComponent(task.id)}`;
 
   const subject = `Slate: You were assigned "${task.title}"`;
   const notesHtml = task.notes?.trim()
@@ -140,12 +162,12 @@ Deno.serve(async (req: Request) => {
           ${notesHtml}
         </div>
         <div style="margin-top:22px;">
-          <a href="${APP_URL}" style="display:inline-block;padding:10px 18px;background:#3b82f6;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;border-radius:8px;">
-            Open Slate Board
+          <a href="${taskUrl}" style="display:inline-block;padding:10px 18px;background:#3b82f6;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;border-radius:8px;">
+            Open Task in Slate
           </a>
         </div>
         <p style="margin:16px 0 0;font-size:12px;color:#64748b;">
-          Sign in on Slate with <strong>${escapeHtml(recipientEmail)}</strong> to view and update this task directly on the board.
+          Sign in on Slate with <strong>${escapeHtml(recipientEmail)}</strong> to view this task, update its status, or leave a collaborator note.
         </p>
       </div>
     </div>
@@ -160,7 +182,7 @@ Deno.serve(async (req: Request) => {
     `Schedule: ${scheduleText}`,
     task.notes?.trim() ? `Notes: ${task.notes.trim()}` : "",
     "",
-    `Open Slate: ${APP_URL} (sign in with ${recipientEmail} to view and move this task).`,
+    `Open Task: ${taskUrl} (sign in with ${recipientEmail}).`,
   ]
     .filter((line, idx, arr) => line !== "" || (idx > 0 && arr[idx - 1] !== ""))
     .join("\n");
@@ -206,6 +228,15 @@ Deno.serve(async (req: Request) => {
       { ok: false, provider: useResend ? "resend" : "brevo", error: `${providerName} error (${sendRes.status})` },
       502,
     );
+  }
+
+  const { error: stampError } = await adminClient
+    .from("tasks")
+    .update({ assigned_notified_at: new Date().toISOString() })
+    .eq("id", task.id);
+
+  if (stampError) {
+    console.error("Failed to stamp assigned_notified_at:", stampError.message);
   }
 
   return jsonResponse({ ok: true, provider: useResend ? "resend" : "brevo", to: recipientEmail });

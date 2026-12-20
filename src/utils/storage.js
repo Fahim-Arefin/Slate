@@ -1,4 +1,4 @@
-import { addDaysISO, getTodayISO, parseLocalISO } from './dates';
+import { getTodayISO, parseLocalISO } from './dates';
 
 export const STORAGE_KEY = 'slate-tasks-v1';
 const VALID_PRIORITIES = new Set(['high', 'medium', 'low']);
@@ -9,47 +9,6 @@ export function createTaskId() {
     return crypto.randomUUID();
   }
   return `task-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-function createSeedTasks() {
-  const today = getTodayISO();
-  const now = new Date().toISOString();
-
-  return [
-    {
-      id: createTaskId(),
-      title: 'Renew domain before expiration',
-      notes: 'Check DNS records and auto-renewal settings in the registrar dashboard.',
-      startDate: addDaysISO(today, -4),
-      endDate: addDaysISO(today, -1),
-      priority: 'high',
-      status: 'todo',
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: createTaskId(),
-      title: 'Outline personal goals for the week',
-      notes: 'Pick 3 top outcomes and block focused morning sessions on the calendar.',
-      startDate: today,
-      endDate: today,
-      priority: 'medium',
-      status: 'in_progress',
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: createTaskId(),
-      title: 'Set up Slate workspace locally',
-      notes: 'Initial Kanban board ready with localStorage persistence and JSON backup.',
-      startDate: addDaysISO(today, -2),
-      endDate: addDaysISO(today, -1),
-      priority: 'low',
-      status: 'done',
-      createdAt: now,
-      updatedAt: now,
-    },
-  ];
 }
 
 function normalizeTask(raw) {
@@ -66,6 +25,15 @@ function normalizeTask(raw) {
   const status = VALID_STATUSES.has(raw.status) ? raw.status : 'todo';
   const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : createTaskId();
   const notes = typeof raw.notes === 'string' ? raw.notes : '';
+  const collaboratorNote = typeof raw.collaboratorNote === 'string' ? raw.collaboratorNote : '';
+  const assigneeEmail =
+    typeof raw.assigneeEmail === 'string' && raw.assigneeEmail.trim()
+      ? raw.assigneeEmail.trim().toLowerCase()
+      : '';
+  const assigneeName =
+    assigneeEmail && typeof raw.assigneeName === 'string' && raw.assigneeName.trim()
+      ? raw.assigneeName.trim()
+      : '';
   const createdAt =
     typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt))
       ? raw.createdAt
@@ -79,46 +47,23 @@ function normalizeTask(raw) {
     id,
     title,
     notes,
+    collaboratorNote,
     startDate,
     endDate,
     priority,
     status,
+    assigneeName,
+    assigneeEmail,
     createdAt,
     updatedAt,
   };
-}
-
-export function loadTasks() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === null) {
-      const seed = createSeedTasks();
-      saveTasks(seed);
-      return seed;
-    }
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    return parsed.map(normalizeTask).filter(Boolean);
-  } catch {
-    return [];
-  }
-}
-
-export function saveTasks(tasks) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
-  } catch {
-    // Ignore storage quota or blocked storage errors.
-  }
 }
 
 export function exportTasksToJson(tasks) {
   const payload = JSON.stringify(
     {
       app: 'Slate',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       tasks,
     },

@@ -2,7 +2,8 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const DEFAULT_TIMEZONE = "Asia/Dhaka";
-const APP_URL = Deno.env.get("SLATE_APP_URL") || "https://slate-pi-five.vercel.app";
+const APP_URL = (Deno.env.get("SLATE_APP_URL") || "https://slate-pi-five.vercel.app").replace(/\/+$/, "");
+const TASK_PAGE_SIZE = 1000;
 
 interface TaskRow {
   id: string;
@@ -32,6 +33,7 @@ interface DigestBuckets {
   startingToday: TaskRow[];
   overdueNotStarted: TaskRow[];
   overdueInProgress: TaskRow[];
+  teamOverdue: TaskRow[];
 }
 
 function timingSafeEqual(a: string, b: string): boolean {
@@ -73,7 +75,12 @@ function escapeHtml(text: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function renderTaskListHtml(tasks: TaskRow[], accentColor: string, dateKind: "start" | "end"): string {
+function renderTaskListHtml(
+  tasks: TaskRow[],
+  accentColor: string,
+  dateKind: "start" | "end",
+  showAssignee = false,
+): string {
   return tasks
     .map((task) => {
       const priorityLabel = task.priority.toUpperCase();
@@ -83,11 +90,19 @@ function renderTaskListHtml(tasks: TaskRow[], accentColor: string, dateKind: "st
           ? `Starts ${dateStr}`
           : `Due ${dateStr}`
         : "";
+      const assigneeBadge =
+        showAssignee && (task.assignee_name || task.assignee_email)
+          ? `<span style="display:inline-block;padding:2px 7px;border-radius:999px;background:#1e293b;color:#93c5fd;font-weight:600;margin-right:8px;">${escapeHtml(task.assignee_name || task.assignee_email || "")}</span>`
+          : "";
+      const taskUrl = `${APP_URL}/?task=${encodeURIComponent(task.id)}`;
       return `
         <li style="margin:0 0 10px 0;padding:12px 14px;background:#171b24;border:1px solid #242a36;border-left:3px solid ${accentColor};border-radius:8px;list-style:none;">
-          <div style="font-size:15px;font-weight:600;color:#f1f5f9;margin-bottom:4px;">${escapeHtml(task.title)}</div>
+          <div style="font-size:15px;font-weight:600;margin-bottom:4px;">
+            <a href="${taskUrl}" style="color:#f1f5f9;text-decoration:none;">${escapeHtml(task.title)}</a>
+          </div>
           <div style="font-size:12px;color:#94a3b8;">
             <span style="display:inline-block;padding:2px 7px;border-radius:999px;background:#1d222d;color:#cbd5e1;font-weight:600;margin-right:8px;">${priorityLabel}</span>
+            ${assigneeBadge}
             ${escapeHtml(dateText)}
           </div>
         </li>
@@ -100,11 +115,15 @@ function buildDigestEmail(buckets: DigestBuckets, todayISO: string) {
   const totalCount =
     buckets.startingToday.length +
     buckets.overdueNotStarted.length +
-    buckets.overdueInProgress.length;
+    buckets.overdueInProgress.length +
+    buckets.teamOverdue.length;
 
   const subjectParts: string[] = [];
   const overdueTotal = buckets.overdueNotStarted.length + buckets.overdueInProgress.length;
   if (overdueTotal > 0) subjectParts.push(`${overdueTotal} overdue`);
+  if (buckets.teamOverdue.length > 0) {
+    subjectParts.push(`${buckets.teamOverdue.length} team overdue`);
+  }
   if (buckets.startingToday.length > 0) {
     subjectParts.push(`${buckets.startingToday.length} starting today`);
   }
@@ -145,6 +164,27 @@ function buildDigestEmail(buckets: DigestBuckets, todayISO: string) {
       `OVERDUE — STILL IN PROGRESS (${buckets.overdueInProgress.length}):\n` +
         buckets.overdueInProgress
           .map((t) => `- ${t.title} [${t.priority.toUpperCase()}] (Due ${t.end_date})`)
+          .join("\n"),
+    );
+  }
+
+  if (buckets.teamOverdue.length > 0) {
+    sections.push(`
+      <h2 style="margin:20px 0 10px;font-size:14px;text-transform:uppercase;letter-spacing:0.06em;color:#c4b5fd;">
+        Overdue on Your Team (${buckets.teamOverdue.length})
+      </h2>
+      <p style="margin:0 0 10px;font-size:13px;color:#cbd5e1;">
+        Tasks you assigned to teammates that have passed their due date.
+      </p>
+      <ul style="margin:0;padding:0;">${renderTaskListHtml(buckets.teamOverdue, "#a78bfa", "end", true)}</ul>
+    `);
+    textSections.push(
+      `OVERDUE ON YOUR TEAM (${buckets.teamOverdue.length}):\n` +
+        buckets.teamOverdue
+          .map(
+            (t) =>
+              `- ${t.title} (${t.assignee_name || t.assignee_email}) [${t.priority.toUpperCase()}] (Due ${t.end_date})`,
+          )
           .join("\n"),
     );
   }
@@ -256,22 +296,32 @@ Deno.serve(async (req: Request) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const [{ data: tasks, error: tasksError }, { data: prefs, error: prefsError }] = await Promise.all([
-    supabase
+  // 1. Fetch all non-done tasks with pagination (avoids 1,000-row PostgREST cap)
+  const tasks: TaskRow[] = [];
+  for (let offset = 0; ; offset += TASK_PAGE_SIZE) {
+    const { data, error } = await supabase
       .from("tasks")
       .select(
         "id, user_id, assignee_id, assignee_name, assignee_email, title, notes, start_date, end_date, priority, status, created_at, start_notified_at, overdue_notified_at, overdue_notified_status",
       )
-      .neq("status", "done"),
-    supabase.from("user_notification_prefs").select("user_id, email_enabled, timezone"),
-  ]);
+      .neq("status", "done")
+      .range(offset, offset + TASK_PAGE_SIZE - 1);
 
-  if (tasksError) {
-    return new Response(JSON.stringify({ error: tasksError.message }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    });
+    if (error) {
+      return new Response(JSON.stringify({ error: error.message }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (!data || data.length === 0) break;
+    tasks.push(...(data as TaskRow[]));
+    if (data.length < TASK_PAGE_SIZE) break;
   }
+
+  // 2. Fetch notification prefs + user directory (so collaborator prefs & timezones are respected)
+  const { data: prefs, error: prefsError } = await supabase
+    .from("user_notification_prefs")
+    .select("user_id, email_enabled, timezone");
 
   if (prefsError) {
     return new Response(JSON.stringify({ error: prefsError.message }), {
@@ -280,76 +330,117 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  const prefsMap = new Map<string, UserPrefRow>();
+  const prefsByUserId = new Map<string, UserPrefRow>();
   for (const pref of (prefs || []) as UserPrefRow[]) {
-    prefsMap.set(pref.user_id, pref);
+    prefsByUserId.set(pref.user_id, pref);
+  }
+
+  const emailByUserId = new Map<string, string>();
+  const userIdByEmail = new Map<string, string>();
+  for (let page = 1; ; page += 1) {
+    const { data: usersPage, error: usersErr } = await supabase.auth.admin.listUsers({
+      page,
+      perPage: 1000,
+    });
+    if (usersErr) {
+      console.error("listUsers error:", usersErr.message);
+      break;
+    }
+    const list = usersPage?.users || [];
+    for (const u of list) {
+      if (u.email) {
+        const clean = u.email.trim().toLowerCase();
+        emailByUserId.set(u.id, clean);
+        userIdByEmail.set(clean, u.id);
+      }
+    }
+    if (list.length < 1000) break;
   }
 
   const now = new Date();
   const nowISO = now.toISOString();
-  const ownerEmailCache = new Map<string, string | null>();
+
   const recipientBuckets = new Map<
     string,
     { recipientEmail: string; todayISO: string; buckets: DigestBuckets }
   >();
 
-  async function resolveOwnerEmail(ownerId: string): Promise<string | null> {
-    if (ownerEmailCache.has(ownerId)) {
-      return ownerEmailCache.get(ownerId) ?? null;
-    }
-    const { data, error } = await supabase.auth.admin.getUserById(ownerId);
-    const email = !error && data?.user?.email ? data.user.email.trim().toLowerCase() : null;
-    ownerEmailCache.set(ownerId, email);
-    return email;
-  }
-
-  for (const task of (tasks || []) as TaskRow[]) {
-    const ownerPref = prefsMap.get(task.assignee_id || task.user_id);
-    // Respect owner's pause toggle for their own unassigned tasks
-    if (!task.assignee_email && ownerPref && ownerPref.email_enabled === false) continue;
-
-    const collaboratorEmail = task.assignee_email?.trim().toLowerCase() || null;
-    const recipientEmail = collaboratorEmail || (await resolveOwnerEmail(task.user_id));
-    if (!recipientEmail) continue;
-
-    const tz = ownerPref?.timezone || DEFAULT_TIMEZONE;
-    const todayISO = formatDateInTimezone(now, tz);
-    const createdISO = formatDateInTimezone(new Date(task.created_at), tz);
-
-    let entry = recipientBuckets.get(recipientEmail);
+  function getOrCreateRecipient(email: string, tz: string) {
+    let entry = recipientBuckets.get(email);
     if (!entry) {
       entry = {
-        recipientEmail,
-        todayISO,
+        recipientEmail: email,
+        todayISO: formatDateInTimezone(now, tz),
         buckets: {
           startingToday: [],
           overdueNotStarted: [],
           overdueInProgress: [],
+          teamOverdue: [],
         },
       };
-      recipientBuckets.set(recipientEmail, entry);
+      recipientBuckets.set(email, entry);
+    }
+    return entry;
+  }
+
+  for (const task of tasks) {
+    const ownerEmail = emailByUserId.get(task.user_id) || null;
+    const ownerPref = prefsByUserId.get(task.user_id);
+    const collaboratorEmail = task.assignee_email?.trim().toLowerCase() || null;
+    const isAssignedToOther = Boolean(collaboratorEmail && collaboratorEmail !== ownerEmail);
+
+    // Primary recipient: collaborator if assigned, otherwise task owner
+    const primaryEmail = collaboratorEmail || ownerEmail;
+    if (primaryEmail) {
+      const primaryUserId = userIdByEmail.get(primaryEmail) || task.assignee_id || task.user_id;
+      const primaryPref = prefsByUserId.get(primaryUserId);
+      const primaryEnabled = primaryPref ? primaryPref.email_enabled !== false : true;
+
+      if (primaryEnabled) {
+        const primaryTz = primaryPref?.timezone || ownerPref?.timezone || DEFAULT_TIMEZONE;
+        const entry = getOrCreateRecipient(primaryEmail, primaryTz);
+        const todayISO = entry.todayISO;
+        const createdISO = formatDateInTimezone(new Date(task.created_at), primaryTz);
+        const isOverdue = Boolean(task.end_date && task.end_date < todayISO);
+
+        if (isOverdue && task.status === "todo" && task.overdue_notified_status !== "todo") {
+          entry.buckets.overdueNotStarted.push(task);
+        } else if (
+          isOverdue &&
+          task.status === "in_progress" &&
+          task.overdue_notified_status !== "in_progress"
+        ) {
+          entry.buckets.overdueInProgress.push(task);
+        }
+
+        if (
+          task.status === "todo" &&
+          task.start_date === todayISO &&
+          !task.start_notified_at &&
+          createdISO < todayISO &&
+          !isOverdue
+        ) {
+          entry.buckets.startingToday.push(task);
+        }
+      }
     }
 
-    const isOverdue = Boolean(task.end_date && task.end_date < todayISO);
+    // Boss visibility: if task is assigned to a teammate and overdue, also surface it in the Boss's digest
+    if (isAssignedToOther && ownerEmail) {
+      const ownerEnabled = ownerPref ? ownerPref.email_enabled !== false : true;
+      if (ownerEnabled) {
+        const ownerTz = ownerPref?.timezone || DEFAULT_TIMEZONE;
+        const bossEntry = getOrCreateRecipient(ownerEmail, ownerTz);
+        const isBossOverdue = Boolean(task.end_date && task.end_date < bossEntry.todayISO);
+        const needsBossNotice =
+          isBossOverdue &&
+          ((task.status === "todo" && task.overdue_notified_status !== "todo") ||
+            (task.status === "in_progress" && task.overdue_notified_status !== "in_progress"));
 
-    if (isOverdue && task.status === "todo" && task.overdue_notified_status !== "todo") {
-      entry.buckets.overdueNotStarted.push(task);
-    } else if (
-      isOverdue &&
-      task.status === "in_progress" &&
-      task.overdue_notified_status !== "in_progress"
-    ) {
-      entry.buckets.overdueInProgress.push(task);
-    }
-
-    if (
-      task.status === "todo" &&
-      task.start_date === todayISO &&
-      !task.start_notified_at &&
-      createdISO < todayISO &&
-      !isOverdue
-    ) {
-      entry.buckets.startingToday.push(task);
+        if (needsBossNotice) {
+          bossEntry.buckets.teamOverdue.push(task);
+        }
+      }
     }
   }
 
@@ -358,11 +449,16 @@ Deno.serve(async (req: Request) => {
   let skipped = 0;
   const errors: string[] = [];
 
+  const notifiedStartIds = new Set<string>();
+  const notifiedOverdueTodoIds = new Set<string>();
+  const notifiedOverdueProgressIds = new Set<string>();
+
   for (const { recipientEmail, todayISO, buckets } of recipientBuckets.values()) {
     const totalForUser =
       buckets.startingToday.length +
       buckets.overdueNotStarted.length +
-      buckets.overdueInProgress.length;
+      buckets.overdueInProgress.length +
+      buckets.teamOverdue.length;
 
     if (totalForUser === 0) {
       skipped += 1;
@@ -416,24 +512,35 @@ Deno.serve(async (req: Request) => {
     usersNotified += 1;
     tasksFlagged += totalForUser;
 
-    if (buckets.startingToday.length > 0) {
-      const ids = buckets.startingToday.map((t) => t.id);
-      await supabase.from("tasks").update({ start_notified_at: nowISO }).in("id", ids);
+    for (const t of buckets.startingToday) notifiedStartIds.add(t.id);
+    for (const t of buckets.overdueNotStarted) notifiedOverdueTodoIds.add(t.id);
+    for (const t of buckets.overdueInProgress) notifiedOverdueProgressIds.add(t.id);
+    for (const t of buckets.teamOverdue) {
+      if (t.status === "todo") notifiedOverdueTodoIds.add(t.id);
+      else if (t.status === "in_progress") notifiedOverdueProgressIds.add(t.id);
     }
-    if (buckets.overdueNotStarted.length > 0) {
-      const ids = buckets.overdueNotStarted.map((t) => t.id);
-      await supabase
-        .from("tasks")
-        .update({ overdue_notified_at: nowISO, overdue_notified_status: "todo" })
-        .in("id", ids);
-    }
-    if (buckets.overdueInProgress.length > 0) {
-      const ids = buckets.overdueInProgress.map((t) => t.id);
-      await supabase
-        .from("tasks")
-        .update({ overdue_notified_at: nowISO, overdue_notified_status: "in_progress" })
-        .in("id", ids);
-    }
+  }
+
+  if (notifiedStartIds.size > 0) {
+    const { error } = await supabase
+      .from("tasks")
+      .update({ start_notified_at: nowISO })
+      .in("id", Array.from(notifiedStartIds));
+    if (error) errors.push(`Failed to update start_notified_at: ${error.message}`);
+  }
+  if (notifiedOverdueTodoIds.size > 0) {
+    const { error } = await supabase
+      .from("tasks")
+      .update({ overdue_notified_at: nowISO, overdue_notified_status: "todo" })
+      .in("id", Array.from(notifiedOverdueTodoIds));
+    if (error) errors.push(`Failed to update overdue_notified_at (todo): ${error.message}`);
+  }
+  if (notifiedOverdueProgressIds.size > 0) {
+    const { error } = await supabase
+      .from("tasks")
+      .update({ overdue_notified_at: nowISO, overdue_notified_status: "in_progress" })
+      .in("id", Array.from(notifiedOverdueProgressIds));
+    if (error) errors.push(`Failed to update overdue_notified_at (in_progress): ${error.message}`);
   }
 
   return new Response(

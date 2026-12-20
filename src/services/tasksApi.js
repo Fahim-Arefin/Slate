@@ -29,12 +29,13 @@ function toDbDate(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-function fromRow(row) {
+export function mapTaskRow(row) {
   return {
     id: row.id,
     userId: row.user_id,
     title: row.title,
     notes: row.notes ?? '',
+    collaboratorNote: row.collaborator_note ?? '',
     startDate: row.start_date ?? '',
     endDate: row.end_date ?? '',
     priority: row.priority ?? 'medium',
@@ -64,6 +65,7 @@ function toInsertRow(userId, task) {
     user_id: userId,
     title: typeof task.title === 'string' ? task.title.trim() : '',
     notes: typeof task.notes === 'string' ? task.notes : '',
+    collaborator_note: typeof task.collaboratorNote === 'string' ? task.collaboratorNote : '',
     start_date: toDbDate(task.startDate),
     end_date: toDbDate(task.endDate),
     priority: task.priority || 'medium',
@@ -85,6 +87,10 @@ function toUpdatePatch(patch) {
   }
   if ('notes' in patch) {
     updates.notes = typeof patch.notes === 'string' ? patch.notes : '';
+  }
+  if ('collaboratorNote' in patch) {
+    updates.collaborator_note =
+      typeof patch.collaboratorNote === 'string' ? patch.collaboratorNote : '';
   }
   if ('startDate' in patch) {
     updates.start_date = toDbDate(patch.startDate);
@@ -116,6 +122,9 @@ function toUpdatePatch(patch) {
     updates.overdue_notified_at = null;
     updates.overdue_notified_status = null;
   }
+  if (patch.resetAssignedNotification) {
+    updates.assigned_notified_at = null;
+  }
 
   return updates;
 }
@@ -128,7 +137,7 @@ export async function fetchTasks() {
     .order('created_at', { ascending: false });
 
   if (error) throw error;
-  return (data || []).map(fromRow);
+  return (data || []).map(mapTaskRow);
 }
 
 export async function createTask(userId, task) {
@@ -141,7 +150,7 @@ export async function createTask(userId, task) {
     .single();
 
   if (error) throw error;
-  return fromRow(data);
+  return mapTaskRow(data);
 }
 
 export async function updateTask(taskId, patch) {
@@ -155,7 +164,7 @@ export async function updateTask(taskId, patch) {
     .single();
 
   if (error) throw error;
-  return fromRow(data);
+  return mapTaskRow(data);
 }
 
 export async function deleteTask(taskId) {
@@ -176,7 +185,7 @@ export async function restoreTasks(userId, tasks) {
     .select();
 
   if (error) throw error;
-  return (data || []).map(fromRow);
+  return (data || []).map(mapTaskRow);
 }
 
 export async function clearDoneTasks(userId) {
@@ -192,23 +201,14 @@ export async function clearDoneTasks(userId) {
 
 export async function replaceAllTasks(userId, tasks) {
   const client = requireClient();
-  const { error: deleteError } = await client
-    .from('tasks')
-    .delete()
-    .eq('user_id', userId);
+  const rows = Array.isArray(tasks) ? tasks.map((task) => toInsertRow(userId, task)) : [];
 
-  if (deleteError) throw deleteError;
+  const { data, error } = await client.rpc('replace_user_tasks', {
+    p_tasks: rows,
+  });
 
-  if (!Array.isArray(tasks) || tasks.length === 0) return [];
-
-  const rows = tasks.map((task) => toInsertRow(userId, task));
-  const { data, error: insertError } = await client
-    .from('tasks')
-    .insert(rows)
-    .select();
-
-  if (insertError) throw insertError;
-  return (data || []).map(fromRow);
+  if (error) throw error;
+  return (data || []).map(mapTaskRow);
 }
 
 export async function getNotificationPrefs(userId) {
@@ -223,21 +223,49 @@ export async function getNotificationPrefs(userId) {
   return {
     emailEnabled: data ? data.email_enabled : true,
     timezone: data?.timezone || 'Asia/Dhaka',
+    exists: Boolean(data),
   };
 }
 
-export async function setEmailNotificationsEnabled(userId, emailEnabled) {
+export async function syncUserTimezone(userId, timezone, existingPrefs = null) {
+  if (!timezone) return null;
   const client = requireClient();
+  const payload = {
+    user_id: userId,
+    timezone,
+    updated_at: new Date().toISOString(),
+  };
+  if (!existingPrefs || !existingPrefs.exists) {
+    payload.email_enabled = true;
+  }
+
   const { data, error } = await client
     .from('user_notification_prefs')
-    .upsert(
-      {
-        user_id: userId,
-        email_enabled: Boolean(emailEnabled),
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'user_id' },
-    )
+    .upsert(payload, { onConflict: 'user_id' })
+    .select('email_enabled, timezone')
+    .single();
+
+  if (error) throw error;
+  return {
+    emailEnabled: data.email_enabled,
+    timezone: data.timezone,
+  };
+}
+
+export async function setEmailNotificationsEnabled(userId, emailEnabled, timezone) {
+  const client = requireClient();
+  const payload = {
+    user_id: userId,
+    email_enabled: Boolean(emailEnabled),
+    updated_at: new Date().toISOString(),
+  };
+  if (timezone) {
+    payload.timezone = timezone;
+  }
+
+  const { data, error } = await client
+    .from('user_notification_prefs')
+    .upsert(payload, { onConflict: 'user_id' })
     .select('email_enabled, timezone')
     .single();
 
@@ -251,6 +279,17 @@ export async function setEmailNotificationsEnabled(userId, emailEnabled) {
 export async function notifyTaskAssigned(taskId) {
   const client = requireClient();
   const { data, error } = await client.functions.invoke('notify-task-assigned', {
+    body: { taskId },
+  });
+  if (error) {
+    throw error;
+  }
+  return data;
+}
+
+export async function notifyTaskCompleted(taskId) {
+  const client = requireClient();
+  const { data, error } = await client.functions.invoke('notify-task-completed', {
     body: { taskId },
   });
   if (error) {
