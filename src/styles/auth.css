@@ -363,3 +363,41 @@
   gap: 0.4rem;
   border: 1px solid var(--border-strong);
 }
+
+
+/* Password visibility eye toggle */
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-field-input {
+  width: 100%;
+  padding-right: 2.5rem;
+}
+
+.password-eye-btn {
+  position: absolute;
+  right: 0.45rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.password-eye-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-muted);
+}
+
+.password-eye-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

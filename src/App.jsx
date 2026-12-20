@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AdminDashboard from './components/AdminDashboard';
 import AuthScreen from './components/AuthScreen';
 import CollaboratorsModal from './components/CollaboratorsModal';
 import ConfirmModal from './components/ConfirmModal';
@@ -9,6 +10,7 @@ import TaskModal from './components/TaskModal';
 import UndoToast from './components/UndoToast';
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { fetchMyRole } from './services/adminApi';
 import {
   addCollaborator,
   deleteCollaborator,
@@ -155,6 +157,11 @@ export default function App() {
   });
   const [theme, setTheme] = useState(() => getInitialTheme());
   const [session, setSession] = useState(null);
+  const [userRole, setUserRole] = useState('user');
+  const [roleLoading, setRoleLoading] = useState(false);
+  const [isAdminRoute, setIsAdminRoute] = useState(
+    () => typeof window !== 'undefined' && window.location.pathname.startsWith('/admin'),
+  );
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
   const [authLoading, setAuthLoading] = useState(() => isSupabaseConfigured);
   const [tasksLoading, setTasksLoading] = useState(false);
@@ -192,7 +199,25 @@ export default function App() {
 
   const userId = session?.user?.id ?? null;
   const userEmail = (session?.user?.email || '').trim().toLowerCase();
+  const isAdmin = userRole === 'super_admin' || userRole === 'admin';
   const syncing = tasksLoading || pendingSyncs > 0;
+
+  const navigateTo = useCallback((path) => {
+    try {
+      window.history.pushState({}, '', path);
+    } catch {
+      // Ignore history API errors.
+    }
+    setIsAdminRoute(path.startsWith('/admin'));
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setIsAdminRoute(window.location.pathname.startsWith('/admin'));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   useEffect(() => {
     projectIdsRef.current = new Set(projects.map((p) => p.id));
@@ -344,12 +369,14 @@ export default function App() {
     };
   }, []);
 
-  // Initial load + auto-detect timezone sync + ensure default project
+  // Initial load + auto-detect timezone sync + ensure default project + role check
   useEffect(() => {
     if (!userId) {
       setTasks([]);
       setProjects([]);
       setCollaborators([]);
+      setUserRole('user');
+      setRoleLoading(false);
       setTasksLoading(false);
       setTasksLoadedOnce(false);
       return undefined;
@@ -357,6 +384,18 @@ export default function App() {
 
     let cancelled = false;
     setTasksLoading(true);
+    setRoleLoading(true);
+
+    fetchMyRole(userId)
+      .then((role) => {
+        if (!cancelled) setUserRole(role);
+      })
+      .catch(() => {
+        if (!cancelled) setUserRole('user');
+      })
+      .finally(() => {
+        if (!cancelled) setRoleLoading(false);
+      });
 
     Promise.all([fetchTasks(), fetchProjects()])
       .then(async ([taskRows, projectRows]) => {
@@ -1591,6 +1630,7 @@ export default function App() {
       isModalOpen ||
       isCollaboratorsOpen ||
       Boolean(confirmDialog) ||
+      isAdminRoute ||
       !session ||
       isPasswordRecovery,
     onNewTask: handleShortcutNewTask,
@@ -1641,6 +1681,60 @@ export default function App() {
     );
   }
 
+  if (isAdminRoute) {
+    if (roleLoading) {
+      return (
+        <main className="auth-loading" role="status" aria-live="polite">
+          <div className="auth-loading-inner">
+            <span className="auth-loading-text">Checking admin access…</span>
+          </div>
+        </main>
+      );
+    }
+
+    if (!isAdmin) {
+      return (
+        <main className="auth-loading">
+          <div className="admin-error-card" style={{ maxWidth: 460 }}>
+            <div>
+              <strong>Admin Access Required</strong>
+              <p>
+                Signed in as <strong>{session.user.email}</strong>. You do not have permission to
+                view the Admin Console.
+              </p>
+              <div style={{ marginTop: 14 }}>
+                <button type="button" className="btn btn-primary" onClick={() => navigateTo('/')}>
+                  Return to Slate Board
+                </button>
+              </div>
+            </div>
+          </div>
+        </main>
+      );
+    }
+
+    return (
+      <>
+        <AdminDashboard
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onBackToBoard={() => navigateTo('/')}
+          onSignOut={handleSignOut}
+          onUpdateOwnPassword={handleUpdatePassword}
+          showToast={showToast}
+        />
+        <UndoToast
+          toasts={toasts}
+          onUndo={(toastItem) => {
+            toastItem?.onUndo?.();
+            dismissToast(toastItem.id);
+          }}
+          onDismiss={dismissToast}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="app-shell">
       <Header
@@ -1659,6 +1753,8 @@ export default function App() {
         onSignOut={handleSignOut}
         isViewingCollabProject={isViewingCollabProject}
         onToggleMobileSidebar={() => setMobileSidebarOpen((open) => !open)}
+        isAdmin={isAdmin}
+        onOpenAdmin={() => navigateTo('/admin')}
       />
 
       {localImportTasks.length > 0 && (

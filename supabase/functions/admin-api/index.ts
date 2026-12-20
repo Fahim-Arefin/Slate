@@ -1,0 +1,416 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const VALID_ROLES = new Set(["super_admin", "admin", "user"]);
+
+function jsonResponse(payload: unknown, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+  });
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: CORS_HEADERS });
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405);
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+  const authHeader = req.headers.get("Authorization");
+
+  if (!supabaseUrl || !serviceRoleKey || !anonKey) {
+    return jsonResponse({ error: "Missing Supabase environment variables" }, 500);
+  }
+
+  if (!authHeader) {
+    return jsonResponse({ error: "Missing authorization header" }, 401);
+  }
+
+  const userClient = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: authHeader } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const {
+    data: { user: caller },
+    error: authError,
+  } = await userClient.auth.getUser();
+
+  if (authError || !caller) {
+    return jsonResponse({ error: "Unauthorized" }, 401);
+  }
+
+  const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const { data: callerRoleRow } = await adminClient
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", caller.id)
+    .maybeSingle();
+
+  const callerRole = callerRoleRow?.role || "user";
+  const callerEmail = (caller.email || "").trim().toLowerCase();
+
+  if (callerRole !== "super_admin" && callerRole !== "admin") {
+    return jsonResponse({ error: "Forbidden: Admin access required" }, 403);
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  }
+
+  const action = typeof body.action === "string" ? body.action.trim() : "";
+
+  async function logAdminAction(
+    logAction: string,
+    entityType: string,
+    entityId: string | null,
+    details: Record<string, unknown>,
+  ) {
+    await adminClient.from("activity_logs").insert({
+      actor_id: caller!.id,
+      actor_email: callerEmail,
+      actor_role: callerRole,
+      action: logAction,
+      entity_type: entityType,
+      entity_id: entityId,
+      details,
+    });
+  }
+
+  // 1. OVERVIEW: users, roles, stats, and activity feed
+  if (action === "overview") {
+    const allUsers: Array<{
+      id: string;
+      email?: string;
+      email_confirmed_at?: string | null;
+      created_at: string;
+      last_sign_in_at?: string | null;
+    }> = [];
+
+    for (let page = 1; ; page += 1) {
+      const { data: usersPage, error: usersErr } = await adminClient.auth.admin.listUsers({
+        page,
+        perPage: 1000,
+      });
+      if (usersErr) {
+        return jsonResponse({ error: usersErr.message }, 500);
+      }
+      const list = usersPage?.users || [];
+      allUsers.push(...list);
+      if (list.length < 1000) break;
+    }
+
+    const [
+      { data: rolesRows },
+      { data: projectsRows },
+      { data: tasksRows },
+      { data: collabRows },
+      { data: logsRows },
+    ] = await Promise.all([
+      adminClient.from("user_roles").select("user_id, role, updated_at"),
+      adminClient.from("projects").select("id, owner_id, name, created_at"),
+      adminClient
+        .from("tasks")
+        .select("id, user_id, assignee_email, status, priority, end_date, created_at"),
+      adminClient.from("collaborators").select("id, owner_id"),
+      adminClient
+        .from("activity_logs")
+        .select("id, actor_id, actor_email, actor_role, action, entity_type, entity_id, details, created_at")
+        .order("created_at", { ascending: false })
+        .limit(150),
+    ]);
+
+    const roleMap = new Map<string, string>();
+    for (const r of rolesRows || []) {
+      roleMap.set(r.user_id, r.role);
+    }
+
+    const projectsByOwner = new Map<string, number>();
+    for (const p of projectsRows || []) {
+      projectsByOwner.set(p.owner_id, (projectsByOwner.get(p.owner_id) || 0) + 1);
+    }
+
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const ownedTasksCount = new Map<string, number>();
+    const assignedTasksCount = new Map<string, number>();
+    const doneTasksCount = new Map<string, number>();
+    const overdueTasksCount = new Map<string, number>();
+
+    let todoTotal = 0;
+    let inProgressTotal = 0;
+    let doneTotal = 0;
+    let overdueTotal = 0;
+
+    for (const t of tasksRows || []) {
+      ownedTasksCount.set(t.user_id, (ownedTasksCount.get(t.user_id) || 0) + 1);
+      if (t.status === "done") {
+        doneTotal += 1;
+        doneTasksCount.set(t.user_id, (doneTasksCount.get(t.user_id) || 0) + 1);
+      } else {
+        if (t.status === "in_progress") inProgressTotal += 1;
+        else todoTotal += 1;
+        if (t.end_date && t.end_date < todayISO) {
+          overdueTotal += 1;
+          overdueTasksCount.set(t.user_id, (overdueTasksCount.get(t.user_id) || 0) + 1);
+        }
+      }
+      if (t.assignee_email) {
+        const clean = String(t.assignee_email).trim().toLowerCase();
+        assignedTasksCount.set(clean, (assignedTasksCount.get(clean) || 0) + 1);
+      }
+    }
+
+    let superAdminCount = 0;
+    let adminCount = 0;
+    let confirmedUsersCount = 0;
+
+    const users = allUsers
+      .map((u) => {
+        const email = (u.email || "").trim().toLowerCase();
+        const role = roleMap.get(u.id) || "user";
+        if (role === "super_admin") superAdminCount += 1;
+        else if (role === "admin") adminCount += 1;
+        if (u.email_confirmed_at) confirmedUsersCount += 1;
+
+        return {
+          id: u.id,
+          email,
+          role,
+          emailConfirmed: Boolean(u.email_confirmed_at),
+          createdAt: u.created_at,
+          lastSignInAt: u.last_sign_in_at || null,
+          projectsCount: projectsByOwner.get(u.id) || 0,
+          tasksOwned: ownedTasksCount.get(u.id) || 0,
+          tasksAssigned: assignedTasksCount.get(email) || 0,
+          tasksDone: doneTasksCount.get(u.id) || 0,
+          tasksOverdue: overdueTasksCount.get(u.id) || 0,
+        };
+      })
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+    return jsonResponse({
+      currentUser: { id: caller.id, email: callerEmail, role: callerRole },
+      summary: {
+        totalUsers: users.length,
+        confirmedUsers: confirmedUsersCount,
+        superAdmins: superAdminCount,
+        admins: adminCount,
+        totalProjects: (projectsRows || []).length,
+        totalTasks: (tasksRows || []).length,
+        todoTasks: todoTotal,
+        inProgressTasks: inProgressTotal,
+        doneTasks: doneTotal,
+        overdueTasks: overdueTotal,
+        totalCollaborators: (collabRows || []).length,
+      },
+      users,
+      activityLogs: logsRows || [],
+    });
+  }
+
+  // 2. CREATE USER (auto-confirmed, bypasses email rate limit!)
+  if (action === "create_user") {
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    const role = typeof body.role === "string" ? body.role.trim() : "user";
+    const autoConfirm = body.autoConfirm !== false;
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return jsonResponse({ error: "Please enter a valid email address." }, 400);
+    }
+    if (password.length < 6) {
+      return jsonResponse({ error: "Password must be at least 6 characters." }, 400);
+    }
+    if (!VALID_ROLES.has(role)) {
+      return jsonResponse({ error: "Invalid role." }, 400);
+    }
+    if (role === "super_admin" && callerRole !== "super_admin") {
+      return jsonResponse({ error: "Only a Super Admin can create another Super Admin." }, 403);
+    }
+
+    const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: autoConfirm,
+    });
+
+    if (createErr || !created?.user) {
+      return jsonResponse({ error: createErr?.message || "Failed to create user." }, 400);
+    }
+
+    const newUserId = created.user.id;
+
+    await adminClient.from("user_roles").upsert(
+      {
+        user_id: newUserId,
+        email,
+        role,
+        assigned_by: caller.id,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" },
+    );
+
+    // Give the new user a ready-to-use default Personal project
+    await adminClient.from("projects").insert({
+      owner_id: newUserId,
+      owner_email: email,
+      name: "Personal",
+    });
+
+    await logAdminAction("admin_user_created", "user", newUserId, {
+      target_email: email,
+      role,
+      auto_confirmed: autoConfirm,
+    });
+
+    return jsonResponse({ ok: true, user: { id: newUserId, email, role } });
+  }
+
+  // 3. UPDATE ROLE
+  if (action === "update_role") {
+    const targetUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+    const nextRole = typeof body.role === "string" ? body.role.trim() : "";
+
+    if (!targetUserId || !VALID_ROLES.has(nextRole)) {
+      return jsonResponse({ error: "Valid userId and role are required." }, 400);
+    }
+    if (targetUserId === caller.id) {
+      return jsonResponse({ error: "You cannot change your own role." }, 400);
+    }
+
+    const { data: targetUserRes, error: targetErr } =
+      await adminClient.auth.admin.getUserById(targetUserId);
+    if (targetErr || !targetUserRes?.user) {
+      return jsonResponse({ error: "User not found." }, 404);
+    }
+
+    const { data: currentTargetRoleRow } = await adminClient
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", targetUserId)
+      .maybeSingle();
+    const prevRole = currentTargetRoleRow?.role || "user";
+
+    if ((prevRole === "super_admin" || nextRole === "super_admin") && callerRole !== "super_admin") {
+      return jsonResponse({ error: "Only a Super Admin can assign or revoke Super Admin." }, 403);
+    }
+
+    const targetEmail = (targetUserRes.user.email || "").trim().toLowerCase();
+
+    const { error: upsertErr } = await adminClient.from("user_roles").upsert(
+      {
+        user_id: targetUserId,
+        email: targetEmail,
+        role: nextRole,
+        assigned_by: caller.id,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" },
+    );
+
+    if (upsertErr) {
+      return jsonResponse({ error: upsertErr.message }, 500);
+    }
+
+    await logAdminAction("admin_role_updated", "user", targetUserId, {
+      target_email: targetEmail,
+      from_role: prevRole,
+      to_role: nextRole,
+    });
+
+    return jsonResponse({ ok: true, userId: targetUserId, role: nextRole });
+  }
+
+  // 4. RESET USER PASSWORD
+  if (action === "reset_password") {
+    const targetUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+    const newPassword = typeof body.password === "string" ? body.password : "";
+
+    if (!targetUserId || newPassword.length < 6) {
+      return jsonResponse({ error: "Valid userId and password (min 6 chars) are required." }, 400);
+    }
+
+    const { data: targetRoleRow } = await adminClient
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", targetUserId)
+      .maybeSingle();
+
+    if (targetRoleRow?.role === "super_admin" && callerRole !== "super_admin") {
+      return jsonResponse({ error: "Only a Super Admin can reset a Super Admin's password." }, 403);
+    }
+
+    const { data: updated, error: updateErr } = await adminClient.auth.admin.updateUserById(
+      targetUserId,
+      { password: newPassword, email_confirm: true },
+    );
+
+    if (updateErr || !updated?.user) {
+      return jsonResponse({ error: updateErr?.message || "Failed to update password." }, 400);
+    }
+
+    await logAdminAction("admin_password_reset", "user", targetUserId, {
+      target_email: (updated.user.email || "").trim().toLowerCase(),
+    });
+
+    return jsonResponse({ ok: true });
+  }
+
+  // 5. DELETE USER
+  if (action === "delete_user") {
+    const targetUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+    if (!targetUserId) {
+      return jsonResponse({ error: "userId is required." }, 400);
+    }
+    if (targetUserId === caller.id) {
+      return jsonResponse({ error: "You cannot delete your own account from the admin panel." }, 400);
+    }
+
+    const { data: targetUserRes } = await adminClient.auth.admin.getUserById(targetUserId);
+    const { data: targetRoleRow } = await adminClient
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", targetUserId)
+      .maybeSingle();
+    const targetRole = targetRoleRow?.role || "user";
+
+    if ((targetRole === "super_admin" || targetRole === "admin") && callerRole !== "super_admin") {
+      return jsonResponse({ error: "Only a Super Admin can delete admins." }, 403);
+    }
+
+    const targetEmail = (targetUserRes?.user?.email || "").trim().toLowerCase();
+
+    const { error: deleteErr } = await adminClient.auth.admin.deleteUser(targetUserId);
+    if (deleteErr) {
+      return jsonResponse({ error: deleteErr.message }, 400);
+    }
+
+    await logAdminAction("admin_user_deleted", "user", targetUserId, {
+      target_email: targetEmail,
+      target_role: targetRole,
+    });
+
+    return jsonResponse({ ok: true, deletedUserId: targetUserId });
+  }
+
+  return jsonResponse({ error: `Unknown action: ${action}` }, 400);
+});

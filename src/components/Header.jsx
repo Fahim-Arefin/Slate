@@ -8,6 +8,7 @@ import {
   Menu,
   Moon,
   Plus,
+  Shield,
   Sun,
   Upload,
   Users,
@@ -30,6 +31,8 @@ export default function Header({
   onSignOut,
   isViewingCollabProject = false,
   onToggleMobileSidebar,
+  isAdmin = false,
+  onOpenAdmin,
 }) {
   const fileInputRef = useRef(null);
 
@@ -82,6 +85,18 @@ export default function Header({
             <span className="user-pill-email">{userEmail}</span>
             <span className="sync-dot" aria-hidden="true" />
           </div>
+        )}
+
+        {userEmail && isAdmin && onOpenAdmin && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={onOpenAdmin}
+            title="Open Admin Dashboard (/admin)"
+          >
+            <Shield size={16} aria-hidden="true" />
+            <span className="btn-label">Admin</span>
+          </button>
         )}
 
         {userEmail && onOpenCollaborators && (

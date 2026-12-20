@@ -1,5 +1,16 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Cloud, Loader2, Mail, Moon, RefreshCw, Sun } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Cloud,
+  Eye,
+  EyeOff,
+  Loader2,
+  Mail,
+  Moon,
+  RefreshCw,
+  Sun,
+} from 'lucide-react';
 import '../styles/auth.css';
 
 function formatAuthError(err) {
@@ -33,6 +44,8 @@ export default function AuthScreen({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
   const [showResendEmail, setShowResendEmail] = useState('');
@@ -60,6 +73,8 @@ export default function AuthScreen({
     setShowResendEmail('');
     setPassword('');
     setConfirmPassword('');
+    setShowPassword(false);
+    setShowConfirmPassword(false);
   };
 
   const handleResend = async () => {
@@ -390,20 +405,36 @@ export default function AuthScreen({
                       </button>
                     )}
                   </div>
-                  <input
-                    id="auth-password"
-                    type="password"
-                    className="field-input"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={
-                      mode === 'signin' ? 'Enter your password' : 'At least 6 characters'
-                    }
-                    minLength={6}
-                    autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-                    required
-                    disabled={submitting}
-                  />
+                  <div className="password-input-wrap">
+                    <input
+                      id="auth-password"
+                      type={showPassword ? 'text' : 'password'}
+                      className="field-input password-field-input"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={
+                        mode === 'signin' ? 'Enter your password' : 'At least 6 characters'
+                      }
+                      minLength={6}
+                      autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                      required
+                      disabled={submitting}
+                    />
+                    <button
+                      type="button"
+                      className="password-eye-btn"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      disabled={submitting}
+                    >
+                      {showPassword ? (
+                        <EyeOff size={16} aria-hidden="true" />
+                      ) : (
+                        <Eye size={16} aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                   {(mode === 'signup' || mode === 'recovery') && (
                     <p className="auth-hint">Must be at least 6 characters.</p>
                   )}
@@ -415,18 +446,34 @@ export default function AuthScreen({
                   <label className="field-label" htmlFor="auth-confirm-password">
                     Confirm New Password
                   </label>
-                  <input
-                    id="auth-confirm-password"
-                    type="password"
-                    className="field-input"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter your new password"
-                    minLength={6}
-                    autoComplete="new-password"
-                    required
-                    disabled={submitting}
-                  />
+                  <div className="password-input-wrap">
+                    <input
+                      id="auth-confirm-password"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      className="field-input password-field-input"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter your new password"
+                      minLength={6}
+                      autoComplete="new-password"
+                      required
+                      disabled={submitting}
+                    />
+                    <button
+                      type="button"
+                      className="password-eye-btn"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                      title={showConfirmPassword ? 'Hide password' : 'Show password'}
+                      disabled={submitting}
+                    >
+                      {showConfirmPassword ? (
+                        <EyeOff size={16} aria-hidden="true" />
+                      ) : (
+                        <Eye size={16} aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </div>
               )}
 
