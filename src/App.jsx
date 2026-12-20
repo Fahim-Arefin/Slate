@@ -14,6 +14,13 @@ import {
   fetchCollaborators,
 } from './services/collaboratorsApi';
 import {
+  createProject,
+  deleteProject,
+  fetchProjects,
+  mapProjectRow,
+  renameProject,
+} from './services/projectsApi';
+import {
   clearDoneTasks,
   createTask,
   deleteTask,
@@ -37,6 +44,7 @@ import {
 } from './utils/storage';
 
 const THEME_STORAGE_KEY = 'slate-color-scheme';
+const ACTIVE_PROJECT_STORAGE_KEY = 'slate-active-project';
 
 function getInitialTheme() {
   try {
@@ -99,6 +107,14 @@ function readLocalImportTasks() {
 
 export default function App() {
   const [tasks, setTasks] = useState([]);
+  const [projects, setProjects] = useState([]);
+  const [activeProjectId, setActiveProjectId] = useState(() => {
+    try {
+      return localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY) || null;
+    } catch {
+      return null;
+    }
+  });
   const [theme, setTheme] = useState(() => getInitialTheme());
   const [session, setSession] = useState(null);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
@@ -129,10 +145,24 @@ export default function App() {
 
   const pendingDeletesRef = useRef(new Map());
   const lastFocusRefreshRef = useRef(0);
+  const projectIdsRef = useRef(new Set());
 
   const userId = session?.user?.id ?? null;
   const userEmail = (session?.user?.email || '').trim().toLowerCase();
   const syncing = tasksLoading || pendingSyncs > 0;
+
+  useEffect(() => {
+    projectIdsRef.current = new Set(projects.map((p) => p.id));
+  }, [projects]);
+
+  useEffect(() => {
+    if (!activeProjectId) return;
+    try {
+      localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, activeProjectId);
+    } catch {
+      // Ignore blocked storage.
+    }
+  }, [activeProjectId]);
 
   const showToast = useCallback((nextToast) => {
     setToast({ id: Date.now() + Math.random(), ...nextToast });
@@ -215,10 +245,11 @@ export default function App() {
     };
   }, []);
 
-  // Initial load + auto-detect timezone sync
+  // Initial load + auto-detect timezone sync + ensure default project
   useEffect(() => {
     if (!userId) {
       setTasks([]);
+      setProjects([]);
       setCollaborators([]);
       setTasksLoading(false);
       setTasksLoadedOnce(false);
@@ -228,17 +259,35 @@ export default function App() {
     let cancelled = false;
     setTasksLoading(true);
 
-    fetchTasks()
-      .then((rows) => {
-        if (!cancelled) {
-          setTasks(rows);
-          setTasksLoadedOnce(true);
+    Promise.all([fetchTasks(), fetchProjects()])
+      .then(async ([taskRows, projectRows]) => {
+        if (cancelled) return;
+        let resolvedProjects = projectRows;
+        const hasOwned = projectRows.some((p) => p.ownerId === userId);
+        if (!hasOwned) {
+          try {
+            const created = await createProject(userId, userEmail, 'Personal');
+            if (!cancelled) {
+              resolvedProjects = [created, ...projectRows];
+            }
+          } catch {
+            // Non-blocking if default project creation fails.
+          }
         }
+        if (cancelled) return;
+        setProjects(resolvedProjects);
+        setTasks(taskRows);
+        setActiveProjectId((prev) => {
+          if (prev && resolvedProjects.some((p) => p.id === prev)) return prev;
+          const firstOwned = resolvedProjects.find((p) => p.ownerId === userId);
+          return firstOwned?.id || resolvedProjects[0]?.id || null;
+        });
+        setTasksLoadedOnce(true);
       })
       .catch((err) => {
         if (!cancelled) {
           showToast({
-            message: err?.message || 'Failed to load tasks from cloud.',
+            message: err?.message || 'Failed to load workspace from cloud.',
             variant: 'error',
           });
         }
@@ -280,14 +329,14 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [userId, showToast]);
+  }, [userId, userEmail, showToast]);
 
-  // Live Sync: Supabase Realtime + visibility/focus refresh
+  // Live Sync: Supabase Realtime (tasks + projects) + visibility/focus refresh
   useEffect(() => {
     if (!userId || !supabase) return undefined;
 
     const channel = supabase
-      .channel(`slate-tasks-${userId}`)
+      .channel(`slate-workspace-${userId}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'tasks' },
@@ -307,6 +356,12 @@ export default function App() {
             mapped.userId === userId ||
             (userEmail && mapped.assigneeEmail && mapped.assigneeEmail.toLowerCase() === userEmail);
 
+          if (isVisibleToMe && mapped.projectId && !projectIdsRef.current.has(mapped.projectId)) {
+            fetchProjects()
+              .then((rows) => setProjects(rows))
+              .catch(() => {});
+          }
+
           setTasks((prev) => {
             const exists = prev.some((task) => task.id === mapped.id);
             if (!isVisibleToMe) {
@@ -319,6 +374,28 @@ export default function App() {
           });
         },
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'projects' },
+        (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const deletedId = payload.old?.id;
+            if (deletedId) {
+              setProjects((prev) => prev.filter((p) => p.id !== deletedId));
+            }
+            return;
+          }
+          const rawProj = payload.new;
+          if (!rawProj || !rawProj.id) return;
+          const mapped = mapProjectRow(rawProj);
+          setProjects((prev) => {
+            const exists = prev.some((p) => p.id === mapped.id);
+            return exists
+              ? prev.map((p) => (p.id === mapped.id ? mapped : p))
+              : [...prev, mapped];
+          });
+        },
+      )
       .subscribe();
 
     const refreshOnResume = () => {
@@ -326,9 +403,10 @@ export default function App() {
       const nowMs = Date.now();
       if (nowMs - lastFocusRefreshRef.current < 5000) return;
       lastFocusRefreshRef.current = nowMs;
-      fetchTasks()
-        .then((rows) => {
-          setTasks(rows);
+      Promise.all([fetchTasks(), fetchProjects()])
+        .then(([taskRows, projectRows]) => {
+          setTasks(taskRows);
+          setProjects(projectRows);
         })
         .catch(() => {
           // Silent background refresh.
@@ -345,11 +423,14 @@ export default function App() {
     };
   }, [userId, userEmail]);
 
-  // Deep-link ?task=<id> auto-open after tasks load
+  // Deep-link ?task=<id> auto-open after tasks load (switches to that task's project)
   useEffect(() => {
     if (!pendingDeepLinkTaskId || !userId || !tasksLoadedOnce) return;
     const match = tasks.find((task) => task.id === pendingDeepLinkTaskId);
     if (match) {
+      if (match.projectId) {
+        setActiveProjectId(match.projectId);
+      }
       setEditingTask(match);
       setDefaultStatus(match.status);
       setIsModalOpen(true);
@@ -358,13 +439,64 @@ export default function App() {
     clearDeepLinkParam();
   }, [pendingDeepLinkTaskId, userId, tasksLoadedOnce, tasks]);
 
+  const ownedProjects = useMemo(
+    () => projects.filter((p) => p.ownerId === userId),
+    [projects, userId],
+  );
+
+  const defaultOwnedProjectId = ownedProjects[0]?.id ?? null;
+
+  const { projectOpenCounts, projectTotalCounts } = useMemo(() => {
+    const openCounts = {};
+    const totalCounts = {};
+    for (const task of tasks) {
+      const pid = task.projectId || (task.userId === userId ? defaultOwnedProjectId : null);
+      if (!pid) continue;
+      totalCounts[pid] = (totalCounts[pid] || 0) + 1;
+      if (task.status !== 'done') {
+        openCounts[pid] = (openCounts[pid] || 0) + 1;
+      }
+    }
+    return { projectOpenCounts: openCounts, projectTotalCounts: totalCounts };
+  }, [tasks, userId, defaultOwnedProjectId]);
+
+  const collabProjects = useMemo(
+    () =>
+      projects.filter(
+        (p) => p.ownerId !== userId && (projectTotalCounts[p.id] || 0) > 0,
+      ),
+    [projects, userId, projectTotalCounts],
+  );
+
+  const activeProject = useMemo(() => {
+    if (!activeProjectId) return ownedProjects[0] || collabProjects[0] || null;
+    return (
+      ownedProjects.find((p) => p.id === activeProjectId) ||
+      collabProjects.find((p) => p.id === activeProjectId) ||
+      ownedProjects[0] ||
+      collabProjects[0] ||
+      null
+    );
+  }, [activeProjectId, ownedProjects, collabProjects]);
+
+  const effectiveProjectId = activeProject?.id ?? null;
+  const isViewingCollabProject = Boolean(activeProject && activeProject.ownerId !== userId);
+
+  const projectTasks = useMemo(() => {
+    if (!effectiveProjectId) return tasks;
+    return tasks.filter((task) => {
+      if (task.projectId) return task.projectId === effectiveProjectId;
+      return !isViewingCollabProject && effectiveProjectId === defaultOwnedProjectId && task.userId === userId;
+    });
+  }, [tasks, effectiveProjectId, isViewingCollabProject, defaultOwnedProjectId, userId]);
+
   const stats = useMemo(() => {
     let overdue = 0;
     let dueToday = 0;
     let done = 0;
     let ownedDone = 0;
 
-    for (const task of tasks) {
+    for (const task of projectTasks) {
       if (task.status === 'done') {
         done += 1;
         if (!task.userId || task.userId === userId) {
@@ -378,17 +510,17 @@ export default function App() {
     }
 
     return {
-      total: tasks.length,
+      total: projectTasks.length,
       overdue,
       dueToday,
       done,
       ownedDone,
     };
-  }, [tasks, todayISO, userId]);
+  }, [projectTasks, todayISO, userId]);
 
   const filteredTasks = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLowerCase();
-    return tasks.filter((task) => {
+    return projectTasks.filter((task) => {
       if (priorityFilter !== 'all' && task.priority !== priorityFilter) {
         return false;
       }
@@ -398,16 +530,10 @@ export default function App() {
       if (viewFilter === 'due_today' && getTaskDeadlineState(task, todayISO) !== 'due_today') {
         return false;
       }
-      if (assigneeFilter !== 'all') {
+      if (!isViewingCollabProject && assigneeFilter !== 'all') {
         const taskAssignee = (task.assigneeEmail || '').trim().toLowerCase();
-        if (assigneeFilter === 'my_work') {
-          const isMyUnassigned = !taskAssignee && (!task.userId || task.userId === userId);
-          const isAssignedToMe = Boolean(userEmail && taskAssignee === userEmail);
-          if (!isMyUnassigned && !isAssignedToMe) return false;
-        } else if (assigneeFilter === 'me') {
+        if (assigneeFilter === 'me') {
           if (taskAssignee || (task.userId && task.userId !== userId)) return false;
-        } else if (assigneeFilter === 'assigned_to_me') {
-          if (!userEmail || taskAssignee !== userEmail) return false;
         } else if (taskAssignee !== assigneeFilter.toLowerCase()) {
           return false;
         }
@@ -424,7 +550,16 @@ export default function App() {
       }
       return true;
     });
-  }, [tasks, priorityFilter, viewFilter, assigneeFilter, searchQuery, todayISO, userEmail, userId]);
+  }, [
+    projectTasks,
+    priorityFilter,
+    viewFilter,
+    isViewingCollabProject,
+    assigneeFilter,
+    searchQuery,
+    todayISO,
+    userId,
+  ]);
 
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
@@ -503,6 +638,7 @@ export default function App() {
     if (!supabase) return;
     await supabase.auth.signOut();
     setTasks([]);
+    setProjects([]);
     setCollaborators([]);
     setIsModalOpen(false);
     setIsCollaboratorsOpen(false);
@@ -510,6 +646,73 @@ export default function App() {
     setIsPasswordRecovery(false);
     setToast(null);
   }, []);
+
+  const handleSelectProject = useCallback((projectId) => {
+    setActiveProjectId(projectId);
+    setAssigneeFilter('all');
+  }, []);
+
+  const handleCreateProject = useCallback(
+    async (name) => {
+      if (!userId) return;
+      try {
+        const created = await runSync(() => createProject(userId, userEmail, name));
+        setProjects((prev) => [...prev, created]);
+        setActiveProjectId(created.id);
+        setAssigneeFilter('all');
+        showToast({ message: `Created project "${created.name}"` });
+      } catch (err) {
+        showToast({
+          message: err?.message || 'Could not create project.',
+          variant: 'error',
+        });
+        throw err;
+      }
+    },
+    [userId, userEmail, runSync, showToast],
+  );
+
+  const handleRenameProject = useCallback(
+    async (projectId, name) => {
+      try {
+        const updated = await runSync(() => renameProject(projectId, name));
+        setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+        showToast({ message: `Renamed project to "${updated.name}"` });
+      } catch (err) {
+        showToast({
+          message: err?.message || 'Could not rename project.',
+          variant: 'error',
+        });
+        throw err;
+      }
+    },
+    [runSync, showToast],
+  );
+
+  const handleDeleteProject = useCallback(
+    async (project) => {
+      if (ownedProjects.length <= 1) {
+        showToast({ message: 'You must keep at least 1 project.', variant: 'error' });
+        return;
+      }
+      try {
+        await runSync(() => deleteProject(project.id));
+        const remainingOwned = ownedProjects.filter((p) => p.id !== project.id);
+        setProjects((prev) => prev.filter((p) => p.id !== project.id));
+        setTasks((prev) => prev.filter((t) => t.projectId !== project.id));
+        if (effectiveProjectId === project.id) {
+          setActiveProjectId(remainingOwned[0]?.id || null);
+        }
+        showToast({ message: `Deleted project "${project.name}"` });
+      } catch (err) {
+        showToast({
+          message: err?.message || 'Could not delete project.',
+          variant: 'error',
+        });
+      }
+    },
+    [ownedProjects, effectiveProjectId, runSync, showToast],
+  );
 
   const handleAddCollaborator = useCallback(
     async ({ name, email }) => {
@@ -612,6 +815,7 @@ export default function App() {
           endDate: payload.endDate,
           priority: payload.priority,
           status: payload.status,
+          projectId: payload.projectId || previousTask.projectId || defaultOwnedProjectId,
           assigneeName: payload.assigneeName || '',
           assigneeEmail: payload.assigneeEmail || '',
           updatedAt: now,
@@ -667,9 +871,13 @@ export default function App() {
             });
           });
       } else {
+        const targetProjectId =
+          payload.projectId ||
+          (!isViewingCollabProject ? effectiveProjectId : defaultOwnedProjectId);
         const newTask = {
           id: createTaskId(),
           userId,
+          projectId: targetProjectId,
           title: payload.title,
           notes: payload.notes,
           collaboratorNote: '',
@@ -717,12 +925,22 @@ export default function App() {
           });
       }
     },
-    [userId, tasks, handleCloseModal, showToast, runSync, triggerCompletionEmailIfNeeded],
+    [
+      userId,
+      tasks,
+      defaultOwnedProjectId,
+      effectiveProjectId,
+      isViewingCollabProject,
+      handleCloseModal,
+      showToast,
+      runSync,
+      triggerCompletionEmailIfNeeded,
+    ],
   );
 
   const handleQuickAddTask = useCallback(
     (title) => {
-      if (!userId || !title.trim()) return;
+      if (!userId || !title.trim() || isViewingCollabProject) return;
       handleSaveTask({
         title: title.trim(),
         notes: '',
@@ -730,12 +948,13 @@ export default function App() {
         endDate: '',
         priority: 'medium',
         status: 'todo',
+        projectId: effectiveProjectId || defaultOwnedProjectId,
         assigneeName: '',
         assigneeEmail: '',
         sendEmail: false,
       });
     },
-    [userId, handleSaveTask],
+    [userId, isViewingCollabProject, effectiveProjectId, defaultOwnedProjectId, handleSaveTask],
   );
 
   const handleMoveTask = useCallback(
@@ -833,9 +1052,8 @@ export default function App() {
   );
 
   const handleClearDone = useCallback(() => {
-    if (!userId) return;
-    // Only clear tasks owned by the current user (never touch teammates' shared tasks)
-    const clearedTasks = tasks.filter(
+    if (!userId || isViewingCollabProject || !effectiveProjectId) return;
+    const clearedTasks = projectTasks.filter(
       (task) => task.status === 'done' && (!task.userId || task.userId === userId),
     );
     if (clearedTasks.length === 0) return;
@@ -843,7 +1061,7 @@ export default function App() {
     const clearedIds = new Set(clearedTasks.map((task) => task.id));
     setTasks((prev) => prev.filter((task) => !clearedIds.has(task.id)));
 
-    const clearPromise = runSync(() => clearDoneTasks(userId));
+    const clearPromise = runSync(() => clearDoneTasks(userId, effectiveProjectId));
 
     clearPromise.catch((err) => {
       setTasks((prev) => {
@@ -881,19 +1099,21 @@ export default function App() {
           });
       },
     });
-  }, [userId, tasks, showToast, runSync]);
+  }, [userId, isViewingCollabProject, effectiveProjectId, projectTasks, showToast, runSync]);
 
   const handleExport = useCallback(() => {
-    const ownedTasks = tasks.filter((task) => !task.userId || task.userId === userId);
-    exportTasksToJson(ownedTasks);
+    const exportList = projectTasks.filter((task) => !task.userId || task.userId === userId);
+    exportTasksToJson(exportList);
     showToast({
-      message: `Exported ${ownedTasks.length} ${ownedTasks.length === 1 ? 'task' : 'tasks'} to JSON`,
+      message: `Exported ${exportList.length} ${exportList.length === 1 ? 'task' : 'tasks'} from "${
+        activeProject?.name || 'Project'
+      }"`,
     });
-  }, [tasks, userId, showToast]);
+  }, [projectTasks, userId, activeProject, showToast]);
 
   const handleImportFile = useCallback(
     async (file) => {
-      if (!userId) return;
+      if (!userId || isViewingCollabProject || !effectiveProjectId) return;
       try {
         const text = await file.text();
         const result = parseImportedTasks(text);
@@ -901,24 +1121,34 @@ export default function App() {
           showToast({ message: result.error, variant: 'error' });
           return;
         }
-        const sharedTasks = tasks.filter((task) => task.userId && task.userId !== userId);
-        const previousOwnedTasks = tasks.filter((task) => !task.userId || task.userId === userId);
-        const importedWithOwner = result.tasks.map((task) => ({ ...task, userId }));
+        const otherTasks = tasks.filter(
+          (task) => task.userId !== userId || task.projectId !== effectiveProjectId,
+        );
+        const previousProjectTasks = tasks.filter(
+          (task) => task.userId === userId && task.projectId === effectiveProjectId,
+        );
+        const importedWithOwner = result.tasks.map((task) => ({
+          ...task,
+          userId,
+          projectId: effectiveProjectId,
+        }));
 
-        setTasks([...importedWithOwner, ...sharedTasks]);
+        setTasks([...importedWithOwner, ...otherTasks]);
         setViewFilter('all');
         setPriorityFilter('all');
         setAssigneeFilter('all');
         setSearchQuery('');
 
-        const importPromise = runSync(() => replaceAllTasks(userId, importedWithOwner));
+        const importPromise = runSync(() =>
+          replaceAllTasks(userId, importedWithOwner, effectiveProjectId),
+        );
 
         importPromise
           .then((saved) => {
-            setTasks([...saved, ...sharedTasks]);
+            setTasks([...saved, ...otherTasks]);
           })
           .catch((err) => {
-            setTasks([...previousOwnedTasks, ...sharedTasks]);
+            setTasks([...previousProjectTasks, ...otherTasks]);
             showToast({
               message: err?.message || 'Failed to import tasks to cloud.',
               variant: 'error',
@@ -928,18 +1158,20 @@ export default function App() {
         showToast({
           message: `Imported ${result.tasks.length} ${
             result.tasks.length === 1 ? 'task' : 'tasks'
-          }`,
+          } into "${activeProject?.name || 'Project'}"`,
           undoLabel: 'Undo',
           onUndo: () => {
-            setTasks([...previousOwnedTasks, ...sharedTasks]);
+            setTasks([...previousProjectTasks, ...otherTasks]);
             importPromise
               .catch(() => {})
-              .then(() => runSync(() => replaceAllTasks(userId, previousOwnedTasks)))
+              .then(() =>
+                runSync(() => replaceAllTasks(userId, previousProjectTasks, effectiveProjectId)),
+              )
               .then((restored) => {
-                setTasks([...restored, ...sharedTasks]);
+                setTasks([...restored, ...otherTasks]);
               })
               .catch((err) => {
-                setTasks([...importedWithOwner, ...sharedTasks]);
+                setTasks([...importedWithOwner, ...otherTasks]);
                 showToast({
                   message: err?.message || 'Failed to undo import.',
                   variant: 'error',
@@ -951,14 +1183,18 @@ export default function App() {
         showToast({ message: 'Could not read that file.', variant: 'error' });
       }
     },
-    [userId, tasks, showToast, runSync],
+    [userId, isViewingCollabProject, effectiveProjectId, activeProject, tasks, showToast, runSync],
   );
 
   const handleImportLocalTasks = useCallback(async () => {
     if (!userId || localImportTasks.length === 0 || importingLocal) return;
     setImportingLocal(true);
     try {
-      const imported = await runSync(() => restoreTasks(userId, localImportTasks));
+      const localWithProject = localImportTasks.map((t) => ({
+        ...t,
+        projectId: defaultOwnedProjectId,
+      }));
+      const imported = await runSync(() => restoreTasks(userId, localWithProject));
       setTasks((prev) => {
         const byId = new Map(prev.map((task) => [task.id, task]));
         for (const task of imported) {
@@ -999,8 +1235,9 @@ export default function App() {
   }, []);
 
   const handleShortcutNewTask = useCallback(() => {
+    if (isViewingCollabProject) return;
     handleOpenNewTask('todo');
-  }, [handleOpenNewTask]);
+  }, [isViewingCollabProject, handleOpenNewTask]);
 
   const handleFocusSearch = useCallback(() => {
     document.getElementById('slate-search-input')?.focus();
@@ -1075,6 +1312,7 @@ export default function App() {
         userTimezone={userTimezone}
         onToggleEmailReminders={handleToggleEmailReminders}
         onSignOut={handleSignOut}
+        isViewingCollabProject={isViewingCollabProject}
       />
 
       {localImportTasks.length > 0 && (
@@ -1106,6 +1344,16 @@ export default function App() {
 
       <div className="app-workspace">
         <Sidebar
+          ownedProjects={ownedProjects}
+          collabProjects={collabProjects}
+          activeProjectId={effectiveProjectId}
+          isViewingCollabProject={isViewingCollabProject}
+          projectOpenCounts={projectOpenCounts}
+          projectTotalCounts={projectTotalCounts}
+          onSelectProject={handleSelectProject}
+          onCreateProject={handleCreateProject}
+          onRenameProject={handleRenameProject}
+          onDeleteProject={handleDeleteProject}
           stats={stats}
           viewFilter={viewFilter}
           priorityFilter={priorityFilter}
@@ -1118,6 +1366,8 @@ export default function App() {
         />
 
         <KanbanBoard
+          activeProject={activeProject}
+          isViewingCollabProject={isViewingCollabProject}
           tasks={filteredTasks}
           currentUserId={userId}
           todayISO={todayISO}
@@ -1126,7 +1376,7 @@ export default function App() {
           sortBy={sortBy}
           onSortChange={setSortBy}
           totalVisible={filteredTasks.length}
-          totalTasks={tasks.length}
+          totalTasks={projectTasks.length}
           ownedDoneCount={stats.ownedDone}
           onClearDone={handleClearDone}
           onMoveTask={handleMoveTask}
@@ -1141,6 +1391,8 @@ export default function App() {
         isOpen={isModalOpen}
         editingTask={editingTask}
         defaultStatus={defaultStatus}
+        defaultProjectId={!isViewingCollabProject ? effectiveProjectId : defaultOwnedProjectId}
+        ownedProjects={ownedProjects}
         collaborators={collaborators}
         isOwner={!editingTask || !editingTask.userId || editingTask.userId === userId}
         onClose={handleCloseModal}

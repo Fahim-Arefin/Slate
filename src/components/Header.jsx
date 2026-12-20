@@ -16,6 +16,7 @@ export default function Header({
   userTimezone = '',
   onToggleEmailReminders,
   onSignOut,
+  isViewingCollabProject = false,
 }) {
   const fileInputRef = useRef(null);
 
@@ -74,33 +75,37 @@ export default function Header({
           </button>
         )}
 
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={onExport}
-          title="Export tasks as JSON"
-        >
-          <Download size={16} aria-hidden="true" />
-          <span className="btn-label">Export</span>
-        </button>
+        {!isViewingCollabProject && (
+          <>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={onExport}
+              title="Export current project tasks as JSON"
+            >
+              <Download size={16} aria-hidden="true" />
+              <span className="btn-label">Export</span>
+            </button>
 
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={handleImportClick}
-          title="Import tasks from JSON"
-        >
-          <Upload size={16} aria-hidden="true" />
-          <span className="btn-label">Import</span>
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".json,application/json"
-          className="visually-hidden"
-          aria-label="Import tasks JSON file"
-          onChange={handleFileChange}
-        />
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={handleImportClick}
+              title="Import tasks into current project from JSON"
+            >
+              <Upload size={16} aria-hidden="true" />
+              <span className="btn-label">Import</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="visually-hidden"
+              aria-label="Import tasks JSON file"
+              onChange={handleFileChange}
+            />
+          </>
+        )}
 
         {userEmail && onToggleEmailReminders && (
           <button
@@ -149,10 +154,12 @@ export default function Header({
           </button>
         )}
 
-        <button type="button" className="btn btn-primary" onClick={onNewTask}>
-          <Plus size={17} aria-hidden="true" />
-          <span>New Task</span>
-        </button>
+        {!isViewingCollabProject && (
+          <button type="button" className="btn btn-primary" onClick={onNewTask}>
+            <Plus size={17} aria-hidden="true" />
+            <span>New Task</span>
+          </button>
+        )}
       </div>
     </header>
   );

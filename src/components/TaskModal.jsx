@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Lock, Mail, MessageSquare, X } from 'lucide-react';
 import { addDaysISO, getTodayISO } from '../utils/dates';
 
-function createInitialForm(editingTask, defaultStatus) {
+function createInitialForm(editingTask, defaultStatus, defaultProjectId) {
   if (editingTask) {
     return {
       title: editingTask.title || '',
@@ -12,6 +12,7 @@ function createInitialForm(editingTask, defaultStatus) {
       endDate: editingTask.endDate || '',
       priority: editingTask.priority || 'medium',
       status: editingTask.status || 'todo',
+      projectId: editingTask.projectId || defaultProjectId || '',
       assigneeEmail: editingTask.assigneeEmail || '',
       sendEmail: true,
     };
@@ -24,6 +25,7 @@ function createInitialForm(editingTask, defaultStatus) {
     endDate: '',
     priority: 'medium',
     status: defaultStatus || 'todo',
+    projectId: defaultProjectId || '',
     assigneeEmail: '',
     sendEmail: true,
   };
@@ -33,6 +35,8 @@ export default function TaskModal({
   isOpen,
   editingTask,
   defaultStatus,
+  defaultProjectId = '',
+  ownedProjects = [],
   collaborators = [],
   isOwner = true,
   onClose,
@@ -47,11 +51,14 @@ export default function TaskModal({
   const endDateId = useId();
   const priorityId = useId();
   const statusId = useId();
+  const projectSelectId = useId();
   const assigneeId = useId();
   const sendEmailId = useId();
   const errorId = useId();
 
-  const [form, setForm] = useState(() => createInitialForm(editingTask, defaultStatus));
+  const [form, setForm] = useState(() =>
+    createInitialForm(editingTask, defaultStatus, defaultProjectId),
+  );
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -59,7 +66,7 @@ export default function TaskModal({
     if (!dialog) return;
 
     if (isOpen) {
-      setForm(createInitialForm(editingTask, defaultStatus));
+      setForm(createInitialForm(editingTask, defaultStatus, defaultProjectId));
       setError('');
       if (!dialog.open) {
         dialog.showModal();
@@ -67,7 +74,7 @@ export default function TaskModal({
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [isOpen, editingTask, defaultStatus]);
+  }, [isOpen, editingTask, defaultStatus, defaultProjectId]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -176,6 +183,7 @@ export default function TaskModal({
       endDate: form.endDate,
       priority: form.priority,
       status: form.status,
+      projectId: form.projectId || defaultProjectId,
       assigneeName,
       assigneeEmail,
       sendEmail: Boolean(form.sendEmail),
@@ -351,6 +359,26 @@ export default function TaskModal({
               </select>
             </div>
           </div>
+
+          {isOwner && ownedProjects.length > 1 && (
+            <div className="field">
+              <label htmlFor={projectSelectId} className="field-label">
+                Project
+              </label>
+              <select
+                id={projectSelectId}
+                className="field-select"
+                value={form.projectId}
+                onChange={handleChange('projectId')}
+              >
+                {ownedProjects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {isOwner && (
             <div className="field">

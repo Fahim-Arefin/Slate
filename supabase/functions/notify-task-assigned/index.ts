@@ -82,7 +82,7 @@ Deno.serve(async (req: Request) => {
   const { data: task, error: taskError } = await adminClient
     .from("tasks")
     .select(
-      "id, user_id, title, notes, start_date, end_date, priority, status, assignee_name, assignee_email, assigned_notified_at",
+      "id, user_id, project_id, title, notes, start_date, end_date, priority, status, assignee_name, assignee_email, assigned_notified_at",
     )
     .eq("id", taskId)
     .single();
@@ -132,6 +132,16 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: "No email provider configured" }, 500);
   }
 
+  let projectName = "";
+  if (task.project_id) {
+    const { data: proj } = await adminClient
+      .from("projects")
+      .select("name")
+      .eq("id", task.project_id)
+      .maybeSingle();
+    projectName = proj?.name?.trim() || "";
+  }
+
   const assigneeLabel = task.assignee_name?.trim() || recipientEmail;
   const assignerEmail = user.email || "a teammate";
   const priorityLabel = String(task.priority || "medium").toUpperCase();
@@ -141,7 +151,12 @@ Deno.serve(async (req: Request) => {
   const scheduleText = dateBits.length > 0 ? dateBits.join(" · ") : "No dates set";
   const taskUrl = `${APP_URL}/?task=${encodeURIComponent(task.id)}`;
 
-  const subject = `Slate: You were assigned "${task.title}"`;
+  const subject = projectName
+    ? `Slate [${projectName}]: You were assigned "${task.title}"`
+    : `Slate: You were assigned "${task.title}"`;
+  const projectBadgeHtml = projectName
+    ? `<span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#1e293b;color:#93c5fd;font-weight:600;margin-right:8px;">${escapeHtml(projectName)}</span>`
+    : "";
   const notesHtml = task.notes?.trim()
     ? `<p style="margin:12px 0 0;padding:10px 12px;background:#101319;border-radius:6px;font-size:13px;color:#cbd5e1;white-space:pre-wrap;">${escapeHtml(task.notes.trim())}</p>`
     : "";
@@ -156,6 +171,7 @@ Deno.serve(async (req: Request) => {
         <div style="padding:14px 16px;background:#171b24;border:1px solid #242a36;border-left:3px solid #60a5fa;border-radius:10px;">
           <div style="font-size:16px;font-weight:600;color:#f1f5f9;margin-bottom:6px;">${escapeHtml(task.title)}</div>
           <div style="font-size:12px;color:#94a3b8;">
+            ${projectBadgeHtml}
             <span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#1d222d;color:#cbd5e1;font-weight:600;margin-right:8px;">${priorityLabel}</span>
             ${escapeHtml(scheduleText)}
           </div>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Folder, Plus, Users } from 'lucide-react';
 import { sortColumnTasks } from '../utils/dates';
 import BoardToolbar from './BoardToolbar';
 import TaskCard from './TaskCard';
@@ -11,6 +11,8 @@ const COLUMNS = [
 ];
 
 export default function KanbanBoard({
+  activeProject = null,
+  isViewingCollabProject = false,
   tasks,
   currentUserId,
   todayISO,
@@ -79,6 +81,32 @@ export default function KanbanBoard({
 
   return (
     <main className="board-container" aria-label="Task board">
+      {activeProject && (
+        <div
+          className={`project-context-bar${isViewingCollabProject ? ' is-collab' : ''}`}
+          role="region"
+          aria-label="Current project"
+        >
+          <div className="project-context-title">
+            {isViewingCollabProject ? (
+              <Users size={16} aria-hidden="true" />
+            ) : (
+              <Folder size={16} aria-hidden="true" />
+            )}
+            <h1 className="project-context-name">{activeProject.name}</h1>
+            <span className={`project-role-pill${isViewingCollabProject ? ' is-collab' : ''}`}>
+              {isViewingCollabProject ? 'Collaboration' : 'My Project'}
+            </span>
+          </div>
+          {isViewingCollabProject && activeProject.ownerEmail && (
+            <span className="project-context-owner">
+              Owned by <strong>{activeProject.ownerEmail}</strong> · You can update status &amp;
+              collaborator notes
+            </span>
+          )}
+        </div>
+      )}
+
       <BoardToolbar
         searchQuery={searchQuery}
         onSearchChange={onSearchChange}
@@ -117,32 +145,34 @@ export default function KanbanBoard({
                 </div>
 
                 <div className="column-header-actions">
-                  {column.id === 'done' && ownedDoneCount > 0 && (
+                  {!isViewingCollabProject && column.id === 'done' && ownedDoneCount > 0 && (
                     <button
                       type="button"
                       className="column-clear-btn"
                       onClick={onClearDone}
-                      aria-label="Clear all your completed tasks"
-                      title="Clear all your completed tasks"
+                      aria-label="Clear all your completed tasks in this project"
+                      title="Clear all your completed tasks in this project"
                     >
                       Clear All
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    className="column-add-btn"
-                    onClick={() => onAddTaskInColumn(column.id)}
-                    aria-label={`Add task to ${column.title}`}
-                    title={`Add task to ${column.title}`}
-                  >
-                    <Plus size={16} aria-hidden="true" />
-                  </button>
+                  {!isViewingCollabProject && (
+                    <button
+                      type="button"
+                      className="column-add-btn"
+                      onClick={() => onAddTaskInColumn(column.id)}
+                      aria-label={`Add task to ${column.title}`}
+                      title={`Add task to ${column.title}`}
+                    >
+                      <Plus size={16} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               </header>
 
               <div className="column-body">
-                {column.id === 'todo' && onQuickAddTask && (
+                {!isViewingCollabProject && column.id === 'todo' && onQuickAddTask && (
                   <form className="quick-add-form" onSubmit={handleQuickAddSubmit}>
                     <Plus size={15} className="quick-add-icon" aria-hidden="true" />
                     <input

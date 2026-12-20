@@ -8,6 +8,7 @@ const TASK_PAGE_SIZE = 1000;
 interface TaskRow {
   id: string;
   user_id: string;
+  project_id: string | null;
   assignee_id: string | null;
   assignee_name: string | null;
   assignee_email: string | null;
@@ -79,6 +80,7 @@ function renderTaskListHtml(
   tasks: TaskRow[],
   accentColor: string,
   dateKind: "start" | "end",
+  projectNameById: Map<string, string>,
   showAssignee = false,
 ): string {
   return tasks
@@ -90,9 +92,13 @@ function renderTaskListHtml(
           ? `Starts ${dateStr}`
           : `Due ${dateStr}`
         : "";
+      const projectName = task.project_id ? projectNameById.get(task.project_id) || "" : "";
+      const projectBadge = projectName
+        ? `<span style="display:inline-block;padding:2px 7px;border-radius:999px;background:#1e293b;color:#93c5fd;font-weight:600;margin-right:8px;">${escapeHtml(projectName)}</span>`
+        : "";
       const assigneeBadge =
         showAssignee && (task.assignee_name || task.assignee_email)
-          ? `<span style="display:inline-block;padding:2px 7px;border-radius:999px;background:#1e293b;color:#93c5fd;font-weight:600;margin-right:8px;">${escapeHtml(task.assignee_name || task.assignee_email || "")}</span>`
+          ? `<span style="display:inline-block;padding:2px 7px;border-radius:999px;background:#2e1065;color:#ddd6fe;font-weight:600;margin-right:8px;">${escapeHtml(task.assignee_name || task.assignee_email || "")}</span>`
           : "";
       const taskUrl = `${APP_URL}/?task=${encodeURIComponent(task.id)}`;
       return `
@@ -101,6 +107,7 @@ function renderTaskListHtml(
             <a href="${taskUrl}" style="color:#f1f5f9;text-decoration:none;">${escapeHtml(task.title)}</a>
           </div>
           <div style="font-size:12px;color:#94a3b8;">
+            ${projectBadge}
             <span style="display:inline-block;padding:2px 7px;border-radius:999px;background:#1d222d;color:#cbd5e1;font-weight:600;margin-right:8px;">${priorityLabel}</span>
             ${assigneeBadge}
             ${escapeHtml(dateText)}
@@ -111,7 +118,11 @@ function renderTaskListHtml(
     .join("");
 }
 
-function buildDigestEmail(buckets: DigestBuckets, todayISO: string) {
+function buildDigestEmail(
+  buckets: DigestBuckets,
+  todayISO: string,
+  projectNameById: Map<string, string>,
+) {
   const totalCount =
     buckets.startingToday.length +
     buckets.overdueNotStarted.length +
@@ -140,7 +151,7 @@ function buildDigestEmail(buckets: DigestBuckets, todayISO: string) {
       <p style="margin:0 0 10px;font-size:13px;color:#cbd5e1;">
         These tasks passed their deadline and are still sitting in To Do.
       </p>
-      <ul style="margin:0;padding:0;">${renderTaskListHtml(buckets.overdueNotStarted, "#f87171", "end")}</ul>
+      <ul style="margin:0;padding:0;">${renderTaskListHtml(buckets.overdueNotStarted, "#f87171", "end", projectNameById)}</ul>
     `);
     textSections.push(
       `OVERDUE — NOT STARTED (${buckets.overdueNotStarted.length}):\n` +
@@ -158,7 +169,7 @@ function buildDigestEmail(buckets: DigestBuckets, todayISO: string) {
       <p style="margin:0 0 10px;font-size:13px;color:#cbd5e1;">
         The time limit has passed on these ongoing tasks—wrap them up or update their due date.
       </p>
-      <ul style="margin:0;padding:0;">${renderTaskListHtml(buckets.overdueInProgress, "#fbbf24", "end")}</ul>
+      <ul style="margin:0;padding:0;">${renderTaskListHtml(buckets.overdueInProgress, "#fbbf24", "end", projectNameById)}</ul>
     `);
     textSections.push(
       `OVERDUE — STILL IN PROGRESS (${buckets.overdueInProgress.length}):\n` +
@@ -176,7 +187,7 @@ function buildDigestEmail(buckets: DigestBuckets, todayISO: string) {
       <p style="margin:0 0 10px;font-size:13px;color:#cbd5e1;">
         Tasks you assigned to teammates that have passed their due date.
       </p>
-      <ul style="margin:0;padding:0;">${renderTaskListHtml(buckets.teamOverdue, "#a78bfa", "end", true)}</ul>
+      <ul style="margin:0;padding:0;">${renderTaskListHtml(buckets.teamOverdue, "#a78bfa", "end", projectNameById, true)}</ul>
     `);
     textSections.push(
       `OVERDUE ON YOUR TEAM (${buckets.teamOverdue.length}):\n` +
@@ -197,7 +208,7 @@ function buildDigestEmail(buckets: DigestBuckets, todayISO: string) {
       <p style="margin:0 0 10px;font-size:13px;color:#cbd5e1;">
         You scheduled these tasks to begin today—time to kick them off.
       </p>
-      <ul style="margin:0;padding:0;">${renderTaskListHtml(buckets.startingToday, "#60a5fa", "start")}</ul>
+      <ul style="margin:0;padding:0;">${renderTaskListHtml(buckets.startingToday, "#60a5fa", "start", projectNameById)}</ul>
     `);
     textSections.push(
       `STARTING TODAY (${buckets.startingToday.length}):\n` +
@@ -302,7 +313,7 @@ Deno.serve(async (req: Request) => {
     const { data, error } = await supabase
       .from("tasks")
       .select(
-        "id, user_id, assignee_id, assignee_name, assignee_email, title, notes, start_date, end_date, priority, status, created_at, start_notified_at, overdue_notified_at, overdue_notified_status",
+        "id, user_id, project_id, assignee_id, assignee_name, assignee_email, title, notes, start_date, end_date, priority, status, created_at, start_notified_at, overdue_notified_at, overdue_notified_status",
       )
       .neq("status", "done")
       .range(offset, offset + TASK_PAGE_SIZE - 1);
@@ -318,10 +329,16 @@ Deno.serve(async (req: Request) => {
     if (data.length < TASK_PAGE_SIZE) break;
   }
 
-  // 2. Fetch notification prefs + user directory (so collaborator prefs & timezones are respected)
-  const { data: prefs, error: prefsError } = await supabase
-    .from("user_notification_prefs")
-    .select("user_id, email_enabled, timezone");
+  // 2. Fetch projects + notification prefs + user directory
+  const [{ data: projectRows }, { data: prefs, error: prefsError }] = await Promise.all([
+    supabase.from("projects").select("id, name"),
+    supabase.from("user_notification_prefs").select("user_id, email_enabled, timezone"),
+  ]);
+
+  const projectNameById = new Map<string, string>();
+  for (const proj of (projectRows || []) as Array<{ id: string; name: string }>) {
+    projectNameById.set(proj.id, proj.name);
+  }
 
   if (prefsError) {
     return new Response(JSON.stringify({ error: prefsError.message }), {
@@ -465,7 +482,11 @@ Deno.serve(async (req: Request) => {
       continue;
     }
 
-    const { subject, htmlContent, textContent } = buildDigestEmail(buckets, todayISO);
+    const { subject, htmlContent, textContent } = buildDigestEmail(
+      buckets,
+      todayISO,
+      projectNameById,
+    );
 
     let sendRes: Response;
     if (useResend) {

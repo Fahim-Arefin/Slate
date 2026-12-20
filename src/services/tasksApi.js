@@ -33,6 +33,7 @@ export function mapTaskRow(row) {
   return {
     id: row.id,
     userId: row.user_id,
+    projectId: row.project_id ?? null,
     title: row.title,
     notes: row.notes ?? '',
     collaboratorNote: row.collaborator_note ?? '',
@@ -63,6 +64,7 @@ function toInsertRow(userId, task) {
   return {
     id: isUuid(task.id) ? task.id.trim() : generateUuid(),
     user_id: userId,
+    project_id: isUuid(task.projectId) ? task.projectId.trim() : null,
     title: typeof task.title === 'string' ? task.title.trim() : '',
     notes: typeof task.notes === 'string' ? task.notes : '',
     collaborator_note: typeof task.collaboratorNote === 'string' ? task.collaboratorNote : '',
@@ -103,6 +105,9 @@ function toUpdatePatch(patch) {
   }
   if ('status' in patch) {
     updates.status = patch.status;
+  }
+  if ('projectId' in patch) {
+    updates.project_id = isUuid(patch.projectId) ? patch.projectId.trim() : null;
   }
   if ('assigneeEmail' in patch) {
     const cleanEmail =
@@ -188,23 +193,31 @@ export async function restoreTasks(userId, tasks) {
   return (data || []).map(mapTaskRow);
 }
 
-export async function clearDoneTasks(userId) {
+export async function clearDoneTasks(userId, projectId = null) {
   const client = requireClient();
-  const { error } = await client
+  let query = client
     .from('tasks')
     .delete()
     .eq('user_id', userId)
     .eq('status', 'done');
 
+  if (projectId) {
+    query = query.eq('project_id', projectId);
+  }
+
+  const { error } = await query;
   if (error) throw error;
 }
 
-export async function replaceAllTasks(userId, tasks) {
+export async function replaceAllTasks(userId, tasks, projectId = null) {
   const client = requireClient();
-  const rows = Array.isArray(tasks) ? tasks.map((task) => toInsertRow(userId, task)) : [];
+  const rows = Array.isArray(tasks)
+    ? tasks.map((task) => toInsertRow(userId, projectId ? { ...task, projectId } : task))
+    : [];
 
   const { data, error } = await client.rpc('replace_user_tasks', {
     p_tasks: rows,
+    p_project_id: projectId,
   });
 
   if (error) throw error;

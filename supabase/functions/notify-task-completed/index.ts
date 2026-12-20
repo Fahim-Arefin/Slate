@@ -81,7 +81,7 @@ Deno.serve(async (req: Request) => {
   const { data: task, error: taskError } = await adminClient
     .from("tasks")
     .select(
-      "id, user_id, title, collaborator_note, priority, status, assignee_name, assignee_email, completed_notified_at",
+      "id, user_id, project_id, title, collaborator_note, priority, status, assignee_name, assignee_email, completed_notified_at",
     )
     .eq("id", taskId)
     .single();
@@ -136,10 +136,25 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: "No email provider configured" }, 500);
   }
 
+  let projectName = "";
+  if (task.project_id) {
+    const { data: proj } = await adminClient
+      .from("projects")
+      .select("name")
+      .eq("id", task.project_id)
+      .maybeSingle();
+    projectName = proj?.name?.trim() || "";
+  }
+
   const collaboratorLabel = task.assignee_name?.trim() || callerEmail;
   const collaboratorNote = typeof task.collaborator_note === "string" ? task.collaborator_note.trim() : "";
   const taskUrl = `${APP_URL}/?task=${encodeURIComponent(task.id)}`;
-  const subject = `Slate: ${collaboratorLabel} completed "${task.title}"`;
+  const subject = projectName
+    ? `Slate [${projectName}]: ${collaboratorLabel} completed "${task.title}"`
+    : `Slate: ${collaboratorLabel} completed "${task.title}"`;
+  const projectBadgeHtml = projectName
+    ? `<div style="margin-bottom:6px;"><span style="display:inline-block;padding:2px 8px;border-radius:999px;background:#1e293b;color:#93c5fd;font-size:11px;font-weight:600;">${escapeHtml(projectName)}</span></div>`
+    : "";
 
   const noteHtml = collaboratorNote
     ? `<div style="margin-top:12px;padding:10px 12px;background:#101319;border-radius:6px;font-size:13px;color:#cbd5e1;white-space:pre-wrap;"><strong style="color:#e2e8f0;display:block;margin-bottom:4px;">Collaborator Note:</strong>${escapeHtml(collaboratorNote)}</div>`
@@ -153,6 +168,7 @@ Deno.serve(async (req: Request) => {
           <strong>${escapeHtml(collaboratorLabel)}</strong> (${escapeHtml(callerEmail)}) marked your assigned task as <strong>Done</strong>.
         </p>
         <div style="padding:14px 16px;background:#171b24;border:1px solid #242a36;border-left:3px solid #34d399;border-radius:10px;">
+          ${projectBadgeHtml}
           <div style="font-size:16px;font-weight:600;color:#f1f5f9;">${escapeHtml(task.title)}</div>
           ${noteHtml}
         </div>

@@ -1,4 +1,19 @@
-import { AlertCircle, CheckCircle2, Clock, Layers, RotateCcw } from 'lucide-react';
+import { useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Clock,
+  Folder,
+  FolderPlus,
+  Layers,
+  Pencil,
+  RotateCcw,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { MAX_OWNED_PROJECTS } from '../services/projectsApi';
 import '../styles/shortcuts.css';
 
 const VIEW_OPTIONS = [
@@ -15,6 +30,16 @@ const PRIORITY_OPTIONS = [
 ];
 
 export default function Sidebar({
+  ownedProjects = [],
+  collabProjects = [],
+  activeProjectId = null,
+  isViewingCollabProject = false,
+  projectOpenCounts = {},
+  projectTotalCounts = {},
+  onSelectProject,
+  onCreateProject,
+  onRenameProject,
+  onDeleteProject,
   stats,
   viewFilter,
   priorityFilter,
@@ -25,11 +50,289 @@ export default function Sidebar({
   onChangeAssigneeFilter,
   onResetFilters,
 }) {
+  const [isCreating, setIsCreating] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [creatingBusy, setCreatingBusy] = useState(false);
+
+  const [renamingId, setRenamingId] = useState(null);
+  const [renameValue, setRenameValue] = useState('');
+
+  const [collabOwnerFilter, setCollabOwnerFilter] = useState('all');
+
+  const atProjectLimit = ownedProjects.length >= MAX_OWNED_PROJECTS;
   const hasActiveFilter =
-    viewFilter !== 'all' || priorityFilter !== 'all' || assigneeFilter !== 'all';
+    viewFilter !== 'all' ||
+    priorityFilter !== 'all' ||
+    (!isViewingCollabProject && assigneeFilter !== 'all');
+
+  const distinctCollabOwners = Array.from(
+    new Set(collabProjects.map((p) => p.ownerEmail).filter(Boolean)),
+  ).sort((a, b) => a.localeCompare(b));
+
+  const visibleCollabProjects =
+    collabOwnerFilter === 'all'
+      ? collabProjects
+      : collabProjects.filter((p) => p.ownerEmail === collabOwnerFilter);
+
+  const handleCreateSubmit = async (event) => {
+    event.preventDefault();
+    const trimmed = newProjectName.trim();
+    if (!trimmed || creatingBusy) return;
+    setCreatingBusy(true);
+    try {
+      await onCreateProject?.(trimmed);
+      setNewProjectName('');
+      setIsCreating(false);
+    } catch {
+      // Error toast is already displayed by App.
+    } finally {
+      setCreatingBusy(false);
+    }
+  };
+
+  const handleStartRename = (event, project) => {
+    event.stopPropagation();
+    setRenamingId(project.id);
+    setRenameValue(project.name);
+  };
+
+  const handleRenameSubmit = async (event, projectId) => {
+    event.preventDefault();
+    const trimmed = renameValue.trim();
+    if (!trimmed) return;
+    try {
+      await onRenameProject?.(projectId, trimmed);
+      setRenamingId(null);
+      setRenameValue('');
+    } catch {
+      // Error toast is displayed by App.
+    }
+  };
+
+  const handleDeleteClick = (event, project) => {
+    event.stopPropagation();
+    const count = projectTotalCounts[project.id] || 0;
+    const msg =
+      count > 0
+        ? `Delete "${project.name}" and its ${count} ${count === 1 ? 'task' : 'tasks'}? This cannot be undone.`
+        : `Delete project "${project.name}"?`;
+    if (!window.confirm(msg)) return;
+    onDeleteProject?.(project);
+  };
 
   return (
-    <aside className="sidebar" aria-label="Board summary and filters">
+    <aside className="sidebar" aria-label="Projects, collaboration, and filters">
+      {/* Panel 1: My Projects (max 3) */}
+      <section className="sidebar-section" aria-label="My projects">
+        <div className="sidebar-section-header">
+          <h2 className="sidebar-heading">My Projects</h2>
+          <span className="project-limit-badge" title="Each account can create up to 3 projects">
+            {ownedProjects.length} / {MAX_OWNED_PROJECTS}
+          </span>
+        </div>
+
+        <nav className="project-list" aria-label="Your own projects">
+          {ownedProjects.map((project) => {
+            const isActive = activeProjectId === project.id;
+            const openCount = projectOpenCounts[project.id] || 0;
+
+            if (renamingId === project.id) {
+              return (
+                <form
+                  key={project.id}
+                  className="project-inline-form"
+                  onSubmit={(e) => handleRenameSubmit(e, project.id)}
+                >
+                  <input
+                    type="text"
+                    className="project-inline-input"
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    maxLength={60}
+                    autoFocus
+                    aria-label="Rename project"
+                  />
+                  <button
+                    type="submit"
+                    className="project-inline-btn"
+                    aria-label="Save project name"
+                    title="Save"
+                  >
+                    <Check size={13} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="project-inline-btn"
+                    onClick={() => setRenamingId(null)}
+                    aria-label="Cancel rename"
+                    title="Cancel"
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </form>
+              );
+            }
+
+            return (
+              <div
+                key={project.id}
+                className={`project-row${isActive ? ' is-active' : ''}`}
+              >
+                <button
+                  type="button"
+                  className="project-item-btn"
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => onSelectProject?.(project.id)}
+                >
+                  <Folder size={15} className="project-item-icon" aria-hidden="true" />
+                  <span className="project-item-name">{project.name}</span>
+                  <span className="filter-count">{openCount}</span>
+                </button>
+                <div className="project-row-actions">
+                  <button
+                    type="button"
+                    className="project-action-btn"
+                    onClick={(e) => handleStartRename(e, project)}
+                    aria-label={`Rename ${project.name}`}
+                    title="Rename project"
+                  >
+                    <Pencil size={12} aria-hidden="true" />
+                  </button>
+                  {ownedProjects.length > 1 && (
+                    <button
+                      type="button"
+                      className="project-action-btn project-action-btn--danger"
+                      onClick={(e) => handleDeleteClick(e, project)}
+                      aria-label={`Delete ${project.name}`}
+                      title="Delete project"
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </nav>
+
+        {isCreating ? (
+          <form className="project-inline-form project-create-form" onSubmit={handleCreateSubmit}>
+            <input
+              type="text"
+              className="project-inline-input"
+              value={newProjectName}
+              onChange={(e) => setNewProjectName(e.target.value)}
+              placeholder="Project name…"
+              maxLength={60}
+              autoFocus
+              disabled={creatingBusy}
+              aria-label="New project name"
+            />
+            <button
+              type="submit"
+              className="project-inline-btn project-inline-btn--primary"
+              disabled={creatingBusy || !newProjectName.trim()}
+              aria-label="Create project"
+              title="Create"
+            >
+              <Check size={13} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="project-inline-btn"
+              onClick={() => {
+                setIsCreating(false);
+                setNewProjectName('');
+              }}
+              disabled={creatingBusy}
+              aria-label="Cancel creating project"
+              title="Cancel"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="create-project-btn"
+            onClick={() => setIsCreating(true)}
+            disabled={atProjectLimit}
+            title={
+              atProjectLimit
+                ? `Limit reached (${MAX_OWNED_PROJECTS}/${MAX_OWNED_PROJECTS} projects)`
+                : 'Create a new project'
+            }
+          >
+            <FolderPlus size={14} aria-hidden="true" />
+            <span>
+              {atProjectLimit
+                ? `Max ${MAX_OWNED_PROJECTS} Projects Reached`
+                : 'Create New Project'}
+            </span>
+          </button>
+        )}
+      </section>
+
+      {/* Panel 2: Collaboration Projects (owned by others) */}
+      <section className="sidebar-section" aria-label="Collaboration projects">
+        <div className="sidebar-section-header">
+          <h2 className="sidebar-heading">Collaborations</h2>
+          {collabProjects.length > 0 && (
+            <span className="project-limit-badge">{collabProjects.length}</span>
+          )}
+        </div>
+
+        {distinctCollabOwners.length > 1 && (
+          <select
+            className="sidebar-select collab-owner-select"
+            aria-label="Filter collaborations by owner"
+            value={collabOwnerFilter}
+            onChange={(e) => setCollabOwnerFilter(e.target.value)}
+          >
+            <option value="all">All Collaborators ({distinctCollabOwners.length})</option>
+            {distinctCollabOwners.map((ownerEmail) => (
+              <option key={ownerEmail} value={ownerEmail}>
+                From {ownerEmail}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {visibleCollabProjects.length === 0 ? (
+          <p className="collab-projects-empty">
+            Projects others assign you to will appear here.
+          </p>
+        ) : (
+          <nav className="project-list" aria-label="Projects you collaborate on">
+            {visibleCollabProjects.map((project) => {
+              const isActive = activeProjectId === project.id;
+              const openCount = projectOpenCounts[project.id] || 0;
+              return (
+                <button
+                  key={project.id}
+                  type="button"
+                  className={`collab-project-btn${isActive ? ' is-active' : ''}`}
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => onSelectProject?.(project.id)}
+                  title={`${project.name} — Owned by ${project.ownerEmail || 'teammate'}`}
+                >
+                  <div className="collab-project-main">
+                    <Users size={14} className="collab-project-icon" aria-hidden="true" />
+                    <div className="collab-project-text">
+                      <span className="project-item-name">{project.name}</span>
+                      {project.ownerEmail && (
+                        <span className="collab-project-owner">by {project.ownerEmail}</span>
+                      )}
+                    </div>
+                  </div>
+                  <span className="filter-count">{openCount}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
+      </section>
+
       <section className="sidebar-section" aria-label="Overview stats">
         <h2 className="sidebar-heading">Overview</h2>
         <div className="stats-grid">
@@ -106,7 +409,7 @@ export default function Sidebar({
         </div>
       </section>
 
-      {onChangeAssigneeFilter && (
+      {!isViewingCollabProject && onChangeAssigneeFilter && (
         <section className="sidebar-section" aria-label="Assignee filter">
           <h2 className="sidebar-heading">Assignee</h2>
           <select
@@ -116,9 +419,7 @@ export default function Sidebar({
             onChange={(event) => onChangeAssigneeFilter(event.target.value)}
           >
             <option value="all">Everyone</option>
-            <option value="my_work">My Work (Mine + Assigned)</option>
             <option value="me">My Tasks (Unassigned)</option>
-            <option value="assigned_to_me">Assigned to Me</option>
             {collaborators.map((collab) => (
               <option key={collab.id} value={collab.email}>
                 {collab.name}
