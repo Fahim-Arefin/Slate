@@ -800,22 +800,28 @@ export default function TaskModal({
   const assigneeOptions = useMemo(() => {
     const opts = [{ value: '', label: 'Unassigned (Me)' }];
     for (const collab of collaborators) {
+      const cleanEmail = (collab.email || '').trim().toLowerCase();
       opts.push({
         value: collab.email,
         label: `${collab.name} (${collab.email})`,
+        avatarUrl: profilesByEmail[cleanEmail] || null,
+        avatarInitial: (collab.name || cleanEmail || '?').charAt(0).toUpperCase(),
       });
     }
     if (
       form.assigneeEmail &&
       !collaborators.some((c) => c.email.toLowerCase() === form.assigneeEmail.toLowerCase())
     ) {
+      const cleanEmail = form.assigneeEmail.trim().toLowerCase();
       opts.push({
         value: form.assigneeEmail,
         label: `${editingTask?.assigneeName || form.assigneeEmail} (${form.assigneeEmail})`,
+        avatarUrl: profilesByEmail[cleanEmail] || null,
+        avatarInitial: (editingTask?.assigneeName || cleanEmail || '?').charAt(0).toUpperCase(),
       });
     }
     return opts;
-  }, [collaborators, form.assigneeEmail, editingTask]);
+  }, [collaborators, form.assigneeEmail, editingTask, profilesByEmail]);
 
   const handleSubmit = (event) => {
     event.preventDefault();

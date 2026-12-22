@@ -1125,6 +1125,17 @@ export default function AdminDashboard({
                           return (
                             <li key={u.id} className="admin-leader-row">
                               <div className="admin-leader-info">
+                                {u.avatarUrl ? (
+                                  <img
+                                    src={u.avatarUrl}
+                                    alt={u.email}
+                                    className="admin-user-avatar"
+                                  />
+                                ) : (
+                                  <span className="admin-user-avatar-fallback" aria-hidden="true">
+                                    {(u.email || '?').charAt(0).toUpperCase()}
+                                  </span>
+                                )}
                                 <span className="admin-user-email">{u.email}</span>
                                 <span className={`role-pill role-pill--${u.role}`}>
                                   {u.role.replace('_', ' ')}
@@ -1411,15 +1422,28 @@ export default function AdminDashboard({
                           return (
                             <tr key={u.id}>
                               <td>
-                                <div className="admin-user-cell">
-                                  <span className="admin-user-email">
-                                    {u.email}
-                                    {isSelf && <span className="admin-you-tag">YOU</span>}
-                                  </span>
-                                  <span className="admin-user-meta">
-                                    {u.emailConfirmed ? 'Verified' : 'Unconfirmed'} · Joined{' '}
-                                    {formatDateTime(u.createdAt)}
-                                  </span>
+                                <div className="admin-user-identity">
+                                  {u.avatarUrl ? (
+                                    <img
+                                      src={u.avatarUrl}
+                                      alt={u.email}
+                                      className="admin-user-avatar"
+                                    />
+                                  ) : (
+                                    <span className="admin-user-avatar-fallback" aria-hidden="true">
+                                      {(u.email || '?').charAt(0).toUpperCase()}
+                                    </span>
+                                  )}
+                                  <div className="admin-user-cell">
+                                    <span className="admin-user-email">
+                                      {u.email}
+                                      {isSelf && <span className="admin-you-tag">YOU</span>}
+                                    </span>
+                                    <span className="admin-user-meta">
+                                      {u.emailConfirmed ? 'Verified' : 'Unconfirmed'} · Joined{' '}
+                                      {formatDateTime(u.createdAt)}
+                                    </span>
+                                  </div>
                                 </div>
                               </td>
                               <td>

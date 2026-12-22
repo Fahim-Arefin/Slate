@@ -8,6 +8,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export default function CollaboratorsModal({
   isOpen,
   collaborators,
+  profilesByEmail = {},
   currentUserEmail,
   onClose,
   onAdd,
@@ -224,27 +225,41 @@ export default function CollaboratorsModal({
               </div>
             ) : (
               <ul className="collab-list">
-                {collaborators.map((collab) => (
-                  <li key={collab.id} className="collab-row">
-                    <div className="collab-row-info">
-                      <span className="collab-row-name">{collab.name}</span>
-                      <span className="collab-row-email">
-                        <Mail size={12} aria-hidden="true" />
-                        <span>{collab.email}</span>
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="card-icon-btn card-icon-btn--danger"
-                      onClick={() => setPendingRemove(collab)}
-                      disabled={removingId === collab.id}
-                      aria-label={`Remove ${collab.name}`}
-                      title={`Remove ${collab.name}`}
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
+                {collaborators.map((collab) => {
+                  const cleanEmail = (collab.email || '').trim().toLowerCase();
+                  const avatarUrl = profilesByEmail[cleanEmail] || null;
+                  const initial = (collab.name || cleanEmail || '?').charAt(0).toUpperCase();
+                  return (
+                    <li key={collab.id} className="collab-row">
+                      <div className="collab-row-identity">
+                        {avatarUrl ? (
+                          <img src={avatarUrl} alt={collab.name} className="v2-mini-avatar collab-row-avatar" />
+                        ) : (
+                          <span className="v2-mini-avatar-fallback collab-row-avatar" aria-hidden="true">
+                            {initial}
+                          </span>
+                        )}
+                        <div className="collab-row-info">
+                          <span className="collab-row-name">{collab.name}</span>
+                          <span className="collab-row-email">
+                            <Mail size={12} aria-hidden="true" />
+                            <span>{collab.email}</span>
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="card-icon-btn card-icon-btn--danger"
+                        onClick={() => setPendingRemove(collab)}
+                        disabled={removingId === collab.id}
+                        aria-label={`Remove ${collab.name}`}
+                        title={`Remove ${collab.name}`}
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

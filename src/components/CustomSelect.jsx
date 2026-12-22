@@ -264,7 +264,16 @@ export default function CustomSelect({
         onKeyDown={handleKeyDown}
       >
         <span className={`custom-select-value${selectedOption ? '' : ' is-placeholder'}`}>
-          {selectedOption ? selectedOption.label : placeholder}
+          {selectedOption?.avatarUrl ? (
+            <img src={selectedOption.avatarUrl} alt="" className="v2-mini-avatar" />
+          ) : selectedOption?.avatarInitial ? (
+            <span className="v2-mini-avatar-fallback" aria-hidden="true">
+              {selectedOption.avatarInitial}
+            </span>
+          ) : null}
+          <span className="custom-select-value-text">
+            {selectedOption ? selectedOption.label : placeholder}
+          </span>
         </span>
         <ChevronDown
           size={14}
@@ -309,6 +318,13 @@ export default function CustomSelect({
                 onClick={() => commitOption(opt)}
               >
                 <span className="custom-select-option-main">
+                  {opt.avatarUrl ? (
+                    <img src={opt.avatarUrl} alt="" className="v2-mini-avatar" />
+                  ) : opt.avatarInitial ? (
+                    <span className="v2-mini-avatar-fallback" aria-hidden="true">
+                      {opt.avatarInitial}
+                    </span>
+                  ) : null}
                   <span className="custom-select-option-label">{opt.label}</span>
                   {opt.meta && <span className="custom-select-option-meta">{opt.meta}</span>}
                 </span>

@@ -2321,6 +2321,7 @@ export default function App() {
       <CollaboratorsModal
         isOpen={isCollaboratorsOpen}
         collaborators={collaborators}
+        profilesByEmail={profilesByEmail}
         currentUserEmail={session.user.email}
         onClose={() => setIsCollaboratorsOpen(false)}
         onAdd={handleAddCollaborator}

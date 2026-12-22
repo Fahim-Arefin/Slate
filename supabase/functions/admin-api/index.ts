@@ -231,6 +231,7 @@ Deno.serve(async (req: Request) => {
       { data: projectsRows, error: projectsErr },
       { data: tasksRows, error: tasksErr },
       { data: collabRows, error: collabErr },
+      { data: profilesRows },
     ] = await Promise.all([
       fetchAllAuthUsers(adminClient),
       fetchAllRows<{ user_id: string; role: string; updated_at: string }>((from, to) =>
@@ -254,6 +255,9 @@ Deno.serve(async (req: Request) => {
       fetchAllRows<{ id: string }>((from, to) =>
         adminClient.from("collaborators").select("id").range(from, to),
       ),
+      fetchAllRows<{ user_id: string; email: string | null; avatar_url: string | null }>((from, to) =>
+        adminClient.from("user_profiles").select("user_id, email, avatar_url").range(from, to),
+      ),
     ]);
 
     if (usersErr) return jsonResponse({ error: usersErr.message }, 500);
@@ -266,6 +270,15 @@ Deno.serve(async (req: Request) => {
     const roleMap = new Map<string, string>();
     for (const r of rolesRows || []) {
       roleMap.set(r.user_id, r.role);
+    }
+
+    const avatarByUserId = new Map<string, string>();
+    const avatarByEmail = new Map<string, string>();
+    for (const p of profilesRows || []) {
+      if (p.avatar_url) {
+        avatarByUserId.set(p.user_id, p.avatar_url);
+        if (p.email) avatarByEmail.set(p.email.trim().toLowerCase(), p.avatar_url);
+      }
     }
 
     const projectsByOwner = new Map<string, number>();
@@ -318,6 +331,7 @@ Deno.serve(async (req: Request) => {
         return {
           id: u.id,
           email,
+          avatarUrl: avatarByUserId.get(u.id) || avatarByEmail.get(email) || null,
           role,
           emailConfirmed: Boolean(u.email_confirmed_at),
           createdAt: u.created_at,
@@ -631,6 +645,7 @@ Deno.serve(async (req: Request) => {
       { data: logsRows },
       { data: emailLogsRows },
       { data: todayEmailRows, error: todayEmailErr },
+      { data: profilesRows },
     ] = await Promise.all([
       fetchAllRows<{ user_id: string; role: string; updated_at: string }>((from, to) =>
         adminClient.from("user_roles").select("user_id, role, updated_at").range(from, to),
@@ -682,6 +697,9 @@ Deno.serve(async (req: Request) => {
           .gte("created_at", todayStartUTC)
           .range(from, to),
       ),
+      fetchAllRows<{ user_id: string; email: string | null; avatar_url: string | null }>((from, to) =>
+        adminClient.from("user_profiles").select("user_id, email, avatar_url").range(from, to),
+      ),
     ]);
 
     if (rolesErr) {
@@ -700,6 +718,15 @@ Deno.serve(async (req: Request) => {
     const roleMap = new Map<string, string>();
     for (const r of rolesRows || []) {
       roleMap.set(r.user_id, r.role);
+    }
+
+    const avatarByUserId = new Map<string, string>();
+    const avatarByEmail = new Map<string, string>();
+    for (const p of profilesRows || []) {
+      if (p.avatar_url) {
+        avatarByUserId.set(p.user_id, p.avatar_url);
+        if (p.email) avatarByEmail.set(p.email.trim().toLowerCase(), p.avatar_url);
+      }
     }
 
     const projectsByOwner = new Map<string, number>();
@@ -784,6 +811,7 @@ Deno.serve(async (req: Request) => {
         return {
           id: u.id,
           email,
+          avatarUrl: avatarByUserId.get(u.id) || avatarByEmail.get(email) || null,
           role,
           emailConfirmed: Boolean(u.email_confirmed_at),
           createdAt: u.created_at,

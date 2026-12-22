@@ -6227,3 +6227,32 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
+
+/* CustomSelect inline avatar alignment */
+.custom-select-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.custom-select-value-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.custom-select-option-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.custom-select-option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

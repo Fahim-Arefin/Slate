@@ -73,6 +73,20 @@
   background: var(--surface-input);
 }
 
+.collab-row-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.collab-row-avatar {
+  width: 30px;
+  height: 30px;
+  font-size: 0.76rem;
+}
+
 .collab-row-info {
   display: flex;
   flex-direction: column;
