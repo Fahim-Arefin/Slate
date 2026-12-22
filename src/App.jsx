@@ -968,7 +968,16 @@ export default function App() {
   const handleSignIn = useCallback(async (email, password) => {
     if (!supabase) return { error: new Error('Supabase is not configured.') };
     const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) return { error };
+    if (error) {
+      if (/banned/i.test(error.message || '')) {
+        return {
+          error: new Error(
+            'Your account has been restricted by an administrator due to a policy violation. You cannot sign in to Slate. Please check your email for details or contact your workspace admin.',
+          ),
+        };
+      }
+      return { error };
+    }
     return { ok: true };
   }, []);
 

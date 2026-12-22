@@ -36,7 +36,24 @@ type AuthUserRecord = {
   email_confirmed_at?: string | null;
   created_at: string;
   last_sign_in_at?: string | null;
+  banned_until?: string | null;
+  user_metadata?: Record<string, unknown> | null;
 };
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function isUserCurrentlyBanned(u: AuthUserRecord): boolean {
+  if (!u.banned_until) return false;
+  const ts = Date.parse(u.banned_until);
+  return Number.isFinite(ts) && ts > Date.now();
+}
 
 async function fetchAllAuthUsers(
   // deno-lint-ignore no-explicit-any
@@ -319,20 +336,27 @@ Deno.serve(async (req: Request) => {
     let superAdminCount = 0;
     let adminCount = 0;
     let confirmedUsersCount = 0;
+    let bannedUsersCount = 0;
 
     const users = allUsers
       .map((u) => {
         const email = (u.email || "").trim().toLowerCase();
         const role = roleMap.get(u.id) || "user";
+        const isBanned = isUserCurrentlyBanned(u);
+        const banReason =
+          typeof u.user_metadata?.ban_reason === "string" ? u.user_metadata.ban_reason.trim() : "";
         if (role === "super_admin") superAdminCount += 1;
         else if (role === "admin") adminCount += 1;
         if (u.email_confirmed_at) confirmedUsersCount += 1;
+        if (isBanned) bannedUsersCount += 1;
 
         return {
           id: u.id,
           email,
           avatarUrl: avatarByUserId.get(u.id) || avatarByEmail.get(email) || null,
           role,
+          isBanned,
+          banReason,
           emailConfirmed: Boolean(u.email_confirmed_at),
           createdAt: u.created_at,
           lastSignInAt: u.last_sign_in_at || null,
@@ -350,6 +374,7 @@ Deno.serve(async (req: Request) => {
       summary: {
         totalUsers: users.length,
         confirmedUsers: confirmedUsersCount,
+        bannedUsers: bannedUsersCount,
         superAdmins: superAdminCount,
         admins: adminCount,
         totalProjects: (projectsRows || []).length,
@@ -799,20 +824,27 @@ Deno.serve(async (req: Request) => {
     let superAdminCount = 0;
     let adminCount = 0;
     let confirmedUsersCount = 0;
+    let bannedUsersCount = 0;
 
     const users = allUsers
       .map((u) => {
         const email = (u.email || "").trim().toLowerCase();
         const role = roleMap.get(u.id) || "user";
+        const isBanned = isUserCurrentlyBanned(u);
+        const banReason =
+          typeof u.user_metadata?.ban_reason === "string" ? u.user_metadata.ban_reason.trim() : "";
         if (role === "super_admin") superAdminCount += 1;
         else if (role === "admin") adminCount += 1;
         if (u.email_confirmed_at) confirmedUsersCount += 1;
+        if (isBanned) bannedUsersCount += 1;
 
         return {
           id: u.id,
           email,
           avatarUrl: avatarByUserId.get(u.id) || avatarByEmail.get(email) || null,
           role,
+          isBanned,
+          banReason,
           emailConfirmed: Boolean(u.email_confirmed_at),
           createdAt: u.created_at,
           lastSignInAt: u.last_sign_in_at || null,
@@ -830,6 +862,7 @@ Deno.serve(async (req: Request) => {
       summary: {
         totalUsers: users.length,
         confirmedUsers: confirmedUsersCount,
+        bannedUsers: bannedUsersCount,
         superAdmins: superAdminCount,
         admins: adminCount,
         totalProjects: (projectsRows || []).length,
@@ -1077,6 +1110,166 @@ Deno.serve(async (req: Request) => {
     });
 
     return jsonResponse({ ok: true, deletedUserId: targetUserId });
+  }
+
+  // 6. BAN USER (+ immediate Brevo notification email)
+  if (action === "ban_user") {
+    const targetUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+    const reason =
+      typeof body.reason === "string" ? body.reason.trim().slice(0, 300) : "";
+
+    if (!targetUserId) {
+      return jsonResponse({ error: "userId is required." }, 400);
+    }
+    if (targetUserId === caller.id) {
+      return jsonResponse({ error: "You cannot ban your own account." }, 400);
+    }
+
+    const { data: targetUserRes, error: targetErr } =
+      await adminClient.auth.admin.getUserById(targetUserId);
+    if (targetErr || !targetUserRes?.user) {
+      return jsonResponse({ error: "User not found." }, 404);
+    }
+
+    const { data: targetRoleRow, error: targetRoleErr } = await adminClient
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", targetUserId)
+      .maybeSingle();
+    if (targetRoleErr) {
+      return jsonResponse({ error: "Failed to verify target user role" }, 500);
+    }
+    const targetRole = targetRoleRow?.role || "user";
+    if (targetRole !== "user" && callerRole !== "super_admin") {
+      return jsonResponse({ error: "Only a Super Admin can ban an Admin or Super Admin." }, 403);
+    }
+
+    const prevMeta = (targetUserRes.user.user_metadata || {}) as Record<string, unknown>;
+    const { error: banErr } = await adminClient.auth.admin.updateUserById(targetUserId, {
+      ban_duration: "876000h",
+      user_metadata: {
+        ...prevMeta,
+        ban_reason: reason || "Account restricted by administrator.",
+        banned_at: new Date().toISOString(),
+      },
+    });
+    if (banErr) {
+      return jsonResponse({ error: banErr.message || "Failed to ban user." }, 400);
+    }
+
+    const targetEmail = (targetUserRes.user.email || "").trim().toLowerCase();
+    await logAdminAction("admin_user_banned", "user", targetUserId, {
+      target_email: targetEmail,
+      reason: reason || "Account restricted by administrator.",
+    });
+
+    // Send immediate ban notification email via Brevo
+    let emailSent = false;
+    const brevoApiKey = Deno.env.get("BREVO_API_KEY")?.trim();
+    const brevoSenderEmail = Deno.env.get("BREVO_SENDER_EMAIL")?.trim();
+    const brevoSenderName = Deno.env.get("BREVO_SENDER_NAME")?.trim() || "Slate";
+    if (targetEmail && brevoApiKey && brevoSenderEmail) {
+      const subject = "Slate: Your account access has been restricted";
+      const reasonBlock = reason
+        ? `<div style="margin:14px 0;padding:12px 14px;background:#171b24;border:1px solid #242a36;border-left:3px solid #f87171;border-radius:8px;font-size:13px;color:#e2e8f0;"><strong style="display:block;margin-bottom:4px;color:#fca5a5;">Reason:</strong>${escapeHtml(reason)}</div>`
+        : "";
+      const htmlContent = `
+        <div style="margin:0;padding:24px;background:#0b0d11;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#f1f5f9;">
+          <div style="max-width:560px;margin:0 auto;background:#101319;border:1px solid #242a36;border-radius:14px;padding:24px;">
+            <div style="font-size:18px;font-weight:700;color:#fca5a5;margin-bottom:6px;">Account Access Restricted</div>
+            <p style="margin:0 0 12px;font-size:14px;color:#cbd5e1;line-height:1.5;">
+              Your Slate account (<strong>${escapeHtml(targetEmail)}</strong>) has been restricted by a workspace administrator and can no longer sign in.
+            </p>
+            ${reasonBlock}
+            <p style="margin:14px 0 0;font-size:12px;color:#94a3b8;">
+              If you believe this was a mistake, please contact your workspace administrator.
+            </p>
+          </div>
+        </div>
+      `;
+      const textContent = [
+        `Your Slate account (${targetEmail}) has been restricted by a workspace administrator and can no longer sign in.`,
+        reason ? `Reason: ${reason}` : "",
+        "If you believe this was a mistake, please contact your workspace administrator.",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+      try {
+        const sendRes = await fetch("https://api.brevo.com/v3/smtp/email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "api-key": brevoApiKey },
+          body: JSON.stringify({
+            sender: { name: brevoSenderName, email: brevoSenderEmail },
+            to: [{ email: targetEmail }],
+            subject,
+            htmlContent,
+            textContent,
+          }),
+        });
+        emailSent = sendRes.ok;
+        await adminClient.from("email_logs").insert({
+          provider: "brevo",
+          kind: "user_banned",
+          actor_id: caller.id,
+          recipient_email: targetEmail,
+          subject,
+          status: sendRes.ok ? "sent" : "failed",
+          error_message: sendRes.ok ? null : `Brevo error (${sendRes.status})`,
+        });
+      } catch (e) {
+        console.error("Ban email error:", e);
+      }
+    }
+
+    return jsonResponse({ ok: true, userId: targetUserId, emailSent });
+  }
+
+  // 7. UNBAN USER
+  if (action === "unban_user") {
+    const targetUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+    if (!targetUserId) {
+      return jsonResponse({ error: "userId is required." }, 400);
+    }
+
+    const { data: targetUserRes, error: targetErr } =
+      await adminClient.auth.admin.getUserById(targetUserId);
+    if (targetErr || !targetUserRes?.user) {
+      return jsonResponse({ error: "User not found." }, 404);
+    }
+
+    const { data: targetRoleRow, error: targetRoleErr } = await adminClient
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", targetUserId)
+      .maybeSingle();
+    if (targetRoleErr) {
+      return jsonResponse({ error: "Failed to verify target user role" }, 500);
+    }
+    const targetRole = targetRoleRow?.role || "user";
+    if (targetRole !== "user" && callerRole !== "super_admin") {
+      return jsonResponse({ error: "Only a Super Admin can unban an Admin or Super Admin." }, 403);
+    }
+
+    const prevMeta = (targetUserRes.user.user_metadata || {}) as Record<string, unknown>;
+    const { error: unbanErr } = await adminClient.auth.admin.updateUserById(targetUserId, {
+      ban_duration: "none",
+      user_metadata: {
+        ...prevMeta,
+        ban_reason: null,
+        banned_at: null,
+      },
+    });
+    if (unbanErr) {
+      return jsonResponse({ error: unbanErr.message || "Failed to unban user." }, 400);
+    }
+
+    const targetEmail = (targetUserRes.user.email || "").trim().toLowerCase();
+    await logAdminAction("admin_user_unbanned", "user", targetUserId, {
+      target_email: targetEmail,
+    });
+
+    return jsonResponse({ ok: true, userId: targetUserId });
   }
 
   return jsonResponse({ error: `Unknown action: ${action}` }, 400);

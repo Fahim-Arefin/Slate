@@ -348,3 +348,15 @@ export async function adminDeleteUser(userId) {
   invalidateAdminCache(['users_summary', 'projects', 'activities']);
   return res;
 }
+
+export async function adminBanUser(userId, reason = '') {
+  const res = await invokeAdmin({ action: 'ban_user', userId, reason });
+  invalidateAdminCache(['users_summary', 'activities', 'emails']);
+  return res;
+}
+
+export async function adminUnbanUser(userId) {
+  const res = await invokeAdmin({ action: 'unban_user', userId });
+  invalidateAdminCache(['users_summary', 'activities']);
+  return res;
+}

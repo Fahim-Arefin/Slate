@@ -249,15 +249,15 @@
 
 .admin-page-title {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 1.2rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.2;
 }
 
 .admin-page-sub {
-  margin: 0.08rem 0 0;
-  font-size: 0.76rem;
+  margin: 0.1rem 0 0;
+  font-size: 0.84rem;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -402,11 +402,11 @@
   margin-top: 0.5rem;
 }
 
-/* KPI Strip — responsive auto-fit so 7 cards balance cleanly without orphan rows */
+/* KPI Strip — balanced 4-column desktop grid (2 full rows of 4 cards, zero empty gap) */
 .admin-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 0.85rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
 }
 
 .admin-kpi-error-span {
@@ -466,7 +466,7 @@
 }
 
 .admin-kpi-label {
-  font-size: 0.7rem;
+  font-size: 0.76rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -695,13 +695,13 @@
 .admin-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.84rem;
+  font-size: 0.9rem;
 }
 
 .admin-table th {
   text-align: left;
-  padding: 0.62rem 0.75rem;
-  font-size: 0.7rem;
+  padding: 0.68rem 0.85rem;
+  font-size: 0.75rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -711,7 +711,7 @@
 }
 
 .admin-table td {
-  padding: 0.72rem 0.75rem;
+  padding: 0.78rem 0.85rem;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   vertical-align: middle;
 }
@@ -879,10 +879,10 @@
 
 .admin-activity-row {
   display: grid;
-  grid-template-columns: 132px 1fr auto;
+  grid-template-columns: 142px minmax(260px, 1.4fr) minmax(240px, 1fr) auto;
   align-items: center;
-  gap: 0.85rem;
-  padding: 0.72rem 0.25rem;
+  gap: 1rem;
+  padding: 0.76rem 0.35rem;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 
@@ -893,9 +893,9 @@
 .activity-badge {
   display: inline-flex;
   justify-content: center;
-  padding: 0.2rem 0.5rem;
+  padding: 0.24rem 0.56rem;
   border-radius: var(--radius-sm);
-  font-size: 0.7rem;
+  font-size: 0.74rem;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -931,30 +931,112 @@
 }
 
 .admin-activity-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.18rem;
-  min-width: 0;
+  display: contents;
 }
 
 .admin-activity-desc {
-  font-size: 0.86rem;
+  font-size: 0.92rem;
+  font-weight: 500;
   color: var(--text);
+  min-width: 0;
 }
 
 .admin-activity-actor {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.75rem;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+  font-size: 0.82rem;
   color: var(--text-muted);
+  min-width: 0;
 }
 
 .admin-activity-time {
-  font-size: 0.75rem;
+  font-size: 0.82rem;
   color: var(--text-muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* Clickable Avatar Preview & Ban Controls */
+.admin-avatar-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 999px;
+  cursor: zoom-in;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+.admin-avatar-btn:hover {
+  transform: scale(1.08);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.admin-banned-tag {
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 0.1rem 0.42rem;
+  border-radius: 999px;
+  background: var(--overdue-badge-bg);
+  color: var(--overdue-text);
+  letter-spacing: 0.03em;
+}
+
+.admin-ban-bar {
+  border-color: color-mix(in srgb, var(--overdue-border) 50%, transparent);
+  background: var(--overdue-bg);
+}
+
+.admin-avatar-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  background: rgba(5, 7, 11, 0.82);
+  backdrop-filter: blur(4px);
+}
+
+.admin-avatar-lightbox-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.85rem;
+  max-width: min(440px, 92vw);
+  padding: 1.4rem;
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+}
+
+.admin-avatar-lightbox-img {
+  width: min(340px, 78vw);
+  height: min(340px, 78vw);
+  border-radius: var(--radius-md);
+  object-fit: cover;
+  border: 1px solid var(--border);
+  display: block;
+}
+
+.admin-avatar-lightbox-email {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.admin-avatar-lightbox-close {
+  position: absolute;
+  top: 0.7rem;
+  right: 0.7rem;
 }
 
 .admin-empty-state {

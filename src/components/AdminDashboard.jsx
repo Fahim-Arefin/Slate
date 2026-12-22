@@ -3,6 +3,7 @@ import {
   Activity,
   AlertCircle,
   ArrowLeft,
+  Ban,
   CheckCircle2,
   ChevronDown,
   Crown,
@@ -28,9 +29,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  adminBanUser,
   adminCreateUser,
   adminDeleteUser,
   adminResetUserPassword,
+  adminUnbanUser,
   adminUpdateUserRole,
   fetchAdminActivities,
   fetchAdminEmails,
@@ -103,6 +106,8 @@ const ACTION_META = {
   admin_user_deleted: { label: 'User Deleted', tone: 'danger' },
   admin_role_updated: { label: 'Role Updated', tone: 'purple' },
   admin_password_reset: { label: 'Password Reset', tone: 'warn' },
+  admin_user_banned: { label: 'User Banned', tone: 'danger' },
+  admin_user_unbanned: { label: 'User Unbanned', tone: 'success' },
   task_created: { label: 'Task Created', tone: 'accent' },
   task_completed: { label: 'Task Completed', tone: 'success' },
   task_status_changed: { label: 'Status Changed', tone: 'neutral' },
@@ -121,6 +126,7 @@ const EMAIL_KIND_META = {
   task_assigned: { label: 'Task Assigned', tone: 'purple' },
   task_completed: { label: 'Task Completed', tone: 'success' },
   daily_digest: { label: 'Daily Digest', tone: 'accent' },
+  user_banned: { label: 'Account Restricted', tone: 'danger' },
 };
 
 const NAV_ITEMS = [
@@ -186,6 +192,10 @@ function describeActivity(log) {
       return `Changed ${d.target_email || 'user'} role: ${d.from_role || 'user'} → ${d.to_role || 'user'}`;
     case 'admin_password_reset':
       return `Reset password for ${d.target_email || 'user'}`;
+    case 'admin_user_banned':
+      return `Banned ${d.target_email || 'user'}${d.reason ? ` (${d.reason})` : ''}`;
+    case 'admin_user_unbanned':
+      return `Unbanned ${d.target_email || 'user'}`;
     case 'task_created':
       return `Created "${d.title || 'task'}"${d.assignee_email ? ` (assigned to ${d.assignee_email})` : ''}`;
     case 'task_completed':
@@ -328,6 +338,9 @@ export default function AdminDashboard({
   const [resetTargetUser, setResetTargetUser] = useState(null);
   const [resetPasswordVal, setResetPasswordVal] = useState('');
   const [showResetPassword, setShowResetPassword] = useState(false);
+  const [banTargetUser, setBanTargetUser] = useState(null);
+  const [banReasonVal, setBanReasonVal] = useState('');
+  const [previewAvatar, setPreviewAvatar] = useState(null);
 
   // Activity, Email, & Storage filters
   const [activityFilter, setActivityFilter] = useState('all');
@@ -634,6 +647,44 @@ export default function AdminDashboard({
       showToast?.({ message: err?.message || 'Could not create user.', variant: 'error' });
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleBanUserSubmit = async (event) => {
+    event.preventDefault();
+    if (!banTargetUser) return;
+    const target = banTargetUser;
+    setBusyUserId(target.id);
+    try {
+      const res = await adminBanUser(target.id, banReasonVal.trim());
+      setBanTargetUser(null);
+      setBanReasonVal('');
+      showToast?.({
+        message: res?.emailSent
+          ? `Banned ${target.email} and sent restriction email.`
+          : `Banned ${target.email}.`,
+      });
+      await Promise.allSettled([
+        refreshMutationSlices(),
+        loadSlice('emails', { force: true, silentToast: true }),
+      ]);
+    } catch (err) {
+      showToast?.({ message: err?.message || 'Could not ban user.', variant: 'error' });
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleUnbanUser = async (user) => {
+    setBusyUserId(user.id);
+    try {
+      await adminUnbanUser(user.id);
+      showToast?.({ message: `Unbanned ${user.email}. They can sign in again.` });
+      await refreshMutationSlices();
+    } catch (err) {
+      showToast?.({ message: err?.message || 'Could not unban user.', variant: 'error' });
+    } finally {
+      setBusyUserId(null);
     }
   };
 
@@ -1050,6 +1101,46 @@ export default function AdminDashboard({
                 ) : (
                   <KpiSkeletonCard />
                 )}
+
+                {/* KPI 8: Banned / Restricted Users (balances 4x2 KPI grid!) */}
+                {usersSlice.data && summary ? (
+                  <button
+                    type="button"
+                    className={`admin-kpi-card admin-kpi-card--clickable${
+                      (summary.bannedUsers || 0) > 0 ? ' admin-kpi-card--danger' : ''
+                    }`}
+                    onClick={() => handleSelectNav('users')}
+                  >
+                    <div className="admin-kpi-top">
+                      <span className="admin-kpi-label">Restricted Users</span>
+                      <Ban
+                        size={16}
+                        aria-hidden="true"
+                        className={`admin-kpi-icon ${
+                          (summary.bannedUsers || 0) > 0
+                            ? 'admin-kpi-icon--red'
+                            : 'admin-kpi-icon--green'
+                        }`}
+                      />
+                    </div>
+                    <div className="admin-kpi-value">{summary.bannedUsers || 0}</div>
+                    <div className="admin-kpi-meta">
+                      {(summary.bannedUsers || 0) > 0
+                        ? 'Blocked from signing in · Manage'
+                        : 'All accounts active · Manage'}
+                    </div>
+                  </button>
+                ) : usersSlice.error ? (
+                  <div className="admin-kpi-card admin-kpi-card--error">
+                    <div className="admin-kpi-top">
+                      <span className="admin-kpi-label">Restricted Users</span>
+                      <AlertCircle size={16} className="admin-kpi-icon admin-kpi-icon--red" aria-hidden="true" />
+                    </div>
+                    <div className="admin-kpi-meta">{usersSlice.error}</div>
+                  </div>
+                ) : (
+                  <KpiSkeletonCard />
+                )}
               </section>
 
               <div className="admin-insights-grid">
@@ -1113,7 +1204,41 @@ export default function AdminDashboard({
                 <section className="admin-card">
                   <h2 className="admin-card-title">Top Active Users</h2>
                   <p className="admin-card-sub">Ranked by owned + assigned workload.</p>
-                  {usersSlice.data ? (
+                  {banTargetUser && (
+                  <form className="admin-reset-pwd-bar admin-ban-bar" onSubmit={handleBanUserSubmit}>
+                    <span>
+                      Restrict &amp; ban <strong>{banTargetUser.email}</strong> (sends immediate email):
+                    </span>
+                    <input
+                      type="text"
+                      className="field-input admin-reset-pwd-input"
+                      placeholder="Reason (optional, e.g. Policy violation)"
+                      maxLength={300}
+                      value={banReasonVal}
+                      onChange={(e) => setBanReasonVal(e.target.value)}
+                      autoFocus
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-danger btn-sm"
+                      disabled={busyUserId === banTargetUser.id}
+                    >
+                      Confirm Ban &amp; Email
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setBanTargetUser(null);
+                        setBanReasonVal('');
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+
+                {usersSlice.data ? (
                     topUsers.length === 0 ? (
                       <p className="admin-empty-state">No users found.</p>
                     ) : (
@@ -1126,11 +1251,19 @@ export default function AdminDashboard({
                             <li key={u.id} className="admin-leader-row">
                               <div className="admin-leader-info">
                                 {u.avatarUrl ? (
-                                  <img
-                                    src={u.avatarUrl}
-                                    alt={u.email}
-                                    className="admin-user-avatar"
-                                  />
+                                  <button
+                                    type="button"
+                                    className="admin-avatar-btn"
+                                    onClick={() => setPreviewAvatar({ url: u.avatarUrl, email: u.email })}
+                                    title={`View ${u.email}'s profile photo`}
+                                    aria-label={`View ${u.email}'s profile photo`}
+                                  >
+                                    <img
+                                      src={u.avatarUrl}
+                                      alt={u.email}
+                                      className="admin-user-avatar"
+                                    />
+                                  </button>
                                 ) : (
                                   <span className="admin-user-avatar-fallback" aria-hidden="true">
                                     {(u.email || '?').charAt(0).toUpperCase()}
@@ -1399,6 +1532,40 @@ export default function AdminDashboard({
                   </form>
                 )}
 
+                {banTargetUser && (
+                  <form className="admin-reset-pwd-bar admin-ban-bar" onSubmit={handleBanUserSubmit}>
+                    <span>
+                      Restrict &amp; ban <strong>{banTargetUser.email}</strong> (sends immediate email):
+                    </span>
+                    <input
+                      type="text"
+                      className="field-input admin-reset-pwd-input"
+                      placeholder="Reason (optional, e.g. Policy violation)"
+                      maxLength={300}
+                      value={banReasonVal}
+                      onChange={(e) => setBanReasonVal(e.target.value)}
+                      autoFocus
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-danger btn-sm"
+                      disabled={busyUserId === banTargetUser.id}
+                    >
+                      Confirm Ban &amp; Email
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setBanTargetUser(null);
+                        setBanReasonVal('');
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+
                 {usersSlice.data ? (
                   <div className="admin-table-wrap" tabIndex={0} role="region" aria-label="Users table">
                     <table className="admin-table">
@@ -1424,11 +1591,19 @@ export default function AdminDashboard({
                               <td>
                                 <div className="admin-user-identity">
                                   {u.avatarUrl ? (
-                                    <img
-                                      src={u.avatarUrl}
-                                      alt={u.email}
-                                      className="admin-user-avatar"
-                                    />
+                                    <button
+                                      type="button"
+                                      className="admin-avatar-btn"
+                                      onClick={() => setPreviewAvatar({ url: u.avatarUrl, email: u.email })}
+                                      title={`View ${u.email}'s profile photo`}
+                                      aria-label={`View ${u.email}'s profile photo`}
+                                    >
+                                      <img
+                                        src={u.avatarUrl}
+                                        alt={u.email}
+                                        className="admin-user-avatar"
+                                      />
+                                    </button>
                                   ) : (
                                     <span className="admin-user-avatar-fallback" aria-hidden="true">
                                       {(u.email || '?').charAt(0).toUpperCase()}
@@ -1438,6 +1613,14 @@ export default function AdminDashboard({
                                     <span className="admin-user-email">
                                       {u.email}
                                       {isSelf && <span className="admin-you-tag">YOU</span>}
+                                      {u.isBanned && (
+                                        <span
+                                          className="admin-banned-tag"
+                                          title={u.banReason || 'Account restricted'}
+                                        >
+                                          BANNED
+                                        </span>
+                                      )}
                                     </span>
                                     <span className="admin-user-meta">
                                       {u.emailConfirmed ? 'Verified' : 'Unconfirmed'} · Joined{' '}
@@ -1507,6 +1690,34 @@ export default function AdminDashboard({
                                     <KeyRound size={14} />
                                   </button>
                                 )}
+                                {canDelete &&
+                                  (u.isBanned ? (
+                                    <button
+                                      type="button"
+                                      className="card-icon-btn"
+                                      onClick={() => handleUnbanUser(u)}
+                                      disabled={busyUserId === u.id}
+                                      title={`Unban ${u.email}`}
+                                      aria-label={`Unban ${u.email}`}
+                                    >
+                                      <CheckCircle2 size={14} />
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="card-icon-btn card-icon-btn--danger"
+                                      onClick={() => {
+                                        setResetTargetUser(null);
+                                        setBanTargetUser(u);
+                                        setBanReasonVal('');
+                                      }}
+                                      disabled={busyUserId === u.id}
+                                      title={`Ban / restrict ${u.email}`}
+                                      aria-label={`Ban / restrict ${u.email}`}
+                                    >
+                                      <Ban size={14} />
+                                    </button>
+                                  ))}
                                 {canDelete && (
                                   <button
                                     type="button"
@@ -2186,6 +2397,33 @@ export default function AdminDashboard({
         onConfirm={handleConfirmDeleteUser}
         onCancel={() => setPendingDeleteUser(null)}
       />
+
+      {previewAvatar && (
+        <div
+          className="admin-avatar-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Profile photo of ${previewAvatar.email}`}
+          onClick={() => setPreviewAvatar(null)}
+        >
+          <div className="admin-avatar-lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="card-icon-btn admin-avatar-lightbox-close"
+              onClick={() => setPreviewAvatar(null)}
+              aria-label="Close avatar preview"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+            <img
+              src={previewAvatar.url}
+              alt={previewAvatar.email}
+              className="admin-avatar-lightbox-img"
+            />
+            <span className="admin-avatar-lightbox-email">{previewAvatar.email}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
