@@ -1,24 +1,54 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const APP_URL = (Deno.env.get("SLATE_APP_URL") || "https://slate-pi-five.vercel.app").replace(/\/+$/, "");
+const ALLOWED_ORIGINS = new Set([
+  APP_URL,
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+]);
+const PAGE_SIZE = 1000;
+
+function getCorsHeaders(req: Request): Record<string, string> {
+  const origin = (req.headers.get("origin") || "").replace(/\/+$/, "");
+  const allowOrigin = ALLOWED_ORIGINS.has(origin) ? origin : APP_URL;
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    Vary: "Origin",
+  };
+}
 
 const VALID_ROLES = new Set(["super_admin", "admin", "user"]);
 
-function jsonResponse(payload: unknown, status = 200) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-  });
+async function fetchAllRows<T>(
+  buildQuery: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<{ data: T[]; error: { message: string } | null }> {
+  const all: T[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await buildQuery(from, from + PAGE_SIZE - 1);
+    if (error) return { data: [], error };
+    const rows = data || [];
+    all.push(...rows);
+    if (rows.length < PAGE_SIZE) break;
+  }
+  return { data: all, error: null };
 }
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+  const jsonResponse = (payload: unknown, status = 200) =>
+    new Response(JSON.stringify(payload), {
+      status,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: CORS_HEADERS });
+    return new Response("ok", { headers: corsHeaders });
   }
 
   if (req.method !== "POST") {
@@ -56,11 +86,16 @@ Deno.serve(async (req: Request) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const { data: callerRoleRow } = await adminClient
+  const { data: callerRoleRow, error: callerRoleErr } = await adminClient
     .from("user_roles")
     .select("role")
     .eq("user_id", caller.id)
     .maybeSingle();
+
+  if (callerRoleErr) {
+    console.error("Failed to look up caller role:", callerRoleErr.message);
+    return jsonResponse({ error: "Failed to verify caller role" }, 500);
+  }
 
   const callerRole = callerRoleRow?.role || "user";
   const callerEmail = (caller.email || "").trim().toLowerCase();
@@ -120,20 +155,47 @@ Deno.serve(async (req: Request) => {
 
     const todayStartUTC = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
     const [
-      { data: rolesRows },
-      { data: projectsRows },
-      { data: tasksRows },
-      { data: collabRows },
+      { data: rolesRows, error: rolesErr },
+      { data: projectsRows, error: projectsErr },
+      { data: tasksRows, error: tasksErr },
+      { data: collabRows, error: collabErr },
       { data: logsRows },
       { data: emailLogsRows },
-      { data: todayEmailRows },
+      { data: todayEmailRows, error: todayEmailErr },
     ] = await Promise.all([
-      adminClient.from("user_roles").select("user_id, role, updated_at"),
-      adminClient.from("projects").select("id, owner_id, owner_email, name, created_at"),
-      adminClient
-        .from("tasks")
-        .select("id, user_id, project_id, assignee_email, status, priority, end_date, created_at"),
-      adminClient.from("collaborators").select("id, owner_id"),
+      fetchAllRows<{ user_id: string; role: string; updated_at: string }>((from, to) =>
+        adminClient.from("user_roles").select("user_id, role, updated_at").range(from, to),
+      ),
+      fetchAllRows<{
+        id: string;
+        owner_id: string;
+        owner_email: string | null;
+        name: string;
+        created_at: string;
+      }>((from, to) =>
+        adminClient
+          .from("projects")
+          .select("id, owner_id, owner_email, name, created_at")
+          .range(from, to),
+      ),
+      fetchAllRows<{
+        id: string;
+        user_id: string;
+        project_id: string | null;
+        assignee_email: string | null;
+        status: string;
+        priority: string;
+        end_date: string | null;
+        created_at: string;
+      }>((from, to) =>
+        adminClient
+          .from("tasks")
+          .select("id, user_id, project_id, assignee_email, status, priority, end_date, created_at")
+          .range(from, to),
+      ),
+      fetchAllRows<{ id: string; owner_id: string }>((from, to) =>
+        adminClient.from("collaborators").select("id, owner_id").range(from, to),
+      ),
       adminClient
         .from("activity_logs")
         .select("id, actor_id, actor_email, actor_role, action, entity_type, entity_id, details, created_at")
@@ -144,11 +206,25 @@ Deno.serve(async (req: Request) => {
         .select("id, provider, kind, recipient_email, subject, status, error_message, created_at")
         .order("created_at", { ascending: false })
         .limit(80),
-      adminClient
-        .from("email_logs")
-        .select("id, status")
-        .gte("created_at", todayStartUTC),
+      fetchAllRows<{ id: string; status: string }>((from, to) =>
+        adminClient
+          .from("email_logs")
+          .select("id, status")
+          .gte("created_at", todayStartUTC)
+          .range(from, to),
+      ),
     ]);
+
+    if (rolesErr) {
+      console.error("Failed to fetch user_roles:", rolesErr.message);
+      return jsonResponse({ error: "Failed to load user roles" }, 500);
+    }
+    if (projectsErr || tasksErr || collabErr || todayEmailErr) {
+      const msg =
+        projectsErr?.message || tasksErr?.message || collabErr?.message || todayEmailErr?.message;
+      console.error("Failed to load overview data:", msg);
+      return jsonResponse({ error: msg || "Failed to load overview data" }, 500);
+    }
 
     const slateSentToday = (todayEmailRows || []).filter((r) => r.status === "sent").length;
     const slateFailedToday = (todayEmailRows || []).filter((r) => r.status === "failed").length;
@@ -341,8 +417,11 @@ Deno.serve(async (req: Request) => {
     if (!VALID_ROLES.has(role)) {
       return jsonResponse({ error: "Invalid role." }, 400);
     }
-    if (role === "super_admin" && callerRole !== "super_admin") {
-      return jsonResponse({ error: "Only a Super Admin can create another Super Admin." }, 403);
+    if (role !== "user" && callerRole !== "super_admin") {
+      return jsonResponse(
+        { error: "Only a Super Admin can create Admin or Super Admin accounts." },
+        403,
+      );
     }
 
     const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
@@ -357,7 +436,7 @@ Deno.serve(async (req: Request) => {
 
     const newUserId = created.user.id;
 
-    await adminClient.from("user_roles").upsert(
+    const { error: roleUpsertErr } = await adminClient.from("user_roles").upsert(
       {
         user_id: newUserId,
         email,
@@ -368,12 +447,24 @@ Deno.serve(async (req: Request) => {
       { onConflict: "user_id" },
     );
 
+    if (roleUpsertErr) {
+      console.error("Failed to assign role for new user:", roleUpsertErr.message);
+      return jsonResponse(
+        { error: `User created, but failed to assign role: ${roleUpsertErr.message}` },
+        500,
+      );
+    }
+
     // Give the new user a ready-to-use default Personal project
-    await adminClient.from("projects").insert({
+    const { error: projectInsertErr } = await adminClient.from("projects").insert({
       owner_id: newUserId,
       owner_email: email,
       name: "Personal",
     });
+
+    if (projectInsertErr) {
+      console.error("Failed to create default Personal project:", projectInsertErr.message);
+    }
 
     await logAdminAction("admin_user_created", "user", newUserId, {
       target_email: email,
@@ -381,7 +472,11 @@ Deno.serve(async (req: Request) => {
       auto_confirmed: autoConfirm,
     });
 
-    return jsonResponse({ ok: true, user: { id: newUserId, email, role } });
+    return jsonResponse({
+      ok: true,
+      user: { id: newUserId, email, role },
+      ...(projectInsertErr ? { warning: "Default project creation failed." } : {}),
+    });
   }
 
   // 3. UPDATE ROLE
@@ -402,15 +497,22 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "User not found." }, 404);
     }
 
-    const { data: currentTargetRoleRow } = await adminClient
+    const { data: currentTargetRoleRow, error: targetRoleErr } = await adminClient
       .from("user_roles")
       .select("role")
       .eq("user_id", targetUserId)
       .maybeSingle();
+    if (targetRoleErr) {
+      console.error("Failed to look up target role:", targetRoleErr.message);
+      return jsonResponse({ error: "Failed to verify target user role" }, 500);
+    }
     const prevRole = currentTargetRoleRow?.role || "user";
 
-    if ((prevRole === "super_admin" || nextRole === "super_admin") && callerRole !== "super_admin") {
-      return jsonResponse({ error: "Only a Super Admin can assign or revoke Super Admin." }, 403);
+    if ((prevRole !== "user" || nextRole !== "user") && callerRole !== "super_admin") {
+      return jsonResponse(
+        { error: "Only a Super Admin can assign or modify Admin or Super Admin roles." },
+        403,
+      );
     }
 
     const targetEmail = (targetUserRes.user.email || "").trim().toLowerCase();
@@ -447,15 +549,30 @@ Deno.serve(async (req: Request) => {
     if (!targetUserId || newPassword.length < 6) {
       return jsonResponse({ error: "Valid userId and password (min 6 chars) are required." }, 400);
     }
+    if (targetUserId === caller.id) {
+      return jsonResponse(
+        { error: "You cannot reset your own password here. Use the Security tab instead." },
+        400,
+      );
+    }
 
-    const { data: targetRoleRow } = await adminClient
+    const { data: targetRoleRow, error: targetRoleErr } = await adminClient
       .from("user_roles")
       .select("role")
       .eq("user_id", targetUserId)
       .maybeSingle();
 
-    if (targetRoleRow?.role === "super_admin" && callerRole !== "super_admin") {
-      return jsonResponse({ error: "Only a Super Admin can reset a Super Admin's password." }, 403);
+    if (targetRoleErr) {
+      console.error("Failed to look up target role:", targetRoleErr.message);
+      return jsonResponse({ error: "Failed to verify target user role" }, 500);
+    }
+
+    const targetRole = targetRoleRow?.role || "user";
+    if (targetRole !== "user" && callerRole !== "super_admin") {
+      return jsonResponse(
+        { error: "Only a Super Admin can reset an Admin or Super Admin's password." },
+        403,
+      );
     }
 
     const { data: updated, error: updateErr } = await adminClient.auth.admin.updateUserById(
@@ -485,14 +602,18 @@ Deno.serve(async (req: Request) => {
     }
 
     const { data: targetUserRes } = await adminClient.auth.admin.getUserById(targetUserId);
-    const { data: targetRoleRow } = await adminClient
+    const { data: targetRoleRow, error: targetRoleErr } = await adminClient
       .from("user_roles")
       .select("role")
       .eq("user_id", targetUserId)
       .maybeSingle();
+    if (targetRoleErr) {
+      console.error("Failed to look up target role:", targetRoleErr.message);
+      return jsonResponse({ error: "Failed to verify target user role" }, 500);
+    }
     const targetRole = targetRoleRow?.role || "user";
 
-    if ((targetRole === "super_admin" || targetRole === "admin") && callerRole !== "super_admin") {
+    if (targetRole !== "user" && callerRole !== "super_admin") {
       return jsonResponse({ error: "Only a Super Admin can delete admins." }, 403);
     }
 

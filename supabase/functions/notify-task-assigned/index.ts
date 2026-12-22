@@ -2,13 +2,26 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const APP_URL = (Deno.env.get("SLATE_APP_URL") || "https://slate-pi-five.vercel.app").replace(/\/+$/, "");
+const ALLOWED_ORIGINS = new Set([
+  APP_URL,
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+]);
 const ASSIGN_COOLDOWN_MS = 60_000;
+const GLOBAL_DAILY_CAP = 250;
+const USER_DAILY_CAP = 20;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+function getCorsHeaders(req: Request): Record<string, string> {
+  const origin = (req.headers.get("origin") || "").replace(/\/+$/, "");
+  const allowOrigin = ALLOWED_ORIGINS.has(origin) ? origin : APP_URL;
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    Vary: "Origin",
+  };
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -19,16 +32,16 @@ function escapeHtml(text: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function jsonResponse(payload: unknown, status = 200) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
-  });
-}
-
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+  const jsonResponse = (payload: unknown, status = 200) =>
+    new Response(JSON.stringify(payload), {
+      status,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: CORS_HEADERS });
+    return new Response("ok", { headers: corsHeaders });
   }
 
   if (req.method !== "POST") {
@@ -100,22 +113,13 @@ Deno.serve(async (req: Request) => {
   if (!recipientEmail) {
     return jsonResponse({ ok: true, skipped: true, reason: "Task has no assignee email" });
   }
+  if (!EMAIL_REGEX.test(recipientEmail)) {
+    return jsonResponse({ error: "Invalid assignee email address" }, 400);
+  }
 
   // Never send assignment emails to yourself
   if (user.email && recipientEmail === user.email.trim().toLowerCase()) {
     return jsonResponse({ ok: true, skipped: true, reason: "Self-assignment skipped" });
-  }
-
-  // Cooldown guard to prevent quota burn / duplicate sends
-  if (task.assigned_notified_at) {
-    const lastSentMs = Date.parse(task.assigned_notified_at);
-    if (!Number.isNaN(lastSentMs) && Date.now() - lastSentMs < ASSIGN_COOLDOWN_MS) {
-      return jsonResponse({
-        ok: true,
-        skipped: true,
-        reason: "Assignment notification recently sent (cooldown active)",
-      });
-    }
   }
 
   const resendApiKey = Deno.env.get("RESEND_API_KEY")?.trim();
@@ -130,6 +134,58 @@ Deno.serve(async (req: Request) => {
 
   if (!useResend && !useBrevo) {
     return jsonResponse({ error: "No email provider configured" }, 500);
+  }
+
+  // Per-user & global daily Brevo quota caps (reserve 50/day of 300/day for Auth & Daily Digests)
+  const todayStartUTC = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+  const [
+    { count: globalSentToday, error: globalCountErr },
+    { count: userSentToday, error: userCountErr },
+  ] = await Promise.all([
+    adminClient
+      .from("email_logs")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "sent")
+      .gte("created_at", todayStartUTC),
+    adminClient
+      .from("email_logs")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "sent")
+      .eq("actor_id", user.id)
+      .gte("created_at", todayStartUTC),
+  ]);
+
+  if (globalCountErr || userCountErr) {
+    console.error(
+      "Failed to check daily email quota:",
+      globalCountErr?.message || userCountErr?.message,
+    );
+    return jsonResponse({ error: "Failed to verify daily email quota" }, 500);
+  }
+
+  if ((globalSentToday ?? 0) >= GLOBAL_DAILY_CAP) {
+    return jsonResponse({ skipped: true, reason: "daily_quota_reserved" });
+  }
+  if ((userSentToday ?? 0) >= USER_DAILY_CAP) {
+    return jsonResponse({ skipped: true, reason: "user_daily_cap" });
+  }
+
+  // Atomic cooldown claim BEFORE calling email provider to prevent concurrent duplicate sends
+  const nowIso = new Date().toISOString();
+  const cutoffIso = new Date(Date.now() - ASSIGN_COOLDOWN_MS).toISOString();
+  const { data: claimedRows, error: claimError } = await adminClient
+    .from("tasks")
+    .update({ assigned_notified_at: nowIso })
+    .eq("id", task.id)
+    .or(`assigned_notified_at.is.null,assigned_notified_at.lt.${cutoffIso}`)
+    .select("id");
+
+  if (claimError) {
+    console.error("Failed to claim assignment notification cooldown:", claimError.message);
+    return jsonResponse({ error: "Failed to verify notification cooldown" }, 500);
+  }
+  if (!claimedRows || claimedRows.length === 0) {
+    return jsonResponse({ skipped: true, reason: "cooldown" });
   }
 
   let projectName = "";
@@ -244,6 +300,7 @@ Deno.serve(async (req: Request) => {
     await adminClient.from("email_logs").insert({
       provider: providerKey,
       kind: "task_assigned",
+      actor_id: user.id,
       recipient_email: recipientEmail,
       subject,
       status: "failed",
@@ -258,19 +315,11 @@ Deno.serve(async (req: Request) => {
   await adminClient.from("email_logs").insert({
     provider: providerKey,
     kind: "task_assigned",
+    actor_id: user.id,
     recipient_email: recipientEmail,
     subject,
     status: "sent",
   });
-
-  const { error: stampError } = await adminClient
-    .from("tasks")
-    .update({ assigned_notified_at: new Date().toISOString() })
-    .eq("id", task.id);
-
-  if (stampError) {
-    console.error("Failed to stamp assigned_notified_at:", stampError.message);
-  }
 
   return jsonResponse({ ok: true, provider: providerKey, to: recipientEmail });
 });

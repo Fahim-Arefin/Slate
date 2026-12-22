@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Shield } from 'lucide-react';
-import AdminDashboard from './components/AdminDashboard';
 import AuthScreen from './components/AuthScreen';
 import CollaboratorsModal from './components/CollaboratorsModal';
+import CommandPalette from './components/CommandPalette';
 import ConfirmModal from './components/ConfirmModal';
+import DelegatedView from './components/DelegatedView';
 import Header from './components/Header';
 import KanbanBoard from './components/KanbanBoard';
+import MyFocusView from './components/MyFocusView';
 import Sidebar from './components/Sidebar';
 import TaskModal from './components/TaskModal';
+import TaskTemplatesModal from './components/TaskTemplatesModal';
 import UndoToast from './components/UndoToast';
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
@@ -36,19 +39,47 @@ import {
   notifyTaskCompleted,
   restoreTasks,
   setEmailNotificationsEnabled,
+  spawnRecurringTask,
   syncUserTimezone,
   updateTask,
 } from './services/tasksApi';
-import { getTaskDeadlineState, getTodayISO } from './utils/dates';
+import {
+  createSubtask,
+  createTemplate,
+  deleteTaskImages,
+  deleteTemplate,
+  fetchNotifications,
+  fetchSubtasksForTasks,
+  fetchTemplates,
+  markAllNotificationsRead,
+  markNotificationRead,
+  uploadTaskImage,
+} from './services/v2Api';
+import { getTaskDeadlineState, getTodayISO, sortColumnTasks } from './utils/dates';
 import { createTaskId } from './utils/storage';
+
+const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 
 const THEME_STORAGE_KEY = 'slate-color-scheme';
 const ACTIVE_PROJECT_STORAGE_KEY = 'slate-active-project';
+const PROJECT_VIEW_STORAGE_KEY = 'slate-project-view';
 const SIDEBAR_WIDTH_STORAGE_KEY = 'slate-sidebar-width';
 const AUTO_RESET_FILTERS_STORAGE_KEY = 'slate-auto-reset-filters';
 const DEFAULT_SIDEBAR_WIDTH = 270;
 const MIN_SIDEBAR_WIDTH = 220;
 const MAX_SIDEBAR_WIDTH = 440;
+
+function getInitialProjectView() {
+  try {
+    const stored = localStorage.getItem(PROJECT_VIEW_STORAGE_KEY);
+    if (stored === 'board' || stored === 'list' || stored === 'calendar') {
+      return stored;
+    }
+  } catch {
+    // Ignore blocked storage.
+  }
+  return 'board';
+}
 
 function getAuthRedirectUrl(preservePath = false) {
   const configured = (import.meta.env.VITE_APP_URL || '').trim().replace(/\/+$/, '');
@@ -157,6 +188,17 @@ export default function App() {
   const [collaborators, setCollaborators] = useState([]);
   const [isCollaboratorsOpen, setIsCollaboratorsOpen] = useState(false);
 
+  // V2 state: workspace views, subtasks, notifications, templates, command palette
+  const [workspaceMode, setWorkspaceMode] = useState('project');
+  const [projectView, setProjectView] = useState(() => getInitialProjectView());
+  const [subtasksByTaskId, setSubtasksByTaskId] = useState({});
+  const [notifications, setNotifications] = useState([]);
+  const [templates, setTemplates] = useState([]);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
+  const [templatesBusy, setTemplatesBusy] = useState(false);
+  const [templateDraft, setTemplateDraft] = useState(null);
+
   const [viewFilter, setViewFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [assigneeFilter, setAssigneeFilter] = useState('all');
@@ -176,8 +218,11 @@ export default function App() {
     getInitialDeepLinkTaskId(),
   );
 
+  const workspaceRef = useRef(null);
+  const sidebarResizeCleanupRef = useRef(null);
   const pendingDeletesRef = useRef(new Map());
   const pendingLocalMutationsRef = useRef(new Map());
+  const spawnedRecurrenceIdsRef = useRef(new Set());
   const lastFocusRefreshRef = useRef(0);
   const projectIdsRef = useRef(new Set());
 
@@ -241,42 +286,69 @@ export default function App() {
     }
   }, []);
 
+  const handleChangeProjectView = useCallback((nextView) => {
+    setProjectView(nextView);
+    try {
+      localStorage.setItem(PROJECT_VIEW_STORAGE_KEY, nextView);
+    } catch {
+      // Ignore blocked storage.
+    }
+  }, []);
+
   const handleStartSidebarResize = useCallback(
     (event) => {
       event.preventDefault();
+      sidebarResizeCleanupRef.current?.();
       const startX = event.clientX;
       const startWidth = sidebarWidth;
+      let latestWidth = startWidth;
       document.body.classList.add('is-resizing-sidebar');
 
       const handleMove = (moveEvent) => {
         const delta = moveEvent.clientX - startX;
-        const clamped = Math.min(
-          MAX_SIDEBAR_WIDTH,
-          Math.max(MIN_SIDEBAR_WIDTH, startWidth + delta),
-        );
-        setSidebarWidth(clamped);
+        latestWidth = Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, startWidth + delta));
+        if (workspaceRef.current) {
+          workspaceRef.current.style.setProperty('--sidebar-width', `${latestWidth}px`);
+        }
+      };
+
+      const cleanup = () => {
+        document.body.classList.remove('is-resizing-sidebar');
+        window.removeEventListener('pointermove', handleMove);
+        window.removeEventListener('pointerup', handleUp);
+        window.removeEventListener('pointercancel', handleUp);
+        sidebarResizeCleanupRef.current = null;
       };
 
       const handleUp = (upEvent) => {
-        document.body.classList.remove('is-resizing-sidebar');
-        const finalWidth = Math.min(
-          MAX_SIDEBAR_WIDTH,
-          Math.max(MIN_SIDEBAR_WIDTH, startWidth + (upEvent.clientX - startX)),
-        );
+        const finalWidth = Number.isFinite(upEvent?.clientX)
+          ? Math.min(
+              MAX_SIDEBAR_WIDTH,
+              Math.max(MIN_SIDEBAR_WIDTH, startWidth + (upEvent.clientX - startX)),
+            )
+          : latestWidth;
+        cleanup();
+        setSidebarWidth(finalWidth);
         try {
           localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(Math.round(finalWidth)));
         } catch {
           // Ignore blocked storage.
         }
-        window.removeEventListener('pointermove', handleMove);
-        window.removeEventListener('pointerup', handleUp);
       };
 
+      sidebarResizeCleanupRef.current = cleanup;
       window.addEventListener('pointermove', handleMove);
       window.addEventListener('pointerup', handleUp);
+      window.addEventListener('pointercancel', handleUp);
     },
     [sidebarWidth],
   );
+
+  useEffect(() => {
+    return () => {
+      sidebarResizeCleanupRef.current?.();
+    };
+  }, []);
 
   const handleResetSidebarWidth = useCallback(() => {
     setSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
@@ -360,12 +432,15 @@ export default function App() {
     };
   }, []);
 
-  // Initial load + auto-detect timezone sync + ensure default project + role check
+  // Initial load + auto-detect timezone sync + ensure default project + role check + V2 data
   useEffect(() => {
     if (!userId) {
       setTasks([]);
       setProjects([]);
       setCollaborators([]);
+      setSubtasksByTaskId({});
+      setNotifications([]);
+      setTemplates([]);
       setUserRole('user');
       setRoleLoading(false);
       setTasksLoading(false);
@@ -412,6 +487,16 @@ export default function App() {
           return firstOwned?.id || resolvedProjects[0]?.id || null;
         });
         setTasksLoadedOnce(true);
+
+        if (taskRows.length > 0) {
+          fetchSubtasksForTasks(taskRows.map((t) => t.id))
+            .then((grouped) => {
+              if (!cancelled) setSubtasksByTaskId(grouped);
+            })
+            .catch(() => {});
+        } else {
+          setSubtasksByTaskId({});
+        }
       })
       .catch((err) => {
         if (!cancelled) {
@@ -455,14 +540,28 @@ export default function App() {
         // Non-blocking if collaborators list fails to load.
       });
 
+    fetchNotifications(40)
+      .then((list) => {
+        if (!cancelled) setNotifications(list);
+      })
+      .catch(() => {});
+
+    fetchTemplates()
+      .then((list) => {
+        if (!cancelled) setTemplates(list);
+      })
+      .catch(() => {});
+
     return () => {
       cancelled = true;
     };
   }, [userId, userEmail, showToast]);
 
-  // Live Sync: Supabase Realtime (tasks + projects) + visibility/focus refresh
+  // Live Sync: Supabase Realtime (tasks, projects, task_subtasks, notifications) + visibility/focus refresh
   useEffect(() => {
     if (!userId || !supabase) return undefined;
+
+    let cancelled = false;
 
     const channel = supabase
       .channel(`slate-workspace-${userId}`)
@@ -494,7 +593,9 @@ export default function App() {
 
           if (isVisibleToMe && mapped.projectId && !projectIdsRef.current.has(mapped.projectId)) {
             fetchProjects()
-              .then((rows) => setProjects(rows))
+              .then((rows) => {
+                if (!cancelled) setProjects(rows);
+              })
               .catch(() => {});
           }
 
@@ -532,17 +633,102 @@ export default function App() {
           });
         },
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'task_subtasks' },
+        (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const deletedId = payload.old?.id;
+            if (!deletedId) return;
+            setSubtasksByTaskId((prev) => {
+              let changed = false;
+              const next = {};
+              for (const [tid, list] of Object.entries(prev)) {
+                const filtered = list.filter((s) => s.id !== deletedId);
+                if (filtered.length !== list.length) changed = true;
+                next[tid] = filtered;
+              }
+              return changed ? next : prev;
+            });
+            return;
+          }
+          const row = payload.new;
+          if (!row?.id || !row?.task_id) return;
+          const mapped = {
+            id: row.id,
+            taskId: row.task_id,
+            title: row.title,
+            isCompleted: Boolean(row.is_completed),
+            position: typeof row.position === 'number' ? row.position : 1000,
+            createdAt: row.created_at,
+          };
+          setSubtasksByTaskId((prev) => {
+            const existing = prev[mapped.taskId] || [];
+            const exists = existing.some((s) => s.id === mapped.id);
+            const updated = exists
+              ? existing.map((s) => (s.id === mapped.id ? mapped : s))
+              : [...existing, mapped].sort((a, b) => a.position - b.position);
+            return { ...prev, [mapped.taskId]: updated };
+          });
+        },
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const deletedId = payload.old?.id;
+            if (deletedId) {
+              setNotifications((prev) => prev.filter((n) => n.id !== deletedId));
+            }
+            return;
+          }
+          const row = payload.new;
+          if (!row?.id) return;
+          setNotifications((prev) => {
+            const exists = prev.some((n) => n.id === row.id);
+            if (exists) {
+              return prev.map((n) => (n.id === row.id ? row : n));
+            }
+            if (payload.eventType === 'INSERT' && row.message) {
+              showToast({ message: row.message });
+            }
+            return [row, ...prev].slice(0, 40);
+          });
+        },
+      )
       .subscribe();
 
     const refreshOnResume = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (cancelled || document.visibilityState === 'hidden') return;
       const nowMs = Date.now();
+      for (const [id, expiresAt] of pendingLocalMutationsRef.current.entries()) {
+        if (expiresAt <= nowMs) {
+          pendingLocalMutationsRef.current.delete(id);
+        }
+      }
+      if (pendingLocalMutationsRef.current.size > 0 || pendingDeletesRef.current.size > 0) {
+        return;
+      }
       if (nowMs - lastFocusRefreshRef.current < 5000) return;
       lastFocusRefreshRef.current = nowMs;
       Promise.all([fetchTasks(), fetchProjects()])
         .then(([taskRows, projectRows]) => {
+          if (cancelled) return;
           setTasks(taskRows);
           setProjects(projectRows);
+          if (taskRows.length > 0) {
+            fetchSubtasksForTasks(taskRows.map((t) => t.id))
+              .then((grouped) => {
+                if (!cancelled) setSubtasksByTaskId(grouped);
+              })
+              .catch(() => {});
+          }
         })
         .catch(() => {
           // Silent background refresh.
@@ -553,11 +739,12 @@ export default function App() {
     document.addEventListener('visibilitychange', refreshOnResume);
 
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
       window.removeEventListener('focus', refreshOnResume);
       document.removeEventListener('visibilitychange', refreshOnResume);
     };
-  }, [userId, userEmail]);
+  }, [userId, userEmail, showToast]);
 
   // Deep-link ?task=<id> auto-open after tasks load (switches to that task's project)
   useEffect(() => {
@@ -578,6 +765,41 @@ export default function App() {
   const ownedProjects = useMemo(
     () => projects.filter((p) => p.ownerId === userId),
     [projects, userId],
+  );
+
+  const projectsById = useMemo(() => {
+    const map = {};
+    for (const p of projects) {
+      map[p.id] = p;
+    }
+    return map;
+  }, [projects]);
+
+  const { focusCount, delegatedCount } = useMemo(() => {
+    let focus = 0;
+    let delegated = 0;
+    for (const task of tasks) {
+      if (!task || task.status === 'done') continue;
+      const isMine = userId && task.userId === userId;
+      const isAssignedToMe =
+        userEmail &&
+        typeof task.assigneeEmail === 'string' &&
+        task.assigneeEmail.trim().toLowerCase() === userEmail;
+      if (isMine || isAssignedToMe) {
+        const isOverdue = Boolean(task.endDate && task.endDate < todayISO);
+        const isToday = !isOverdue && (task.endDate === todayISO || task.startDate === todayISO);
+        if (isOverdue || isToday) focus += 1;
+      }
+      if (isMine && task.assigneeEmail && task.assigneeEmail.trim()) {
+        delegated += 1;
+      }
+    }
+    return { focusCount: focus, delegatedCount: delegated };
+  }, [tasks, userId, userEmail, todayISO]);
+
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !n.read_at).length,
+    [notifications],
   );
 
   const defaultOwnedProjectId = ownedProjects[0]?.id ?? null;
@@ -680,7 +902,10 @@ export default function App() {
         const inCollabNote = (task.collaboratorNote || '')
           .toLowerCase()
           .includes(normalizedQuery);
-        if (!inTitle && !inNotes && !inCollabNote) {
+        const inTags = Array.isArray(task.tags)
+          ? task.tags.some((t) => t.toLowerCase().includes(normalizedQuery.replace(/^#/, '')))
+          : false;
+        if (!inTitle && !inNotes && !inCollabNote && !inTags) {
           return false;
         }
       }
@@ -788,9 +1013,16 @@ export default function App() {
     setTasks([]);
     setProjects([]);
     setCollaborators([]);
+    setSubtasksByTaskId({});
+    setNotifications([]);
+    setTemplates([]);
+    setWorkspaceMode('project');
     setIsModalOpen(false);
     setIsCollaboratorsOpen(false);
+    setIsCommandPaletteOpen(false);
+    setIsTemplatesOpen(false);
     setEditingTask(null);
+    setTemplateDraft(null);
     setIsPasswordRecovery(false);
     setConfirmDialog(null);
     setToasts([]);
@@ -798,6 +1030,7 @@ export default function App() {
 
   const handleSelectProject = useCallback(
     (projectId) => {
+      setWorkspaceMode('project');
       setActiveProjectId(projectId);
       if (autoResetFilters) {
         setViewFilter('all');
@@ -816,7 +1049,12 @@ export default function App() {
       if (!userId) return;
       try {
         const created = await runSync(() => createProject(userId, userEmail, name));
-        setProjects((prev) => [...prev, created]);
+        setProjects((prev) =>
+          prev.some((p) => p.id === created.id)
+            ? prev.map((p) => (p.id === created.id ? created : p))
+            : [...prev, created],
+        );
+        setWorkspaceMode('project');
         setActiveProjectId(created.id);
         setAssigneeFilter('all');
         showToast({ message: `Created project "${created.name}"` });
@@ -920,13 +1158,15 @@ export default function App() {
     [assigneeFilter, runSync, showToast],
   );
 
-  const handleOpenNewTask = useCallback((status = 'todo') => {
+  const handleOpenNewTask = useCallback((status = 'todo', draft = null) => {
     setEditingTask(null);
+    setTemplateDraft(draft);
     setDefaultStatus(status);
     setIsModalOpen(true);
   }, []);
 
   const handleOpenEditTask = useCallback((task) => {
+    setTemplateDraft(null);
     setEditingTask(task);
     setDefaultStatus(task.status);
     setIsModalOpen(true);
@@ -935,7 +1175,36 @@ export default function App() {
   const handleCloseModal = useCallback(() => {
     setIsModalOpen(false);
     setEditingTask(null);
+    setTemplateDraft(null);
   }, []);
+
+  const handleSubtasksChanged = useCallback((taskId, nextList) => {
+    setSubtasksByTaskId((prev) => ({ ...prev, [taskId]: nextList }));
+  }, []);
+
+  const maybeSpawnNextRecurrence = useCallback(
+    (previousTask, savedTask) => {
+      if (!userId || !savedTask) return;
+      const justCompleted = previousTask.status !== 'done' && savedTask.status === 'done';
+      if (!justCompleted || !savedTask.recurrenceRule || savedTask.recurrenceSpawnedAt) return;
+      if (savedTask.userId && savedTask.userId !== userId) return;
+      if (spawnedRecurrenceIdsRef.current.has(savedTask.id)) return;
+
+      spawnedRecurrenceIdsRef.current.add(savedTask.id);
+      spawnRecurringTask(userId, savedTask, tasks)
+        .then((nextTask) => {
+          if (!nextTask) return;
+          setTasks((prev) =>
+            prev.some((t) => t.id === nextTask.id) ? prev : [nextTask, ...prev],
+          );
+          showToast({ message: `Scheduled next occurrence of "${nextTask.title}"` });
+        })
+        .catch(() => {
+          spawnedRecurrenceIdsRef.current.delete(savedTask.id);
+        });
+    },
+    [userId, tasks, showToast],
+  );
 
   const triggerCompletionEmailIfNeeded = useCallback(
     (previousTask, savedTask) => {
@@ -946,8 +1215,9 @@ export default function App() {
           // Non-blocking: task status is already saved.
         });
       }
+      maybeSpawnNextRecurrence(previousTask, savedTask);
     },
-    [userId],
+    [userId, maybeSpawnNextRecurrence],
   );
 
   const handleSaveTask = useCallback(
@@ -957,16 +1227,26 @@ export default function App() {
 
       if (payload.id) {
         const previousTask = tasks.find((task) => task.id === payload.id);
-        if (!previousTask) return;
+        if (!previousTask) {
+          handleCloseModal();
+          showToast({
+            message: 'This task is no longer available (it may have been deleted or unassigned).',
+            variant: 'error',
+          });
+          return;
+        }
 
-        // Option B: Collaborator only updates status + collaboratorNote
+        // Option B: Collaborator updates status, collaboratorNote, isBlocked, blockedReason
         if (payload.isCollaboratorUpdate) {
           const collabPatch = {
             status: payload.status,
             collaboratorNote: payload.collaboratorNote ?? '',
+            isBlocked: Boolean(payload.isBlocked),
+            blockedReason: payload.isBlocked ? payload.blockedReason ?? '' : '',
             updatedAt: now,
           };
 
+          markLocalMutation([payload.id]);
           setTasks((prev) =>
             prev.map((task) => (task.id === payload.id ? { ...task, ...collabPatch } : task)),
           );
@@ -1000,6 +1280,12 @@ export default function App() {
           projectId: payload.projectId || previousTask.projectId || defaultOwnedProjectId,
           assigneeName: payload.assigneeName || '',
           assigneeEmail: payload.assigneeEmail || '',
+          tags: Array.isArray(payload.tags) ? payload.tags : previousTask.tags || [],
+          isBlocked: Boolean(payload.isBlocked),
+          blockedReason: payload.isBlocked ? payload.blockedReason || '' : '',
+          recurrenceRule: payload.recurrenceRule || '',
+          links: Array.isArray(payload.links) ? payload.links : previousTask.links || [],
+          images: Array.isArray(payload.images) ? payload.images : previousTask.images || [],
           updatedAt: now,
         };
 
@@ -1009,24 +1295,17 @@ export default function App() {
         const assignmentChanged = isOwner && Boolean(nextAssignee) && nextAssignee !== prevAssignee;
         const shouldSendEmail = assignmentChanged && payload.sendEmail !== false;
 
+        markLocalMutation([payload.id]);
         setTasks((prev) =>
           prev.map((task) => (task.id === payload.id ? { ...task, ...patch } : task)),
         );
         handleCloseModal();
         showToast({ message: `Updated "${payload.title}"` });
 
-        const apiPatch = {
-          ...patch,
-          resetStartNotification:
-            payload.startDate !== previousTask.startDate || assignmentChanged,
-          resetOverdueNotification:
-            payload.endDate !== previousTask.endDate || assignmentChanged,
-          resetAssignedNotification: assignmentChanged,
-        };
-
-        runSync(() => updateTask(payload.id, apiPatch))
+        runSync(() => updateTask(payload.id, patch))
           .then((saved) => {
             setTasks((prev) => prev.map((task) => (task.id === saved.id ? saved : task)));
+            triggerCompletionEmailIfNeeded(previousTask, saved);
             if (shouldSendEmail) {
               notifyTaskAssigned(saved.id)
                 .then((res) => {
@@ -1080,19 +1359,67 @@ export default function App() {
           position: sameColumnTasks.length > 0 ? minPos - 1000 : 1000,
           assigneeName: payload.assigneeName || '',
           assigneeEmail: payload.assigneeEmail || '',
+          tags: Array.isArray(payload.tags) ? payload.tags : [],
+          isBlocked: Boolean(payload.isBlocked),
+          blockedReason: payload.isBlocked ? payload.blockedReason || '' : '',
+          recurrenceRule: payload.recurrenceRule || '',
+          links: Array.isArray(payload.links) ? payload.links : [],
+          images: Array.isArray(payload.images) ? payload.images : [],
           createdAt: now,
           updatedAt: now,
         };
 
+        const initialSubtasks = Array.isArray(payload.initialSubtasks)
+          ? payload.initialSubtasks
+          : [];
+        const pendingImageFiles = Array.isArray(payload.pendingImageFiles)
+          ? payload.pendingImageFiles
+          : [];
         const shouldSendEmail = Boolean(newTask.assigneeEmail) && payload.sendEmail !== false;
 
+        markLocalMutation([newTask.id]);
         setTasks((prev) => [newTask, ...prev]);
         handleCloseModal();
         showToast({ message: `Created "${newTask.title}"` });
 
         runSync(() => createTask(userId, newTask))
-          .then((saved) => {
+          .then(async (saved) => {
             setTasks((prev) => prev.map((task) => (task.id === newTask.id ? saved : task)));
+
+            if (initialSubtasks.length > 0) {
+              try {
+                const createdSubs = [];
+                for (let i = 0; i < initialSubtasks.length; i += 1) {
+                  const sub = await createSubtask(saved.id, initialSubtasks[i], (i + 1) * 1000);
+                  createdSubs.push(sub);
+                }
+                setSubtasksByTaskId((prev) => ({ ...prev, [saved.id]: createdSubs }));
+              } catch {
+                // Non-blocking if subtasks fail.
+              }
+            }
+
+            if (pendingImageFiles.length > 0) {
+              try {
+                const uploaded = [];
+                for (const file of pendingImageFiles.slice(0, 3)) {
+                  const meta = await uploadTaskImage(saved.id, file);
+                  uploaded.push(meta);
+                }
+                if (uploaded.length > 0) {
+                  const withImages = await updateTask(saved.id, { images: uploaded });
+                  setTasks((prev) =>
+                    prev.map((task) => (task.id === withImages.id ? withImages : task)),
+                  );
+                }
+              } catch (imgErr) {
+                showToast({
+                  message: `Created "${saved.title}", but image upload failed: ${imgErr?.message || 'upload error'}`,
+                  variant: 'error',
+                });
+              }
+            }
+
             if (shouldSendEmail) {
               notifyTaskAssigned(saved.id)
                 .then((res) => {
@@ -1124,6 +1451,7 @@ export default function App() {
       defaultOwnedProjectId,
       effectiveProjectId,
       isViewingCollabProject,
+      markLocalMutation,
       handleCloseModal,
       showToast,
       runSync,
@@ -1199,35 +1527,67 @@ export default function App() {
     [userId, tasks, runSync, showToast, triggerCompletionEmailIfNeeded],
   );
 
+  const handleToggleDone = useCallback(
+    (task) => {
+      if (!task) return;
+      handleMoveTask(task.id, task.status === 'done' ? 'todo' : 'done');
+    },
+    [handleMoveTask],
+  );
+
   const handleReorderTask = useCallback(
-    (taskId, targetColumnId, insertIndex, currentColumnTasks = []) => {
+    (taskId, targetColumnId, insertIndex, visibleColumnTasks = []) => {
       if (!userId) return;
       const previousTask = tasks.find((task) => task.id === taskId);
       if (!previousTask) return;
 
-      const withoutDragged = currentColumnTasks.filter((t) => t.id !== taskId);
-      const clampedIndex = Math.min(Math.max(insertIndex, 0), withoutDragged.length);
+      // P0 #3: Compute reorder/reindex against the FULL unfiltered column so hidden tasks are never clobbered
+      const fullColumnSorted = sortColumnTasks(
+        projectTasks.filter((t) => t.status === targetColumnId),
+        targetColumnId,
+        todayISO,
+        sortBy,
+      );
+      const fullWithoutDragged = fullColumnSorted.filter((t) => t.id !== taskId);
+
+      const visibleWithoutDragged = visibleColumnTasks.filter((t) => t.id !== taskId);
+      const clampedVisibleIndex = Math.min(Math.max(insertIndex, 0), visibleWithoutDragged.length);
       const sameColumn = previousTask.status === targetColumnId;
 
       if (sameColumn) {
-        const currentIndex = currentColumnTasks.findIndex((t) => t.id === taskId);
-        if (currentIndex === clampedIndex) return;
+        const currentVisibleIndex = visibleColumnTasks.findIndex((t) => t.id === taskId);
+        if (currentVisibleIndex === clampedVisibleIndex) return;
+      }
+
+      // Map visible neighbor IDs into the full unfiltered column
+      let fullInsertIndex = fullWithoutDragged.length;
+      if (visibleWithoutDragged.length === 0) {
+        fullInsertIndex = 0;
+      } else if (clampedVisibleIndex < visibleWithoutDragged.length) {
+        const nextVisibleId = visibleWithoutDragged[clampedVisibleIndex].id;
+        const foundIdx = fullWithoutDragged.findIndex((t) => t.id === nextVisibleId);
+        fullInsertIndex = foundIdx === -1 ? fullWithoutDragged.length : foundIdx;
+      } else {
+        const prevVisibleId = visibleWithoutDragged[visibleWithoutDragged.length - 1].id;
+        const foundIdx = fullWithoutDragged.findIndex((t) => t.id === prevVisibleId);
+        fullInsertIndex = foundIdx === -1 ? fullWithoutDragged.length : foundIdx + 1;
       }
 
       const now = new Date().toISOString();
       const switchedToManual = sortBy !== 'manual';
 
-      // Build clean ordered list for the target column to guarantee zero snap-back or collision
-      const reorderedColumn = [...withoutDragged];
-      reorderedColumn.splice(clampedIndex, 0, previousTask);
+      const reorderedColumn = [...fullWithoutDragged];
+      reorderedColumn.splice(fullInsertIndex, 0, previousTask);
 
       const positionUpdates = new Map();
       let needBulkReindex = switchedToManual;
 
       if (!needBulkReindex) {
-        const prevNeighbor = clampedIndex > 0 ? withoutDragged[clampedIndex - 1] : null;
+        const prevNeighbor = fullInsertIndex > 0 ? fullWithoutDragged[fullInsertIndex - 1] : null;
         const nextNeighbor =
-          clampedIndex < withoutDragged.length ? withoutDragged[clampedIndex] : null;
+          fullInsertIndex < fullWithoutDragged.length
+            ? fullWithoutDragged[fullInsertIndex]
+            : null;
         const prevPos = prevNeighbor ? prevNeighbor.position ?? 0 : null;
         const nextPos = nextNeighbor ? nextNeighbor.position ?? 0 : null;
 
@@ -1253,6 +1613,13 @@ export default function App() {
         reorderedColumn.forEach((item, idx) => {
           positionUpdates.set(item.id, (idx + 1) * 1000);
         });
+      }
+
+      // Snapshot ALL mutated tasks before bulk reindex so .catch rolls back every affected task
+      const previousById = new Map();
+      for (const id of positionUpdates.keys()) {
+        const found = tasks.find((t) => t.id === id);
+        if (found) previousById.set(id, found);
       }
 
       markLocalMutation(Array.from(positionUpdates.keys()));
@@ -1306,7 +1673,7 @@ export default function App() {
         })
         .catch((err) => {
           setTasks((prev) =>
-            prev.map((task) => (task.id === previousTask.id ? previousTask : task)),
+            prev.map((task) => (previousById.has(task.id) ? previousById.get(task.id) : task)),
           );
           showToast({
             message: err?.message || 'Failed to save new task order.',
@@ -1314,7 +1681,17 @@ export default function App() {
           });
         });
     },
-    [userId, tasks, sortBy, runSync, showToast, triggerCompletionEmailIfNeeded],
+    [
+      userId,
+      tasks,
+      projectTasks,
+      todayISO,
+      sortBy,
+      markLocalMutation,
+      runSync,
+      showToast,
+      triggerCompletionEmailIfNeeded,
+    ],
   );
 
   const handleDeleteTask = useCallback(
@@ -1328,6 +1705,17 @@ export default function App() {
 
       const deletePromise = runSync(() => deleteTask(taskId));
       pendingDeletesRef.current.set(taskId, deletePromise);
+
+      const imagePaths = Array.isArray(removed.images)
+        ? removed.images.map((img) => (typeof img === 'string' ? img : img?.path)).filter(Boolean)
+        : [];
+      if (imagePaths.length > 0) {
+        deletePromise
+          .then(() => deleteTaskImages(imagePaths))
+          .catch(() => {
+            // Non-blocking storage cleanup.
+          });
+      }
 
       deletePromise
         .catch((err) => {
@@ -1390,7 +1778,20 @@ export default function App() {
     const clearedIds = new Set(clearedTasks.map((task) => task.id));
     setTasks((prev) => prev.filter((task) => !clearedIds.has(task.id)));
 
-    const clearPromise = runSync(() => clearDoneTasks(userId, effectiveProjectId));
+    const clearPromise = runSync(() => clearDoneTasks(Array.from(clearedIds)));
+
+    const clearedImagePaths = clearedTasks.flatMap((t) =>
+      Array.isArray(t.images)
+        ? t.images.map((img) => (typeof img === 'string' ? img : img?.path)).filter(Boolean)
+        : [],
+    );
+    if (clearedImagePaths.length > 0) {
+      clearPromise
+        .then(() => deleteTaskImages(clearedImagePaths))
+        .catch(() => {
+          // Non-blocking storage cleanup.
+        });
+    }
 
     clearPromise.catch((err) => {
       setTasks((prev) => {
@@ -1491,14 +1892,111 @@ export default function App() {
     }
   }, [confirmDialog, confirmBusy]);
 
+  const handleMarkNotificationRead = useCallback(async (id) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, read_at: n.read_at || new Date().toISOString() } : n)),
+    );
+    try {
+      await markNotificationRead(id);
+    } catch {
+      // Non-blocking.
+    }
+  }, []);
+
+  const handleMarkAllNotificationsRead = useCallback(async () => {
+    const now = new Date().toISOString();
+    setNotifications((prev) => prev.map((n) => ({ ...n, read_at: n.read_at || now })));
+    try {
+      await markAllNotificationsRead();
+    } catch {
+      // Non-blocking.
+    }
+  }, []);
+
+  const handleOpenNotificationTask = useCallback(
+    (taskId) => {
+      const match = tasks.find((t) => t.id === taskId);
+      if (!match) {
+        showToast({ message: 'That task is no longer available.', variant: 'error' });
+        return;
+      }
+      if (match.projectId) {
+        setWorkspaceMode('project');
+        setActiveProjectId(match.projectId);
+      }
+      handleOpenEditTask(match);
+    },
+    [tasks, handleOpenEditTask, showToast],
+  );
+
+  const handleCreateTemplate = useCallback(
+    async (payload) => {
+      setTemplatesBusy(true);
+      try {
+        const created = await runSync(() => createTemplate(payload));
+        setTemplates((prev) => [created, ...prev]);
+        showToast({ message: `Saved template "${created.name}"` });
+      } finally {
+        setTemplatesBusy(false);
+      }
+    },
+    [runSync, showToast],
+  );
+
+  const handleDeleteTemplate = useCallback(
+    async (id) => {
+      setTemplatesBusy(true);
+      try {
+        await runSync(() => deleteTemplate(id));
+        setTemplates((prev) => prev.filter((t) => t.id !== id));
+        showToast({ message: 'Deleted template' });
+      } catch (err) {
+        showToast({ message: err?.message || 'Failed to delete template.', variant: 'error' });
+      } finally {
+        setTemplatesBusy(false);
+      }
+    },
+    [runSync, showToast],
+  );
+
+  const handleUseTemplate = useCallback(
+    (template) => {
+      if (!template) return;
+      if (isViewingCollabProject && defaultOwnedProjectId) {
+        setWorkspaceMode('project');
+        setActiveProjectId(defaultOwnedProjectId);
+      }
+      handleOpenNewTask('todo', template);
+    },
+    [isViewingCollabProject, defaultOwnedProjectId, handleOpenNewTask],
+  );
+
+  const handleCommandSwitchView = useCallback(
+    (view) => {
+      if (view === 'focus' || view === 'delegated') {
+        setWorkspaceMode(view);
+      } else {
+        setWorkspaceMode('project');
+        handleChangeProjectView(view);
+      }
+    },
+    [handleChangeProjectView],
+  );
+
   useKeyboardShortcuts({
     isModalOpen:
       isModalOpen ||
       isCollaboratorsOpen ||
+      isCommandPaletteOpen ||
+      isTemplatesOpen ||
       Boolean(confirmDialog) ||
       isAdminRoute ||
       !session ||
       isPasswordRecovery,
+    mobileSidebarOpen,
+    isCommandPaletteOpen,
+    onCloseMobileSidebar: () => setMobileSidebarOpen(false),
+    onToggleCommandPalette: () => setIsCommandPaletteOpen((open) => !open),
     onNewTask: handleShortcutNewTask,
     onFocusSearch: handleFocusSearch,
     onClearSearch: handleClearSearch,
@@ -1583,14 +2081,24 @@ export default function App() {
 
     return (
       <>
-        <AdminDashboard
-          theme={theme}
-          onToggleTheme={handleToggleTheme}
-          onBackToBoard={() => navigateTo('/')}
-          onSignOut={handleSignOut}
-          onUpdateOwnPassword={handleUpdatePassword}
-          showToast={showToast}
-        />
+        <Suspense
+          fallback={
+            <main className="auth-loading" role="status" aria-live="polite">
+              <div className="auth-loading-inner">
+                <span className="auth-loading-text">Loading Admin Dashboard…</span>
+              </div>
+            </main>
+          }
+        >
+          <AdminDashboard
+            theme={theme}
+            onToggleTheme={handleToggleTheme}
+            onBackToBoard={() => navigateTo('/')}
+            onSignOut={handleSignOut}
+            onUpdateOwnPassword={handleUpdatePassword}
+            showToast={showToast}
+          />
+        </Suspense>
         <UndoToast
           toasts={toasts}
           onUndo={(toastItem) => {
@@ -1617,18 +2125,34 @@ export default function App() {
         userTimezone={userTimezone}
         onToggleEmailReminders={handleToggleEmailReminders}
         onSignOut={handleSignOut}
-        isViewingCollabProject={isViewingCollabProject}
+        isViewingCollabProject={workspaceMode === 'project' && isViewingCollabProject}
         onToggleMobileSidebar={() => setMobileSidebarOpen((open) => !open)}
         isAdmin={isAdmin}
         onOpenAdmin={() => navigateTo('/admin')}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+        notifications={notifications}
+        unreadNotificationCount={unreadNotificationCount}
+        onMarkNotificationRead={handleMarkNotificationRead}
+        onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+        onOpenNotificationTask={handleOpenNotificationTask}
       />
 
-      <div className="app-workspace" style={{ '--sidebar-width': `${sidebarWidth}px` }}>
+      <div
+        ref={workspaceRef}
+        className="app-workspace"
+        style={{ '--sidebar-width': `${sidebarWidth}px` }}
+      >
         <Sidebar
           onStartResize={handleStartSidebarResize}
           onResetSidebarWidth={handleResetSidebarWidth}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
+          workspaceMode={workspaceMode}
+          onSelectWorkspaceMode={setWorkspaceMode}
+          focusCount={focusCount}
+          delegatedCount={delegatedCount}
+          templateCount={templates.length}
+          onOpenTemplates={() => setIsTemplatesOpen(true)}
           ownedProjects={ownedProjects}
           collabProjects={collabProjects}
           activeProjectId={effectiveProjectId}
@@ -1652,37 +2176,69 @@ export default function App() {
           onResetFilters={handleResetFilters}
         />
 
-        <KanbanBoard
-          activeProject={activeProject}
-          isViewingCollabProject={isViewingCollabProject}
-          tasks={filteredTasks}
-          currentUserId={userId}
-          todayISO={todayISO}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          sortBy={sortBy}
-          onSortChange={setSortBy}
-          totalVisible={filteredTasks.length}
-          totalTasks={projectTasks.length}
-          ownedDoneCount={stats.ownedDone}
-          onClearDone={handleRequestClearDone}
-          onMoveTask={handleMoveTask}
-          onReorderTask={handleReorderTask}
-          onEditTask={handleOpenEditTask}
-          onDeleteTask={handleRequestDeleteTask}
-          onAddTaskInColumn={handleOpenNewTask}
-          onQuickAddTask={handleQuickAddTask}
-        />
+        {workspaceMode === 'focus' ? (
+          <main className="board-container" aria-label="My Focus">
+            <MyFocusView
+              allTasks={tasks}
+              projectsById={projectsById}
+              subtasksByTaskId={subtasksByTaskId}
+              currentUserId={userId}
+              currentUserEmail={userEmail}
+              onEditTask={handleOpenEditTask}
+              onToggleDone={handleToggleDone}
+            />
+          </main>
+        ) : workspaceMode === 'delegated' ? (
+          <main className="board-container" aria-label="Delegated tasks">
+            <DelegatedView
+              allTasks={tasks}
+              projectsById={projectsById}
+              currentUserId={userId}
+              onEditTask={handleOpenEditTask}
+              onSelectProject={handleSelectProject}
+            />
+          </main>
+        ) : (
+          <KanbanBoard
+            activeProject={activeProject}
+            isViewingCollabProject={isViewingCollabProject}
+            projectView={projectView}
+            onChangeProjectView={handleChangeProjectView}
+            tasks={filteredTasks}
+            subtasksByTaskId={subtasksByTaskId}
+            currentUserId={userId}
+            todayISO={todayISO}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            sortBy={sortBy}
+            onSortChange={setSortBy}
+            totalVisible={filteredTasks.length}
+            totalTasks={projectTasks.length}
+            ownedDoneCount={stats.ownedDone}
+            onClearDone={handleRequestClearDone}
+            onMoveTask={handleMoveTask}
+            onToggleDone={handleToggleDone}
+            onReorderTask={handleReorderTask}
+            onEditTask={handleOpenEditTask}
+            onDeleteTask={handleRequestDeleteTask}
+            onAddTaskInColumn={handleOpenNewTask}
+            onQuickAddTask={handleQuickAddTask}
+          />
+        )}
       </div>
 
       <TaskModal
         isOpen={isModalOpen}
         editingTask={editingTask}
+        templateDraft={templateDraft}
         defaultStatus={defaultStatus}
         defaultProjectId={!isViewingCollabProject ? effectiveProjectId : defaultOwnedProjectId}
         ownedProjects={ownedProjects}
         collaborators={collaborators}
         isOwner={!editingTask || !editingTask.userId || editingTask.userId === userId}
+        currentUserId={userId}
+        subtasks={editingTask ? subtasksByTaskId[editingTask.id] || [] : []}
+        onSubtasksChanged={handleSubtasksChanged}
         onClose={handleCloseModal}
         onSave={handleSaveTask}
       />
@@ -1694,6 +2250,30 @@ export default function App() {
         onClose={() => setIsCollaboratorsOpen(false)}
         onAdd={handleAddCollaborator}
         onRemove={handleRemoveCollaborator}
+      />
+
+      <CommandPalette
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        projects={ownedProjects}
+        collabProjects={collabProjects}
+        tasks={tasks}
+        templates={templates}
+        onSelectProject={handleSelectProject}
+        onSwitchView={handleCommandSwitchView}
+        onOpenNewTask={() => handleOpenNewTask('todo')}
+        onSelectTask={handleOpenEditTask}
+        onApplyTemplate={handleUseTemplate}
+      />
+
+      <TaskTemplatesModal
+        isOpen={isTemplatesOpen}
+        onClose={() => setIsTemplatesOpen(false)}
+        templates={templates}
+        onCreateTemplate={handleCreateTemplate}
+        onDeleteTemplate={handleDeleteTemplate}
+        onUseTemplate={handleUseTemplate}
+        busy={templatesBusy}
       />
 
       <ConfirmModal

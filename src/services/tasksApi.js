@@ -29,6 +29,62 @@ function toDbDate(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+function sanitizeTags(tags) {
+  if (!Array.isArray(tags)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of tags) {
+    const clean = String(raw || '').trim().replace(/^#/, '').slice(0, 32);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+function sanitizeLinks(links) {
+  if (!Array.isArray(links)) return [];
+  const out = [];
+  for (const item of links) {
+    if (!item || typeof item !== 'object') continue;
+    const url = String(item.url || '').trim();
+    if (!/^https?:\/\//i.test(url)) continue;
+    const title = String(item.title || '').trim().slice(0, 80) || url.replace(/^https?:\/\//i, '').slice(0, 60);
+    out.push({ title, url: url.slice(0, 500) });
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+function sanitizeImages(images) {
+  if (!Array.isArray(images)) return [];
+  const out = [];
+  for (const item of images) {
+    if (typeof item === 'string' && item.trim()) {
+      out.push({ path: item.trim(), name: 'image', size: 0 });
+    } else if (item && typeof item === 'object' && typeof item.path === 'string' && item.path.trim()) {
+      out.push({
+        path: item.path.trim(),
+        name: String(item.name || 'image').slice(0, 120),
+        size: Number.isFinite(Number(item.size)) ? Number(item.size) : 0,
+      });
+    }
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+const VALID_RECURRENCE_RULES = new Set(['daily', 'weekdays', 'weekly', 'monthly']);
+
+function sanitizeRecurrenceRule(rule) {
+  if (typeof rule !== 'string') return null;
+  const normalized = rule.trim().toLowerCase();
+  return VALID_RECURRENCE_RULES.has(normalized) ? normalized : null;
+}
+
 export function mapTaskRow(row) {
   return {
     id: row.id,
@@ -44,6 +100,13 @@ export function mapTaskRow(row) {
     position: typeof row.position === 'number' ? row.position : 0,
     assigneeName: row.assignee_name ?? '',
     assigneeEmail: row.assignee_email ?? '',
+    tags: Array.isArray(row.tags) ? row.tags : [],
+    isBlocked: Boolean(row.is_blocked),
+    blockedReason: row.blocked_reason ?? '',
+    links: Array.isArray(row.links) ? row.links : [],
+    images: Array.isArray(row.images) ? row.images : [],
+    recurrenceRule: row.recurrence_rule ?? '',
+    recurrenceSpawnedAt: row.recurrence_spawned_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -66,16 +129,26 @@ function toInsertRow(userId, task) {
     id: isUuid(task.id) ? task.id.trim() : generateUuid(),
     user_id: userId,
     project_id: isUuid(task.projectId) ? task.projectId.trim() : null,
-    title: typeof task.title === 'string' ? task.title.trim() : '',
-    notes: typeof task.notes === 'string' ? task.notes : '',
-    collaborator_note: typeof task.collaboratorNote === 'string' ? task.collaboratorNote : '',
+    title: typeof task.title === 'string' ? task.title.trim().slice(0, 200) : '',
+    notes: typeof task.notes === 'string' ? task.notes.slice(0, 10000) : '',
+    collaborator_note:
+      typeof task.collaboratorNote === 'string' ? task.collaboratorNote.slice(0, 10000) : '',
     start_date: toDbDate(task.startDate),
     end_date: toDbDate(task.endDate),
     priority: task.priority || 'medium',
     status: task.status || 'todo',
-    position: typeof task.position === 'number' ? task.position : 0,
+    position: typeof task.position === 'number' && Number.isFinite(task.position) ? task.position : 0,
     assignee_name: assigneeName,
     assignee_email: assigneeEmail,
+    tags: sanitizeTags(task.tags),
+    is_blocked: Boolean(task.isBlocked),
+    blocked_reason:
+      Boolean(task.isBlocked) && typeof task.blockedReason === 'string'
+        ? task.blockedReason.trim().slice(0, 300)
+        : '',
+    links: sanitizeLinks(task.links),
+    images: sanitizeImages(task.images),
+    recurrence_rule: sanitizeRecurrenceRule(task.recurrenceRule),
     created_at: createdAt,
     updated_at: updatedAt,
   };
@@ -87,14 +160,14 @@ function toUpdatePatch(patch) {
   };
 
   if ('title' in patch) {
-    updates.title = typeof patch.title === 'string' ? patch.title.trim() : '';
+    updates.title = typeof patch.title === 'string' ? patch.title.trim().slice(0, 200) : '';
   }
   if ('notes' in patch) {
-    updates.notes = typeof patch.notes === 'string' ? patch.notes : '';
+    updates.notes = typeof patch.notes === 'string' ? patch.notes.slice(0, 10000) : '';
   }
   if ('collaboratorNote' in patch) {
     updates.collaborator_note =
-      typeof patch.collaboratorNote === 'string' ? patch.collaboratorNote : '';
+      typeof patch.collaboratorNote === 'string' ? patch.collaboratorNote.slice(0, 10000) : '';
   }
   if ('startDate' in patch) {
     updates.start_date = toDbDate(patch.startDate);
@@ -108,7 +181,7 @@ function toUpdatePatch(patch) {
   if ('status' in patch) {
     updates.status = patch.status;
   }
-  if ('position' in patch && typeof patch.position === 'number') {
+  if ('position' in patch && typeof patch.position === 'number' && Number.isFinite(patch.position)) {
     updates.position = patch.position;
   }
   if ('projectId' in patch) {
@@ -125,15 +198,27 @@ function toUpdatePatch(patch) {
         ? patch.assigneeName.trim()
         : null;
   }
-  if (patch.resetStartNotification) {
-    updates.start_notified_at = null;
+  if ('tags' in patch) {
+    updates.tags = sanitizeTags(patch.tags);
   }
-  if (patch.resetOverdueNotification) {
-    updates.overdue_notified_at = null;
-    updates.overdue_notified_status = null;
+  if ('isBlocked' in patch) {
+    updates.is_blocked = Boolean(patch.isBlocked);
+    if (!patch.isBlocked && !('blockedReason' in patch)) {
+      updates.blocked_reason = '';
+    }
   }
-  if (patch.resetAssignedNotification) {
-    updates.assigned_notified_at = null;
+  if ('blockedReason' in patch) {
+    updates.blocked_reason =
+      typeof patch.blockedReason === 'string' ? patch.blockedReason.trim().slice(0, 300) : '';
+  }
+  if ('links' in patch) {
+    updates.links = sanitizeLinks(patch.links);
+  }
+  if ('images' in patch) {
+    updates.images = sanitizeImages(patch.images);
+  }
+  if ('recurrenceRule' in patch) {
+    updates.recurrence_rule = sanitizeRecurrenceRule(patch.recurrenceRule);
   }
 
   return updates;
@@ -198,19 +283,13 @@ export async function restoreTasks(userId, tasks) {
   return (data || []).map(mapTaskRow);
 }
 
-export async function clearDoneTasks(userId, projectId = null) {
+export async function clearDoneTasks(taskIds) {
+  if (!Array.isArray(taskIds) || taskIds.length === 0) return;
   const client = requireClient();
-  let query = client
-    .from('tasks')
-    .delete()
-    .eq('user_id', userId)
-    .eq('status', 'done');
+  const validIds = taskIds.filter((id) => isUuid(id));
+  if (validIds.length === 0) return;
 
-  if (projectId) {
-    query = query.eq('project_id', projectId);
-  }
-
-  const { error } = await query;
+  const { error } = await client.from('tasks').delete().in('id', validIds);
   if (error) throw error;
 }
 
@@ -294,13 +373,29 @@ export async function setEmailNotificationsEnabled(userId, emailEnabled, timezon
   };
 }
 
+async function parseEdgeFunctionError(error, fallbackMessage) {
+  if (!error) return new Error(fallbackMessage);
+  try {
+    if (error.context && typeof error.context.json === 'function') {
+      const body = await error.context.json();
+      const serverMsg = body?.error || body?.message;
+      if (serverMsg) {
+        return new Error(String(serverMsg));
+      }
+    }
+  } catch {
+    // Ignore JSON parse failures on non-JSON error responses.
+  }
+  return error instanceof Error ? error : new Error(error.message || fallbackMessage);
+}
+
 export async function notifyTaskAssigned(taskId) {
   const client = requireClient();
   const { data, error } = await client.functions.invoke('notify-task-assigned', {
     body: { taskId },
   });
   if (error) {
-    throw error;
+    throw await parseEdgeFunctionError(error, 'Failed to send assignment email.');
   }
   return data;
 }
@@ -311,7 +406,107 @@ export async function notifyTaskCompleted(taskId) {
     body: { taskId },
   });
   if (error) {
-    throw error;
+    throw await parseEdgeFunctionError(error, 'Failed to send completion email.');
   }
   return data;
+}
+
+function advanceIsoDate(isoDate, rule) {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return '';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  if (rule === 'daily') {
+    date.setDate(date.getDate() + 1);
+  } else if (rule === 'weekdays') {
+    date.setDate(date.getDate() + 1);
+    while (date.getDay() === 0 || date.getDay() === 6) {
+      date.setDate(date.getDate() + 1);
+    }
+  } else if (rule === 'weekly') {
+    date.setDate(date.getDate() + 7);
+  } else if (rule === 'monthly') {
+    const targetMonth = date.getMonth() + 1;
+    const origDay = date.getDate();
+    date.setDate(1);
+    date.setMonth(targetMonth);
+    const maxDay = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+    date.setDate(Math.min(origDay, maxDay));
+  } else {
+    return '';
+  }
+  const ny = date.getFullYear();
+  const nm = String(date.getMonth() + 1).padStart(2, '0');
+  const nd = String(date.getDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
+}
+
+export function computeNextRecurrenceDates(task) {
+  const rule = sanitizeRecurrenceRule(task?.recurrenceRule);
+  if (!rule) return null;
+
+  const today = new Date();
+  const todayISO = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  if (task.endDate) {
+    const nextEnd = advanceIsoDate(task.endDate, rule);
+    const nextStart = task.startDate ? advanceIsoDate(task.startDate, rule) : '';
+    return {
+      startDate: nextStart && nextStart <= nextEnd ? nextStart : nextStart ? nextEnd : '',
+      endDate: nextEnd,
+    };
+  }
+  if (task.startDate) {
+    return {
+      startDate: advanceIsoDate(task.startDate, rule),
+      endDate: '',
+    };
+  }
+  return {
+    startDate: advanceIsoDate(todayISO, rule),
+    endDate: '',
+  };
+}
+
+export async function spawnRecurringTask(userId, task, existingTasks = []) {
+  const rule = sanitizeRecurrenceRule(task?.recurrenceRule);
+  if (!userId || !rule || task.recurrenceSpawnedAt) return null;
+  if (task.userId && task.userId !== userId) return null;
+
+  const nextDates = computeNextRecurrenceDates(task);
+  if (!nextDates) return null;
+
+  const normalizedTitle = (task.title || '').trim().toLowerCase();
+  const alreadyExists = existingTasks.some(
+    (t) =>
+      t.id !== task.id &&
+      t.status !== 'done' &&
+      (t.projectId || null) === (task.projectId || null) &&
+      (t.title || '').trim().toLowerCase() === normalizedTitle &&
+      (t.endDate || '') === (nextDates.endDate || '') &&
+      (t.startDate || '') === (nextDates.startDate || ''),
+  );
+
+  if (alreadyExists) {
+    return null;
+  }
+
+  return createTask(userId, {
+    projectId: task.projectId,
+    title: task.title,
+    notes: task.notes || '',
+    collaboratorNote: '',
+    startDate: nextDates.startDate,
+    endDate: nextDates.endDate,
+    priority: task.priority || 'medium',
+    status: 'todo',
+    position: typeof task.position === 'number' ? task.position - 500 : 1000,
+    assigneeName: task.assigneeName || '',
+    assigneeEmail: task.assigneeEmail || '',
+    tags: Array.isArray(task.tags) ? task.tags : [],
+    links: Array.isArray(task.links) ? task.links : [],
+    images: [],
+    isBlocked: false,
+    blockedReason: '',
+    recurrenceRule: rule,
+  });
 }

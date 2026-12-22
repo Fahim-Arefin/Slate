@@ -130,13 +130,14 @@ export default function CollaboratorsModal({
   };
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="task-modal collab-modal"
-      aria-labelledby={titleId}
-      closedby="any"
-      onClose={handleDialogClose}
-    >
+    <>
+      <dialog
+        ref={dialogRef}
+        className="task-modal collab-modal"
+        aria-labelledby={titleId}
+        closedby="any"
+        onClose={handleDialogClose}
+      >
       <div className="modal-form">
         <div className="modal-header">
           <h1 id={titleId} className="modal-title collab-modal-title">
@@ -259,12 +260,13 @@ export default function CollaboratorsModal({
           </button>
         </div>
       </div>
+      </dialog>
       <ConfirmModal
         isOpen={Boolean(pendingRemove)}
         title="Remove Collaborator"
         message={
           pendingRemove
-            ? `Remove ${pendingRemove.name} (${pendingRemove.email}) from your collaborators directory? Existing tasks assigned to them will remain untouched.`
+            ? `Remove ${pendingRemove.name} (${pendingRemove.email}) from your collaborators directory? Removing a collaborator automatically unassigns all of their tasks and revokes their access.`
             : ''
         }
         confirmLabel="Remove"
@@ -273,6 +275,6 @@ export default function CollaboratorsModal({
         onConfirm={handleConfirmRemove}
         onCancel={() => setPendingRemove(null)}
       />
-    </dialog>
+    </>
   );
 }

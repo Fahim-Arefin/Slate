@@ -1,8 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Folder, Plus, Users } from 'lucide-react';
+import { Calendar, Folder, Kanban, List, Plus, Users } from 'lucide-react';
 import { sortColumnTasks } from '../utils/dates';
 import BoardToolbar from './BoardToolbar';
+import CalendarView from './CalendarView';
+import ListView from './ListView';
 import TaskCard from './TaskCard';
 
 const COLUMNS = [
@@ -11,10 +13,19 @@ const COLUMNS = [
   { id: 'done', title: 'Done', emptyText: 'Completed tasks appear here.' },
 ];
 
+const VIEW_MODES = [
+  { id: 'board', label: 'Board', icon: Kanban },
+  { id: 'list', label: 'List', icon: List },
+  { id: 'calendar', label: 'Calendar', icon: Calendar },
+];
+
 export default function KanbanBoard({
   activeProject = null,
   isViewingCollabProject = false,
+  projectView = 'board',
+  onChangeProjectView,
   tasks,
+  subtasksByTaskId = {},
   currentUserId,
   todayISO,
   searchQuery = '',
@@ -26,6 +37,7 @@ export default function KanbanBoard({
   ownedDoneCount = 0,
   onClearDone,
   onMoveTask,
+  onToggleDone,
   onReorderTask,
   onEditTask,
   onDeleteTask,
@@ -196,9 +208,29 @@ export default function KanbanBoard({
           </div>
           {isViewingCollabProject && activeProject.ownerEmail && (
             <span className="project-context-owner">
-              Owned by <strong>{activeProject.ownerEmail}</strong> · You can update status &amp;
-              collaborator notes
+              Owned by <strong>{activeProject.ownerEmail}</strong> · You can update status,
+              blockers &amp; notes
             </span>
+          )}
+          {onChangeProjectView && (
+            <div className="v2-view-switcher" role="tablist" aria-label="Project view mode">
+              {VIEW_MODES.map(({ id, label, icon: Icon }) => {
+                const isActive = projectView === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`v2-view-tab${isActive ? ' is-active' : ''}`}
+                    onClick={() => onChangeProjectView(id)}
+                  >
+                    <Icon size={14} aria-hidden="true" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
@@ -212,7 +244,19 @@ export default function KanbanBoard({
         totalTasks={totalTasks}
       />
 
-      <div className="kanban-grid">
+      {projectView === 'list' ? (
+        <ListView
+          tasks={tasks}
+          subtasksByTaskId={subtasksByTaskId}
+          onEditTask={onEditTask}
+          onToggleDone={onToggleDone}
+          onDeleteTask={onDeleteTask}
+          currentUserId={currentUserId}
+        />
+      ) : projectView === 'calendar' ? (
+        <CalendarView tasks={tasks} onEditTask={onEditTask} />
+      ) : (
+        <div className="kanban-grid">
         {COLUMNS.map((column) => {
           const columnTasks = sortedByColumn[column.id] || [];
           const isOver = dragOverColumn === column.id;
@@ -299,6 +343,7 @@ export default function KanbanBoard({
                       <TaskCard
                         key={task.id}
                         task={task}
+                        subtasks={subtasksByTaskId[task.id] || []}
                         currentUserId={currentUserId}
                         todayISO={todayISO}
                         isDragging={draggingId === task.id}
@@ -316,7 +361,8 @@ export default function KanbanBoard({
             </section>
           );
         })}
-      </div>
+        </div>
+      )}
     </main>
   );
 }

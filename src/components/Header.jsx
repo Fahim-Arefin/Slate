@@ -6,10 +6,12 @@ import {
   Menu,
   Moon,
   Plus,
+  Search,
   Shield,
   Sun,
   Users,
 } from 'lucide-react';
+import NotificationsPopover from './NotificationsPopover';
 import '../styles/auth.css';
 
 export default function Header({
@@ -28,6 +30,12 @@ export default function Header({
   onToggleMobileSidebar,
   isAdmin = false,
   onOpenAdmin,
+  onOpenCommandPalette,
+  notifications = [],
+  unreadNotificationCount = 0,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
+  onOpenNotificationTask,
 }) {
   const isDark = theme === 'dark';
 
@@ -57,6 +65,20 @@ export default function Header({
       </div>
 
       <div className="header-actions">
+        {userEmail && onOpenCommandPalette && (
+          <button
+            type="button"
+            className="btn btn-ghost v2-cmdk-trigger"
+            onClick={onOpenCommandPalette}
+            aria-label="Open command palette (Cmd+K)"
+            title="Quick Search & Commands (Cmd/Ctrl+K)"
+          >
+            <Search size={15} aria-hidden="true" />
+            <span className="btn-label">Search</span>
+            <kbd className="v2-cmdk-kbd">⌘K</kbd>
+          </button>
+        )}
+
         {userEmail && (
           <div
             className={`user-pill${syncing ? ' is-syncing' : ''}`}
@@ -66,6 +88,16 @@ export default function Header({
             <span className="user-pill-email">{userEmail}</span>
             <span className="sync-dot" aria-hidden="true" />
           </div>
+        )}
+
+        {userEmail && (
+          <NotificationsPopover
+            notifications={notifications}
+            unreadCount={unreadNotificationCount}
+            onMarkRead={onMarkNotificationRead}
+            onMarkAllRead={onMarkAllNotificationsRead}
+            onOpenTask={onOpenNotificationTask}
+          />
         )}
 
         {userEmail && isAdmin && onOpenAdmin && (
@@ -145,7 +177,7 @@ export default function Header({
         {!isViewingCollabProject && (
           <button type="button" className="btn btn-primary" onClick={onNewTask}>
             <Plus size={17} aria-hidden="true" />
-            <span>New Task</span>
+            <span className="btn-label">New Task</span>
           </button>
         )}
       </div>

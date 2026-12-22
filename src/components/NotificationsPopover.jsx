@@ -1,0 +1,162 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Ban,
+  Bell,
+  CheckCheck,
+  CheckCircle2,
+  MessageSquare,
+  UserPlus,
+} from 'lucide-react';
+
+function formatRelativeTime(isoString) {
+  if (!isoString) return '';
+  const ts = Date.parse(isoString);
+  if (Number.isNaN(ts)) return '';
+
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+
+  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(
+    new Date(ts)
+  );
+}
+
+const TYPE_META = {
+  task_assigned: { icon: UserPlus, tone: 'assigned' },
+  task_completed: { icon: CheckCircle2, tone: 'completed' },
+  comment_added: { icon: MessageSquare, tone: 'comment' },
+  task_blocked: { icon: Ban, tone: 'blocked' },
+};
+
+export default function NotificationsPopover({
+  notifications = [],
+  unreadCount = 0,
+  onMarkRead,
+  onMarkAllRead,
+  onOpenTask,
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    const handlePointerDown = (event) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  const handleNotificationClick = (notification) => {
+    if (!notification.read_at) {
+      onMarkRead?.(notification.id);
+    }
+    if (notification.task_id) {
+      onOpenTask?.(notification.task_id);
+    }
+    setOpen(false);
+  };
+
+  const badgeLabel = unreadCount > 99 ? '99+' : String(unreadCount);
+
+  return (
+    <div ref={wrapRef} className="v2-notif-wrap">
+      <button
+        type="button"
+        className={`card-icon-btn v2-notif-btn${open ? ' is-open' : ''}`}
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label={
+          unreadCount > 0
+            ? `Notifications (${unreadCount} unread)`
+            : 'Notifications'
+        }
+        title="Notifications"
+      >
+        <Bell size={17} aria-hidden="true" />
+        {unreadCount > 0 && (
+          <span className="v2-notif-badge" aria-hidden="true">
+            {badgeLabel}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <div className="v2-notif-popover" role="dialog" aria-label="Notifications">
+          <div className="v2-notif-header">
+            <h3 className="v2-notif-title">Notifications</h3>
+            {unreadCount > 0 && (
+              <button
+                type="button"
+                className="v2-notif-mark-all"
+                onClick={() => onMarkAllRead?.()}
+              >
+                <CheckCheck size={14} aria-hidden="true" />
+                <span>Mark all read</span>
+              </button>
+            )}
+          </div>
+
+          <div className="v2-notif-list">
+            {notifications.length === 0 ? (
+              <div className="v2-notif-empty">
+                <Bell size={20} aria-hidden="true" />
+                <p>No notifications yet.</p>
+              </div>
+            ) : (
+              notifications.map((n) => {
+                const isUnread = !n.read_at;
+                const meta = TYPE_META[n.type] || { icon: Bell, tone: 'default' };
+                const Icon = meta.icon;
+
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    className={`v2-notif-item${isUnread ? ' is-unread' : ''}`}
+                    onClick={() => handleNotificationClick(n)}
+                  >
+                    <span className={`v2-notif-icon v2-notif-icon--${meta.tone}`} aria-hidden="true">
+                      <Icon size={14} />
+                    </span>
+
+                    <div className="v2-notif-content">
+                      <p className="v2-notif-message">{n.message}</p>
+                      <div className="v2-notif-meta">
+                        {n.actor_email && <span className="v2-notif-actor">{n.actor_email}</span>}
+                        <span className="v2-notif-time">{formatRelativeTime(n.created_at)}</span>
+                      </div>
+                    </div>
+
+                    {isUnread && <span className="v2-notif-dot" aria-label="Unread" />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

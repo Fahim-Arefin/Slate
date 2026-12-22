@@ -19,13 +19,30 @@ function isEditableTarget(target) {
 
 export default function useKeyboardShortcuts({
   isModalOpen = false,
+  mobileSidebarOpen = false,
+  isCommandPaletteOpen = false,
+  onCloseMobileSidebar,
+  onToggleCommandPalette,
   onNewTask,
   onFocusSearch,
   onClearSearch,
 } = {}) {
   useEffect(() => {
     const handleKeyDown = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (!isModalOpen || isCommandPaletteOpen) {
+          event.preventDefault();
+          onToggleCommandPalette?.();
+        }
+        return;
+      }
+
       if (event.key === 'Escape') {
+        if (mobileSidebarOpen) {
+          event.preventDefault();
+          onCloseMobileSidebar?.();
+          return;
+        }
         const active = document.activeElement;
         if (active && active.id === SEARCH_INPUT_ID) {
           active.blur();
@@ -34,7 +51,7 @@ export default function useKeyboardShortcuts({
         return;
       }
 
-      if (isModalOpen) return;
+      if (isModalOpen || mobileSidebarOpen) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (isEditableTarget(event.target)) return;
 
@@ -56,5 +73,14 @@ export default function useKeyboardShortcuts({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isModalOpen, onNewTask, onFocusSearch, onClearSearch]);
+  }, [
+    isModalOpen,
+    mobileSidebarOpen,
+    isCommandPaletteOpen,
+    onCloseMobileSidebar,
+    onToggleCommandPalette,
+    onNewTask,
+    onFocusSearch,
+    onClearSearch,
+  ]);
 }

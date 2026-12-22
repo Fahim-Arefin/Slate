@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -166,15 +166,27 @@ export default function AdminDashboard({
 
   const isDark = theme === 'dark';
 
+  const hasDataRef = useRef(false);
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+
   const loadOverview = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true);
     else setLoading(true);
-    setError('');
+    if (!isManual || !hasDataRef.current) {
+      setError('');
+    }
     try {
       const res = await fetchAdminOverview();
+      hasDataRef.current = true;
       setData(res);
+      setError('');
     } catch (err) {
-      setError(err?.message || 'Failed to load admin dashboard.');
+      if (isManual && hasDataRef.current) {
+        showToastRef.current?.({ message: err?.message || 'Refresh failed.', variant: 'error' });
+      } else {
+        setError(err?.message || 'Failed to load admin dashboard.');
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -184,6 +196,17 @@ export default function AdminDashboard({
   useEffect(() => {
     loadOverview(false);
   }, [loadOverview]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setMobileNavOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileNavOpen]);
 
   const currentUser = data?.currentUser || null;
   const isSuperAdmin = currentUser?.role === 'super_admin';
@@ -702,8 +725,8 @@ export default function AdminDashboard({
                                   <span className="admin-activity-desc">{describeActivity(log)}</span>
                                   <span className="admin-activity-actor">
                                     by <strong>{log.actor_email || 'system'}</strong>
-                                    <span className={`role-pill role-pill--${log.actor_role}`}>
-                                      {log.actor_role.replace('_', ' ')}
+                                    <span className={`role-pill role-pill--${log.actor_role || 'user'}`}>
+                                      {(log.actor_role || 'user').replace('_', ' ')}
                                     </span>
                                   </span>
                                 </div>
@@ -790,7 +813,7 @@ export default function AdminDashboard({
                           disabled={creating}
                         >
                           <option value="user">User</option>
-                          <option value="admin">Admin</option>
+                          {isSuperAdmin && <option value="admin">Admin</option>}
                           {isSuperAdmin && <option value="super_admin">Super Admin</option>}
                         </select>
                       </div>
@@ -896,10 +919,9 @@ export default function AdminDashboard({
                         <tbody>
                           {filteredUsers.map((u) => {
                             const isSelf = u.id === currentUser?.id;
-                            const canChangeRole =
-                              !isSelf && (isSuperAdmin || u.role !== 'super_admin');
+                            const canChangeRole = isSuperAdmin && !isSelf;
+                            const canResetPwd = !isSelf && (isSuperAdmin || u.role === 'user');
                             const canDelete = !isSelf && (isSuperAdmin || u.role === 'user');
-                            const canResetPwd = isSuperAdmin || u.role !== 'super_admin';
 
                             return (
                               <tr key={u.id}>
@@ -1127,8 +1149,8 @@ export default function AdminDashboard({
                               <span className="admin-activity-desc">{describeActivity(log)}</span>
                               <span className="admin-activity-actor">
                                 by <strong>{log.actor_email || 'system'}</strong>
-                                <span className={`role-pill role-pill--${log.actor_role}`}>
-                                  {log.actor_role.replace('_', ' ')}
+                                <span className={`role-pill role-pill--${log.actor_role || 'user'}`}>
+                                  {(log.actor_role || 'user').replace('_', ' ')}
                                 </span>
                               </span>
                             </div>

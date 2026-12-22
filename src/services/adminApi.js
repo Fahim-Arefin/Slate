@@ -23,7 +23,14 @@ async function invokeAdmin(body) {
   const client = requireClient();
   const { data, error } = await client.functions.invoke('admin-api', { body });
   if (error) {
-    throw new Error(error.message || 'Admin request failed.');
+    let errMsg = error.message || 'Admin request failed.';
+    try {
+      const errBody = await error.context?.json?.();
+      if (errBody?.error) errMsg = errBody.error;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(errMsg);
   }
   if (data?.error) {
     throw new Error(data.error);

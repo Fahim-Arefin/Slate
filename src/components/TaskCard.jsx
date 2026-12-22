@@ -1,12 +1,17 @@
 import {
   AlertCircle,
+  Ban,
   Calendar,
   Check,
   CheckCircle2,
+  CheckSquare,
   Clock,
   FileText,
+  Image as ImageIcon,
+  Link2,
   MessageSquare,
   Pencil,
+  Repeat,
   Trash2,
   User,
 } from 'lucide-react';
@@ -18,6 +23,13 @@ const PRIORITY_LABELS = {
   low: 'Low',
 };
 
+const RECURRENCE_LABELS = {
+  daily: 'Repeats daily',
+  weekdays: 'Repeats weekdays',
+  weekly: 'Repeats weekly',
+  monthly: 'Repeats monthly',
+};
+
 const STATUS_OPTIONS = [
   { value: 'todo', label: 'To Do' },
   { value: 'in_progress', label: 'In Progress' },
@@ -26,14 +38,13 @@ const STATUS_OPTIONS = [
 
 export default function TaskCard({
   task,
+  subtasks = [],
   currentUserId,
   todayISO,
   isDragging,
   dropPosition = null,
   onDragStart,
   onDragEnd,
-  onDragOverCard,
-  onDropOnCard,
   onEdit,
   onDelete,
   onStatusChange,
@@ -44,6 +55,14 @@ export default function TaskCard({
   const hasNotes = Boolean(task.notes && task.notes.trim());
   const hasCollabNote = Boolean(task.collaboratorNote && task.collaboratorNote.trim());
   const isDone = task.status === 'done';
+  const isBlocked = Boolean(task.isBlocked && !isDone);
+  const tags = Array.isArray(task.tags) ? task.tags : [];
+  const visibleTags = tags.slice(0, 3);
+  const extraTagCount = Math.max(0, tags.length - visibleTags.length);
+  const completedSubtasks = subtasks.filter((s) => s.isCompleted).length;
+  const imageCount = Array.isArray(task.images) ? task.images.length : 0;
+  const linkCount = Array.isArray(task.links) ? task.links.length : 0;
+  const recurrenceLabel = RECURRENCE_LABELS[task.recurrenceRule] || '';
   const startLabel = formatShortDate(task.startDate, todayISO);
   const endLabel = formatShortDate(task.endDate, todayISO);
 
@@ -56,8 +75,9 @@ export default function TaskCard({
     dateDisplay = `Starts ${startLabel}`;
   }
 
-  const cardStateClass =
-    deadlineState === 'overdue'
+  const cardStateClass = isBlocked
+    ? 'card--blocked'
+    : deadlineState === 'overdue'
       ? 'card--overdue'
       : deadlineState === 'due_today'
         ? 'card--due-today'
@@ -102,6 +122,16 @@ export default function TaskCard({
             <span className={`badge badge-priority badge-priority--${task.priority}`}>
               <span className="priority-dot" aria-hidden="true" />
               {PRIORITY_LABELS[task.priority] ?? 'Medium'}
+            </span>
+          )}
+
+          {isBlocked && (
+            <span
+              className="badge v2-badge-blocked"
+              title={task.blockedReason ? `Blocked: ${task.blockedReason}` : 'Task is blocked'}
+            >
+              <Ban size={11} aria-hidden="true" />
+              Blocked
             </span>
           )}
 
@@ -169,6 +199,21 @@ export default function TaskCard({
 
       <h3 className="task-title">{task.title}</h3>
 
+      {visibleTags.length > 0 && (
+        <div className="v2-card-tags" aria-label="Task tags">
+          {visibleTags.map((tag) => (
+            <span key={tag} className="v2-tag-pill">
+              #{tag}
+            </span>
+          ))}
+          {extraTagCount > 0 && (
+            <span className="v2-tag-pill v2-tag-pill--more" title={tags.slice(3).map((t) => `#${t}`).join(', ')}>
+              +{extraTagCount}
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="task-meta-row">
         <div className="task-date-wrap">
           {dateDisplay ? (
@@ -186,6 +231,52 @@ export default function TaskCard({
             </span>
           ) : (
             <span className="task-dates is-muted">No dates</span>
+          )}
+
+          {subtasks.length > 0 && (
+            <span
+              className={`v2-checklist-pill${
+                completedSubtasks === subtasks.length ? ' is-complete' : ''
+              }`}
+              title={`${completedSubtasks} of ${subtasks.length} subtasks completed`}
+            >
+              <CheckSquare size={11} aria-hidden="true" />
+              <span>
+                {completedSubtasks}/{subtasks.length}
+              </span>
+            </span>
+          )}
+
+          {imageCount > 0 && (
+            <span
+              className="note-indicator v2-meta-chip"
+              title={`${imageCount} ${imageCount === 1 ? 'image' : 'images'} attached`}
+              aria-label={`${imageCount} attached images`}
+            >
+              <ImageIcon size={12} aria-hidden="true" />
+              <span>{imageCount}</span>
+            </span>
+          )}
+
+          {linkCount > 0 && (
+            <span
+              className="note-indicator v2-meta-chip"
+              title={`${linkCount} reference ${linkCount === 1 ? 'link' : 'links'}`}
+              aria-label={`${linkCount} reference links`}
+            >
+              <Link2 size={12} aria-hidden="true" />
+              <span>{linkCount}</span>
+            </span>
+          )}
+
+          {recurrenceLabel && (
+            <span
+              className="note-indicator v2-meta-chip"
+              title={recurrenceLabel}
+              aria-label={recurrenceLabel}
+            >
+              <Repeat size={12} aria-hidden="true" />
+            </span>
           )}
 
           {hasNotes && (

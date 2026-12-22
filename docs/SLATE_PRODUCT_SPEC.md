@@ -4,7 +4,7 @@
 **Admin Console:** [https://slate-pi-five.vercel.app/admin](https://slate-pi-five.vercel.app/admin)
 **Architecture:** React 19 + Vite (Vercel) · PostgreSQL + Auth + Realtime + Edge Functions (Supabase) · Transactional Email (Brevo)
 **Operating Cost:** $0/month Free-Tier Architecture
-**Last Updated:** December 21, 2026
+**Last Updated:** December 22, 2026
 
 ---
 
@@ -26,12 +26,13 @@ Slate enforces a **4-tier permission model** at both the **UI layer** and the **
 | Create, edit, delete, and Clear All tasks | Allowed | Blocked (hidden + DB enforced) | Allowed | Allowed |
 | Move task status (To Do, In Progress, Done) | Allowed | Allowed | Allowed | Allowed |
 | Drag-and-drop reorder within and across columns | Allowed | Allowed | Allowed | Allowed |
-| Edit title, instructions, dates, priority, assignee | Allowed | Read-only (locked by owner) | Allowed | Allowed |
-| Edit Collaborator Note | Read-only (views teammate note) | Allowed (editable) | Read-only on own | Read-only on own |
-| Manage personal Collaborators directory | Allowed | Not applicable | Allowed | Allowed |
+| Edit title, instructions, dates, priority, assignee, tags, links, images, recurrence | Allowed | Read-only (locked by owner) | Allowed | Allowed |
+| Edit Collaborator Note, Blocked Flag & Threaded Comments | Allowed (views collab note; can comment & flag blocked) | Allowed (editable) | Allowed | Allowed |
+| Checklists / Subtasks | Full add, edit, toggle, delete | Toggle completion only (DB enforced) | Full on own | Full on own |
+| Manage personal Collaborators directory (removal auto-unassigns tasks) | Allowed | Not applicable | Allowed | Allowed |
 | Access `/admin` Console | Denied ("Admin access denied") | Denied | Allowed | Allowed |
-| Create users, reset regular user passwords, view analytics and audit logs | Not allowed | Not allowed | Allowed | Allowed |
-| Promote/demote Admins & Super Admins, delete Admin accounts | Not allowed | Not allowed | Not allowed | Exclusive |
+| Create regular users, reset regular user passwords, view analytics and audit logs | Not allowed | Not allowed | Allowed | Allowed |
+| Create/promote/demote Admins & Super Admins, reset Admin passwords, delete Admin accounts | Not allowed | Not allowed | Not allowed | Exclusive |
 
 ### Role Descriptions
 
@@ -50,14 +51,18 @@ Slate enforces a **4-tier permission model** at both the **UI layer** and the **
 - **Multi-Boss Owner Filter:** When two or more people assign tasks to you, a dropdown automatically appears inside Collaborations so you can filter by which owner/boss assigned you.
 - **Project Context Banner:** Clearly identifies whether you are viewing `My Project` or a `Collaboration` project owned by someone else, automatically hiding owner-only buttons (`New Task`, `Quick-Add`, `Clear All`) on shared projects.
 
-### 3.2 Kanban Board & Fast Task Capture
-- **3-Column Workflow:** `To Do`, `In Progress`, and `Done` with live per-column counts.
-- **Inline Quick-Add:** Type directly at the top of `To Do` and press Enter to capture a task in 2 seconds.
-- **Click-Anywhere Card Editing:** Click any card body to open the detail modal; use one-click due-date preset chips (`Today`, `Tomorrow`, `Next Week`, `Clear`) and a `Project` selector to move tasks across your own projects.
-- **Smooth Drag-and-Drop Reordering (Within & Across Columns):** Optimistic UI updates with zero snap-back lag, visual blue drop-insertion bars above/below cards, and persistent fractional `position` ordering in PostgreSQL.
-- **Flexible Sorting:** Supports `Manual (Custom Order)` (auto-activated when dragging to reorder), `Smart (Urgency)`, `Due Date`, `Priority`, and `Title (A-Z)`.
-- **Polished "Done" Card State:** Completed cards feature an emerald left border, `Completed` pill badge, solid green one-click check toggle (desktop & mobile friendly), and clean legible typography.
-- **Safe Destructive Actions:** Custom dark/light confirmation modals for Project Delete, Task Delete, Clear All Done, and Collaborator Delete—paired with stacked Undo toast notifications.
+### 3.2 Views, Kanban Board & Small-Team Productivity
+- **Board / List / Calendar View Switcher:** Switch any project seamlessly between 3-column **Board** (`To Do`, `In Progress`, `Done`), compact scannable **List** table, and monthly **Calendar** grid plotting `start_date`/`end_date` deadlines.
+- **Unified "My Focus / Today" Cockpit:** Sidebar workspace view aggregating every Overdue, Due/Starting Today, In Progress, and Blocked task across **all My Projects + Collaborations** in one morning agenda (preserving Option B read-only rules on shared tasks).
+- **Delegated / Team Workload View:** Gives any project owner a cross-project breakdown of all tasks assigned to teammates, grouped by collaborator with open, in-progress, overdue, blocked, and done counts.
+- **Checklists / Subtasks:** Add checkable subtasks inside any task with live `3/5` progress pills on cards; collaborators can check/uncheck steps while checklist text and deletion stay locked to the owner at the database layer.
+- **Threaded Task Comments:** Append-only, Realtime-synced discussion thread (`<= 2,000` chars) inside every task modal for owner and assignee, replacing single-slot back-and-forth.
+- **Optimized Task Image Uploads & Reference Links:** Attach up to **3 auto-compressed WebP images** (max 1280px, paste `Ctrl+V` / drag-and-drop / file picker, click-to-zoom lightbox) stored in a **private RLS-protected Supabase Storage bucket** (`task-attachments`, auto-cleaned when tasks are deleted) plus up to **5 structured web links** (Figma, Docs, GitHub, Loom).
+- **Color-Coded Labels & One-Click Blocked Flag:** Add up to 8 color-coded tags per task, and let either the owner or collaborator flag a task as **Blocked** with a short reason (`<= 300` chars) that surfaces on the card and pings the other party in-app.
+- **Recurring Tasks:** Set `Daily`, `Weekdays`, `Weekly`, or `Monthly` recurrence; completing a recurring task automatically spawns the next occurrence in `To Do` with shifted dates and duplicate-spawn protection.
+- **Command Palette (`Cmd/Ctrl+K`) & Reusable Task Templates:** Jump to any project, view, task, or template in 2 keystrokes, and save up to 10 reusable task templates (pre-filled title, notes, priority, tags, and checklist).
+- **Inline Quick-Add & Smooth Drag-and-Drop:** Capture tasks in 2 seconds, reorder within and across columns with zero-flicker optimistic updates (safe even when filters/search are active), and switch between `Manual`, `Smart`, `Due Date`, `Priority`, and `Title` sorting.
+- **Safe Destructive Actions:** Custom confirmation modals for Project Delete, Task Delete, Clear All Done, and Collaborator Delete (which automatically unassigns that collaborator's tasks and revokes access)—paired with stacked Undo toast notifications.
 
 ### 3.3 Search, Filters & Adaptive Layout
 - **Resizable Left Sidebar:** Grab and drag the right edge of the sidebar on desktop to resize both the sidebar and the main Kanban board together as a unified grid (persisted in `localStorage`; double-click to reset). Overview stat cards fluidly reflow via CSS container queries.
@@ -74,10 +79,12 @@ Slate enforces a **4-tier permission model** at both the **UI layer** and the **
 - **Supabase Realtime:** Changes to tasks and projects propagate live across open tabs and teammates' browsers without manual refresh.
 - **Tab-Resume Refresh:** Returning to a backgrounded tab automatically performs a silent refresh to catch any missed events.
 
-### 4.2 High-Signal Email Triggers (Brevo)
-1. **Task Assigned (Instant Email to Collaborator):** Sent when an owner assigns a task to a teammate. Includes a **`Send email notification`** checkbox (on by default) so owners can opt out during bulk creation, a 60-second anti-spam cooldown, `[Project Name]` badge, and a direct `?task=<id>` deep link that switches to the right project and opens the task upon sign-in.
-2. **Task Completed (Instant Email to Boss):** Automatically notifies the task owner when a collaborator marks an assigned task `Done`, including the `[Project Name]` badge, the teammate's `Collaborator Note`, and a direct review link (with a 5-minute cooldown).
-3. **Daily Morning Digest (Scheduled Cron):** Sends one consolidated digest per user covering `Overdue — Not Started`, `Overdue — Still In Progress`, `Starting Today`, and—for task owners—an **`Overdue on Your Team`** section highlighting overdue tasks assigned to teammates. Respects each user's independent Bell mute toggle and auto-detected local IANA timezone.
+### 4.2 In-App Notification Bell & High-Signal Email Triggers (Brevo)
+- **In-App Notification Bell (0 Brevo Quota):** Real-time header bell with unread badge for **Task Assigned**, **Task Completed**, **New Comments**, and **Task Blocked** events—populated by Postgres triggers and auto-pruned after 30 days. Comments and Blocked flags stay in-app only to protect Brevo's free quota.
+- **Brevo Quota & Anti-Abuse Protections:** Atomic Postgres cooldown claims before sending, **20 emails/day per-user cap**, and a **250 emails/day global cap** reserving 50 Brevo credits/day for Auth emails and Daily Digests.
+1. **Task Assigned (Instant Email to Collaborator):** Sent when an owner assigns a task to a teammate. Includes a **`Send email notification`** checkbox (on by default), atomic 60-second cooldown, `[Project Name]` badge, and direct `?task=<id>` deep link.
+2. **Task Completed (Instant Email to Boss):** Automatically notifies the task owner when a collaborator marks an assigned task `Done`, including the `[Project Name]` badge, `Collaborator Note`, and direct review link (atomic 5-minute cooldown).
+3. **Daily Morning Digest (Scheduled Cron):** Sends one consolidated digest per user covering `Overdue — Not Started`, `Overdue — Still In Progress`, `Starting Today`, and—for task owners—an **`Overdue on Your Team`** section. Respects each user's independent Bell mute toggle, local IANA timezone, and retry-safe per-recipient tracking.
 
 ---
 
@@ -105,5 +112,6 @@ Accessible exclusively to **Admin** and **Super Admin** accounts via the `/admin
 
 ## 7. Changelog
 
+- **v2.0 (Dec 22, 2026):** Full Security/Reliability Hardening (all P0/P1/P2 audit fixes: strict Admin-vs-Super-Admin enforcement, atomic Brevo cooldowns & 20/day per-user + 250/day global quota caps, CORS origin allowlist, advisory-locked max-3 projects, collaborator removal auto-unassign, filtered DnD reorder fix, Realtime duplicate-project fix, mobile header/drawer/touch fixes, lazy-loaded `/admin`) + All 9 Small-Team V2 Features (**My Focus/Today**, **Delegated Workload**, **Board/List/Calendar Views**, **Checklists/Subtasks**, **Threaded Comments**, **In-App Notification Bell**, **Optimized Private WebP Task Image Uploads + Reference Links**, **Color-Coded Labels + Blocked Flag**, **Recurring Tasks**, and **Command Palette `Cmd/Ctrl+K` + Task Templates**).
 - **v1.1 (Dec 21, 2026):** Added live **Brevo Daily Email Quota Monitor & Delivery Logs** (`Emails` tab + Dashboard KPI card) in `/admin`, backed by `email_logs` table, Edge Function delivery logging, and live Brevo Account API credit lookup. Fixed drag-and-drop drop-release flicker via optimistic `flushSync` + Realtime echo suppression.
 - **v1.0 (Dec 21, 2026):** Initial living specification covering Projects (max 3), separate Collaborations panel, Option B Collaborator Permissions, Smooth DnD Reordering & Manual Sort, Resizable Sidebar + Mobile Drawer, Boss & Daily Digest Email Triggers, Password Eye Toggles, and the 2-column `/admin` Super Admin Dashboard.

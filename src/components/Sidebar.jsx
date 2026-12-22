@@ -4,12 +4,15 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  FileStack,
   Folder,
   FolderPlus,
   Layers,
   Pencil,
   RotateCcw,
+  Target,
   Trash2,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -34,6 +37,12 @@ export default function Sidebar({
   onResetSidebarWidth,
   mobileOpen = false,
   onCloseMobile,
+  workspaceMode = 'project',
+  onSelectWorkspaceMode,
+  focusCount = 0,
+  delegatedCount = 0,
+  templateCount = 0,
+  onOpenTemplates,
   ownedProjects = [],
   collabProjects = [],
   activeProjectId = null,
@@ -77,10 +86,14 @@ export default function Sidebar({
     new Set(collabProjects.map((p) => p.ownerEmail).filter(Boolean)),
   ).sort((a, b) => a.localeCompare(b));
 
+  const effectiveOwnerFilter = distinctCollabOwners.includes(collabOwnerFilter)
+    ? collabOwnerFilter
+    : 'all';
+
   const visibleCollabProjects =
-    collabOwnerFilter === 'all'
+    effectiveOwnerFilter === 'all'
       ? collabProjects
-      : collabProjects.filter((p) => p.ownerEmail === collabOwnerFilter);
+      : collabProjects.filter((p) => p.ownerEmail === effectiveOwnerFilter);
 
   const handleCreateSubmit = async (event) => {
     event.preventDefault();
@@ -148,6 +161,60 @@ export default function Sidebar({
           </button>
         </div>
 
+        {/* Workspace Switcher: My Focus, Delegated, Templates */}
+        <section className="sidebar-section v2-sidebar-workspace" aria-label="Workspace views">
+          <nav className="filter-list" aria-label="Global workspace views">
+            <button
+              type="button"
+              className={`filter-item v2-workspace-item${workspaceMode === 'focus' ? ' is-active' : ''}`}
+              aria-current={workspaceMode === 'focus' ? 'page' : undefined}
+              onClick={() => {
+                onSelectWorkspaceMode?.('focus');
+                onCloseMobile?.();
+              }}
+            >
+              <span className="filter-item-left">
+                <Target size={15} aria-hidden="true" />
+                <span>My Focus</span>
+              </span>
+              {focusCount > 0 && <span className="filter-count">{focusCount}</span>}
+            </button>
+
+            <button
+              type="button"
+              className={`filter-item v2-workspace-item${workspaceMode === 'delegated' ? ' is-active' : ''}`}
+              aria-current={workspaceMode === 'delegated' ? 'page' : undefined}
+              onClick={() => {
+                onSelectWorkspaceMode?.('delegated');
+                onCloseMobile?.();
+              }}
+            >
+              <span className="filter-item-left">
+                <UserCheck size={15} aria-hidden="true" />
+                <span>Delegated</span>
+              </span>
+              {delegatedCount > 0 && <span className="filter-count">{delegatedCount}</span>}
+            </button>
+
+            {onOpenTemplates && (
+              <button
+                type="button"
+                className="filter-item v2-workspace-item"
+                onClick={() => {
+                  onOpenTemplates();
+                  onCloseMobile?.();
+                }}
+              >
+                <span className="filter-item-left">
+                  <FileStack size={15} aria-hidden="true" />
+                  <span>Templates</span>
+                </span>
+                {templateCount > 0 && <span className="filter-count">{templateCount}</span>}
+              </button>
+            )}
+          </nav>
+        </section>
+
         {/* Panel 1: My Projects (max 3) */}
         <section className="sidebar-section" aria-label="My projects">
           <div className="sidebar-section-header">
@@ -159,7 +226,7 @@ export default function Sidebar({
 
           <nav className="project-list" aria-label="Your own projects">
             {ownedProjects.map((project) => {
-              const isActive = activeProjectId === project.id;
+              const isActive = workspaceMode === 'project' && activeProjectId === project.id;
               const openCount = projectOpenCounts[project.id] || 0;
 
               if (renamingId === project.id) {
@@ -174,6 +241,13 @@ export default function Sidebar({
                       className="project-inline-input"
                       value={renameValue}
                       onChange={(e) => setRenameValue(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setRenamingId(null);
+                          setRenameValue('');
+                        }
+                      }}
                       maxLength={60}
                       autoFocus
                       aria-label="Rename project"
@@ -252,6 +326,13 @@ export default function Sidebar({
                 className="project-inline-input"
                 value={newProjectName}
                 onChange={(e) => setNewProjectName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    setIsCreating(false);
+                    setNewProjectName('');
+                  }
+                }}
                 placeholder="Project name…"
                 maxLength={60}
                 autoFocus
@@ -316,7 +397,7 @@ export default function Sidebar({
             <select
               className="sidebar-select collab-owner-select"
               aria-label="Filter collaborations by owner"
-              value={collabOwnerFilter}
+              value={effectiveOwnerFilter}
               onChange={(e) => setCollabOwnerFilter(e.target.value)}
             >
               <option value="all">All Collaborators ({distinctCollabOwners.length})</option>
@@ -335,7 +416,7 @@ export default function Sidebar({
           ) : (
             <nav className="project-list" aria-label="Projects you collaborate on">
               {visibleCollabProjects.map((project) => {
-                const isActive = activeProjectId === project.id;
+                const isActive = workspaceMode === 'project' && activeProjectId === project.id;
                 const openCount = projectOpenCounts[project.id] || 0;
                 return (
                   <button
@@ -497,6 +578,10 @@ export default function Sidebar({
             <li className="shortcut-item">
               <kbd className="shortcut-kbd">/</kbd>
               <span className="shortcut-label">Search</span>
+            </li>
+            <li className="shortcut-item">
+              <kbd className="shortcut-kbd">⌘K</kbd>
+              <span className="shortcut-label">Command palette</span>
             </li>
             <li className="shortcut-item">
               <kbd className="shortcut-kbd">Esc</kbd>

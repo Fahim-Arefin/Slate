@@ -3,7 +3,24 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const DEFAULT_TIMEZONE = "Asia/Dhaka";
 const APP_URL = (Deno.env.get("SLATE_APP_URL") || "https://slate-pi-five.vercel.app").replace(/\/+$/, "");
+const ALLOWED_ORIGINS = new Set([
+  APP_URL,
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+]);
 const TASK_PAGE_SIZE = 1000;
+const GLOBAL_DAILY_CAP = 280;
+
+function getCorsHeaders(req: Request): Record<string, string> {
+  const origin = (req.headers.get("origin") || "").replace(/\/+$/, "");
+  const allowOrigin = ALLOWED_ORIGINS.has(origin) ? origin : APP_URL;
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Headers": "x-cron-secret, authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    Vary: "Origin",
+  };
+}
 
 interface TaskRow {
   id: string;
@@ -249,28 +266,30 @@ function buildDigestEmail(
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method !== "POST") {
-    return new Response(JSON.stringify({ error: "Method not allowed" }), {
-      status: 405,
-      headers: { "Content-Type": "application/json" },
+  const corsHeaders = getCorsHeaders(req);
+  const jsonResponse = (payload: unknown, status = 200) =>
+    new Response(JSON.stringify(payload), {
+      status,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
+
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405);
   }
 
   const cronSecret = Deno.env.get("CRON_SECRET")?.trim();
   const providedSecret = req.headers.get("x-cron-secret")?.trim() ?? "";
 
   if (!cronSecret) {
-    return new Response(JSON.stringify({ error: "CRON_SECRET is not configured" }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: "CRON_SECRET is not configured" }, 500);
   }
 
   if (!providedSecret || !timingSafeEqual(providedSecret, cronSecret)) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), {
-      status: 401,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: "Unauthorized" }, 401);
   }
 
   const resendApiKey = Deno.env.get("RESEND_API_KEY")?.trim();
@@ -284,12 +303,12 @@ Deno.serve(async (req: Request) => {
   const useBrevo = !useResend && Boolean(brevoApiKey && brevoSenderEmail);
 
   if (!useResend && !useBrevo) {
-    return new Response(
-      JSON.stringify({
+    return jsonResponse(
+      {
         error:
           "No email provider configured. Set RESEND_API_KEY or (BREVO_API_KEY + BREVO_SENDER_EMAIL) in Edge Function Secrets.",
-      }),
-      { status: 500, headers: { "Content-Type": "application/json" } },
+      },
+      500,
     );
   }
 
@@ -297,10 +316,7 @@ Deno.serve(async (req: Request) => {
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
   if (!supabaseUrl || !serviceRoleKey) {
-    return new Response(JSON.stringify({ error: "Missing Supabase service credentials" }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: "Missing Supabase service credentials" }, 500);
   }
 
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
@@ -319,10 +335,7 @@ Deno.serve(async (req: Request) => {
       .range(offset, offset + TASK_PAGE_SIZE - 1);
 
     if (error) {
-      return new Response(JSON.stringify({ error: error.message }), {
-        status: 500,
-        headers: { "Content-Type": "application/json" },
-      });
+      return jsonResponse({ error: error.message }, 500);
     }
     if (!data || data.length === 0) break;
     tasks.push(...(data as TaskRow[]));
@@ -341,10 +354,7 @@ Deno.serve(async (req: Request) => {
   }
 
   if (prefsError) {
-    return new Response(JSON.stringify({ error: prefsError.message }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: prefsError.message }, 500);
   }
 
   const prefsByUserId = new Map<string, UserPrefRow>();
@@ -400,6 +410,9 @@ Deno.serve(async (req: Request) => {
     return entry;
   }
 
+  const overdueIntendedCount = new Map<string, number>();
+  const overdueTargetStatus = new Map<string, "todo" | "in_progress">();
+
   for (const task of tasks) {
     const ownerEmail = emailByUserId.get(task.user_id) || null;
     const ownerPref = prefsByUserId.get(task.user_id);
@@ -409,8 +422,12 @@ Deno.serve(async (req: Request) => {
     // Primary recipient: collaborator if assigned, otherwise task owner
     const primaryEmail = collaboratorEmail || ownerEmail;
     if (primaryEmail) {
-      const primaryUserId = userIdByEmail.get(primaryEmail) || task.assignee_id || task.user_id;
-      const primaryPref = prefsByUserId.get(primaryUserId);
+      // Only check prefsByUserId when the recipient actually has an auth.users account;
+      // never fall back to task.user_id for an unregistered collaborator.
+      const primaryUserId = isAssignedToOther
+        ? userIdByEmail.get(primaryEmail) || null
+        : task.user_id;
+      const primaryPref = primaryUserId ? prefsByUserId.get(primaryUserId) : undefined;
       const primaryEnabled = primaryPref ? primaryPref.email_enabled !== false : true;
 
       if (primaryEnabled) {
@@ -422,12 +439,16 @@ Deno.serve(async (req: Request) => {
 
         if (isOverdue && task.status === "todo" && task.overdue_notified_status !== "todo") {
           entry.buckets.overdueNotStarted.push(task);
+          overdueIntendedCount.set(task.id, (overdueIntendedCount.get(task.id) || 0) + 1);
+          overdueTargetStatus.set(task.id, "todo");
         } else if (
           isOverdue &&
           task.status === "in_progress" &&
           task.overdue_notified_status !== "in_progress"
         ) {
           entry.buckets.overdueInProgress.push(task);
+          overdueIntendedCount.set(task.id, (overdueIntendedCount.get(task.id) || 0) + 1);
+          overdueTargetStatus.set(task.id, "in_progress");
         }
 
         if (
@@ -456,10 +477,28 @@ Deno.serve(async (req: Request) => {
 
         if (needsBossNotice) {
           bossEntry.buckets.teamOverdue.push(task);
+          overdueIntendedCount.set(task.id, (overdueIntendedCount.get(task.id) || 0) + 1);
+          if (task.status === "todo" || task.status === "in_progress") {
+            overdueTargetStatus.set(task.id, task.status);
+          }
         }
       }
     }
   }
+
+  // Global daily cap guard (stop at 280 sent today, reserving 20/day for Auth emails)
+  const todayStartUTC = `${nowISO.slice(0, 10)}T00:00:00.000Z`;
+  const { count: sentTodayCount, error: sentCountErr } = await supabase
+    .from("email_logs")
+    .select("id", { count: "exact", head: true })
+    .eq("status", "sent")
+    .gte("created_at", todayStartUTC);
+
+  if (sentCountErr) {
+    console.error("Failed to check daily email_logs count:", sentCountErr.message);
+  }
+  let totalSentToday = sentTodayCount ?? 0;
+  let quotaCapReached = false;
 
   let usersNotified = 0;
   let tasksFlagged = 0;
@@ -467,8 +506,7 @@ Deno.serve(async (req: Request) => {
   const errors: string[] = [];
 
   const notifiedStartIds = new Set<string>();
-  const notifiedOverdueTodoIds = new Set<string>();
-  const notifiedOverdueProgressIds = new Set<string>();
+  const overdueSucceededCount = new Map<string, number>();
 
   for (const { recipientEmail, todayISO, buckets } of recipientBuckets.values()) {
     const totalForUser =
@@ -478,6 +516,12 @@ Deno.serve(async (req: Request) => {
       buckets.teamOverdue.length;
 
     if (totalForUser === 0) {
+      skipped += 1;
+      continue;
+    }
+
+    if (totalSentToday >= GLOBAL_DAILY_CAP) {
+      quotaCapReached = true;
       skipped += 1;
       continue;
     }
@@ -547,15 +591,30 @@ Deno.serve(async (req: Request) => {
       status: "sent",
     });
 
+    totalSentToday += 1;
     usersNotified += 1;
     tasksFlagged += totalForUser;
 
     for (const t of buckets.startingToday) notifiedStartIds.add(t.id);
-    for (const t of buckets.overdueNotStarted) notifiedOverdueTodoIds.add(t.id);
-    for (const t of buckets.overdueInProgress) notifiedOverdueProgressIds.add(t.id);
+    for (const t of buckets.overdueNotStarted) {
+      overdueSucceededCount.set(t.id, (overdueSucceededCount.get(t.id) || 0) + 1);
+    }
+    for (const t of buckets.overdueInProgress) {
+      overdueSucceededCount.set(t.id, (overdueSucceededCount.get(t.id) || 0) + 1);
+    }
     for (const t of buckets.teamOverdue) {
-      if (t.status === "todo") notifiedOverdueTodoIds.add(t.id);
-      else if (t.status === "in_progress") notifiedOverdueProgressIds.add(t.id);
+      overdueSucceededCount.set(t.id, (overdueSucceededCount.get(t.id) || 0) + 1);
+    }
+  }
+
+  // Only stamp overdue_notified_status when ALL intended recipients succeeded
+  const notifiedOverdueTodoIds = new Set<string>();
+  const notifiedOverdueProgressIds = new Set<string>();
+  for (const [taskId, intended] of overdueIntendedCount.entries()) {
+    if ((overdueSucceededCount.get(taskId) || 0) >= intended) {
+      const targetStatus = overdueTargetStatus.get(taskId);
+      if (targetStatus === "todo") notifiedOverdueTodoIds.add(taskId);
+      else if (targetStatus === "in_progress") notifiedOverdueProgressIds.add(taskId);
     }
   }
 
@@ -581,18 +640,31 @@ Deno.serve(async (req: Request) => {
     if (error) errors.push(`Failed to update overdue_notified_at (in_progress): ${error.message}`);
   }
 
-  return new Response(
-    JSON.stringify({
+  // Prune read notifications older than 30 days (wrapped in try/catch so it never fails the cron)
+  try {
+    const thirtyDaysAgoIso = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const { error: pruneErr } = await supabase
+      .from("notifications")
+      .delete()
+      .not("read_at", "is", null)
+      .lt("created_at", thirtyDaysAgoIso);
+    if (pruneErr) {
+      console.error("Failed to prune old read notifications:", pruneErr.message);
+    }
+  } catch (pruneEx) {
+    console.error("Exception pruning old read notifications:", pruneEx);
+  }
+
+  return jsonResponse(
+    {
       ok: errors.length === 0,
       provider: useResend ? "resend" : "brevo",
       usersNotified,
       tasksFlagged,
       skipped,
+      quotaCapReached,
       errors,
-    }),
-    {
-      status: errors.length === 0 ? 200 : 502,
-      headers: { "Content-Type": "application/json" },
     },
+    errors.length === 0 ? 200 : 502,
   );
 });

@@ -325,7 +325,7 @@
 
 .admin-kpi-card--clickable:hover {
   border-color: var(--accent);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg);
   transform: translateY(-1px);
 }
 
@@ -982,7 +982,7 @@
   white-space: nowrap;
 }
 
-@media (max-width: 980px) {
+@media (max-width: 960px) {
   .admin-email-quota-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1001,6 +1001,7 @@
     top: 0;
     left: 0;
     bottom: 0;
+    height: 100dvh;
     z-index: 50;
     width: min(280px, 84vw);
     box-shadow: var(--shadow-lg);
