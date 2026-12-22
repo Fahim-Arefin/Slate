@@ -896,6 +896,9 @@ dialog::backdrop {
 }
 
 .field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--text-secondary);
@@ -3625,7 +3628,7 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 
 /* 10. Task Templates Modal */
 .v2-templates-dialog {
-  width: min(580px, calc(100vw - 1.5rem));
+  width: min(680px, calc(100vw - 2rem));
 }
 
 .v2-templates-header-title {
@@ -3771,32 +3774,99 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   font-size: 0.78rem;
 }
 
-/* 11. TaskModal V2 Sections (Checklist, Comments, Images, Links, Blocked, Tags) */
+/* 11. TaskModal V2 — Wide 2-Column Desktop Layout (Zero-Scroll Ergonomics) */
 .task-modal {
-  max-height: calc(100dvh - 2rem);
+  max-height: calc(100dvh - 1.5rem);
+}
+
+.task-modal.v2-task-modal {
+  width: min(1080px, calc(100vw - 2.5rem));
 }
 
 .task-modal .modal-form {
-  max-height: calc(100dvh - 2rem);
+  max-height: calc(100dvh - 1.5rem);
 }
 
 .task-modal .modal-body {
   overflow-y: auto;
 }
 
+.v2-task-modal .modal-header {
+  padding: 0.8rem 1.25rem;
+}
+
+.v2-task-modal .modal-footer {
+  padding: 0.75rem 1.25rem;
+}
+
+.v2-task-modal .v2-modal-body {
+  padding: 1rem 1.25rem;
+  gap: 0.85rem;
+}
+
+.v2-modal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.28fr) minmax(320px, 0.85fr);
+  gap: 1.2rem;
+  align-items: start;
+}
+
+.v2-modal-col-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.v2-modal-col-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.72rem;
+  min-width: 0;
+  padding: 0.85rem 0.95rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-column) 52%, var(--surface-card));
+}
+
 .v2-modal-section {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  padding-top: 0.85rem;
+  gap: 0.45rem;
+  padding-top: 0.65rem;
   border-top: 1px solid var(--border);
 }
 
+.v2-section-header,
 .v2-modal-section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+}
+
+.v2-inline-add {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.v2-inline-add .field-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.v2-inline-add .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.v2-readonly-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
 }
 
 .v2-modal-section-title {
@@ -3909,30 +3979,54 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 }
 
 /* Checklist / Subtasks */
+.v2-subtask-list,
 .v2-checklist {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0.3rem;
+  max-height: 150px;
+  overflow-y: auto;
 }
 
+.v2-subtask-item,
 .v2-checklist-item {
   display: flex;
   align-items: center;
-  gap: 0.55rem;
-  padding: 0.42rem 0.55rem;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.34rem 0.55rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-input);
 }
 
+.v2-subtask-item.is-done,
 .v2-checklist-item.is-done {
   background: color-mix(in srgb, var(--surface-input) 92%, var(--done-dot) 8%);
   border-color: color-mix(in srgb, var(--done-dot) 30%, var(--border));
 }
 
+.v2-subtask-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.83rem;
+  color: var(--text);
+  word-break: break-word;
+  cursor: pointer;
+}
+
+.v2-subtask-item.is-done .v2-subtask-label span {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.v2-subtask-label input[type="checkbox"],
 .v2-checklist-item input[type="checkbox"] {
   width: 15px;
   height: 15px;
@@ -3994,6 +4088,40 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   transform: scale(1.03);
 }
 
+.v2-image-thumb-btn {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.v2-image-thumb-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.v2-image-meta {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 0.08rem 0.35rem;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  font-size: 0.65rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.v2-image-remove-btn,
 .v2-image-remove {
   position: absolute;
   top: 4px;
@@ -4010,17 +4138,17 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   cursor: pointer;
 }
 
+.v2-image-remove-btn:hover,
 .v2-image-remove:hover {
   background: #dc2626;
 }
 
 .v2-image-dropzone {
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.3rem;
-  padding: 0.85rem 0.75rem;
+  gap: 0.45rem;
+  padding: 0.55rem 0.75rem;
   border: 1.5px dashed var(--border-strong);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--surface-column) 35%, var(--surface-input));
@@ -4032,6 +4160,7 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 }
 
 .v2-image-dropzone:hover,
+.v2-image-dropzone.is-drag-over,
 .v2-image-dropzone.is-dragover {
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -4112,19 +4241,36 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   text-decoration: underline;
 }
 
+.v2-link-anchor {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.v2-link-inputs,
 .v2-link-add-row {
   display: grid;
-  grid-template-columns: 1fr 1.2fr auto;
+  grid-template-columns: 0.85fr 1.25fr auto;
   gap: 0.4rem;
   align-items: center;
 }
 
 /* Threaded Comments */
+.v2-comments-empty {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.v2-comments-list,
 .v2-comment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  max-height: 240px;
+  gap: 0.4rem;
+  max-height: 155px;
   overflow-y: auto;
 }
 
@@ -4176,6 +4322,17 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 }
 
 /* V2 Responsive Adjustments */
+@media (max-width: 900px) {
+  .task-modal.v2-task-modal {
+    width: min(640px, calc(100vw - 1.5rem));
+  }
+
+  .v2-modal-grid {
+    grid-template-columns: 1fr;
+    gap: 0.9rem;
+  }
+}
+
 @media (max-width: 720px) {
   .v2-cal-cell {
     min-height: 78px;
@@ -4215,6 +4372,7 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
     justify-content: flex-end;
   }
 
+  .v2-link-inputs,
   .v2-link-add-row {
     grid-template-columns: 1fr;
   }
