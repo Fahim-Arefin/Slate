@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   Ban,
   CheckCircle2,
-  ChevronDown,
   Crown,
   Eye,
   EyeOff,
