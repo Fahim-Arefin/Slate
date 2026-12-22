@@ -253,11 +253,18 @@
 .toolbar-controls-group .toolbar-assignee-select,
 .toolbar-controls-group .toolbar-sort-select,
 .toolbar-controls-group .custom-select-trigger {
-  height: 26px;
-  padding: 0 0.5rem;
-  border-radius: calc(var(--radius-sm) - 2px);
-  font-size: 0.76rem;
-  line-height: 1;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 0.62rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.2;
+  justify-content: space-between;
+  text-align: left;
   min-width: 0;
 }
 

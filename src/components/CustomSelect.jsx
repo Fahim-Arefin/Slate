@@ -342,7 +342,7 @@ export default function CustomSelect({
               );
             })}
           </ul>,
-          document.body,
+          triggerRef.current?.closest('dialog') || document.body,
         )}
     </div>
   );

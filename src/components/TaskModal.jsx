@@ -34,6 +34,7 @@ import {
 import { addDaysISO, getTodayISO } from '../utils/dates';
 import { formatFileSize } from '../utils/imageOptimize';
 import CustomSelect from './CustomSelect';
+import DatePicker from './DatePicker';
 import ImageCropperModal from './ImageCropperModal';
 
 const PRESET_TAGS = ['bug', 'feature', 'urgent', 'design', 'backend', 'docs'];
@@ -1101,13 +1102,16 @@ export default function TaskModal({
                       <label htmlFor={startDateId} className="field-label">
                         Start Date
                       </label>
-                      <input
+                      <DatePicker
                         id={startDateId}
-                        type="date"
-                        className="field-input"
                         value={form.startDate}
-                        onChange={handleChange('startDate')}
+                        onChange={(next) => {
+                          setForm((prev) => ({ ...prev, startDate: next }));
+                          if (error) setError('');
+                        }}
                         disabled={!isOwner}
+                        placeholder="Select start date…"
+                        ariaLabel="Start Date"
                       />
                     </div>
 
@@ -1115,14 +1119,17 @@ export default function TaskModal({
                       <label htmlFor={endDateId} className="field-label">
                         End Date
                       </label>
-                      <input
+                      <DatePicker
                         id={endDateId}
-                        type="date"
-                        className="field-input"
                         value={form.endDate}
-                        min={form.startDate || undefined}
-                        onChange={handleChange('endDate')}
+                        min={form.startDate || ''}
+                        onChange={(next) => {
+                          setForm((prev) => ({ ...prev, endDate: next }));
+                          if (error) setError('');
+                        }}
                         disabled={!isOwner}
+                        placeholder="Select end date…"
+                        ariaLabel="End Date"
                       />
                     </div>
                   </div>
