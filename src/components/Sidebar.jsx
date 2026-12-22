@@ -270,7 +270,7 @@ export default function Sidebar({
               return (
                 <div
                   key={project.id}
-                  className={`project-row${isActive ? ' is-active' : ''}`}
+                  className={`project-row project-row--owned${isActive ? ' is-active' : ''}`}
                 >
                   <button
                     type="button"

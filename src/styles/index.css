@@ -119,7 +119,7 @@ button {
   min-height: 100vh;
 }
 
-/* Header (Option A — 3-Zone 56px Calm Linear) */
+/* Header (True 3-Column Organized Header on Desktop) */
 .app-header {
   position: sticky;
   top: 0;
@@ -128,10 +128,38 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  height: 56px;
+  height: 58px;
   padding: 0 1rem;
   background: var(--surface-header);
   border-bottom: 1px solid var(--border);
+}
+
+@media (min-width: 961px) {
+  .app-header {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 1rem;
+    height: 58px;
+    padding: 0 1.25rem;
+  }
+
+  .header-left {
+    justify-self: start;
+  }
+
+  .header-center {
+    justify-self: center;
+  }
+
+  .header-center .v2-cmdk-trigger {
+    width: min(360px, 32vw);
+    max-width: 360px;
+  }
+
+  .header-actions {
+    justify-self: end;
+  }
 }
 
 .header-left {
@@ -155,6 +183,14 @@ button {
   align-items: center;
   gap: 0.65rem;
   min-width: 0;
+}
+
+.brand-logo-svg {
+  width: 30px;
+  height: 30px;
+  display: block;
+  flex-shrink: 0;
+  border-radius: 7px;
 }
 
 .brand-mark {
@@ -276,12 +312,20 @@ button {
   animation: slate-sync-pulse 1.2s ease-in-out infinite;
 }
 
+.header-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+  display: block;
+}
+
 .header-account-menu {
   position: absolute;
   top: calc(100% + 0.5rem);
   right: 0;
   z-index: 60;
-  width: min(260px, calc(100vw - 1.5rem));
+  width: min(276px, calc(100vw - 1.5rem));
   padding: 0.45rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
@@ -290,6 +334,103 @@ button {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+
+.header-account-profile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.55rem 0.6rem 0.65rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.header-account-profile-row,
+.header-account-profile-head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.header-account-profile-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+  text-transform: uppercase;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.header-account-profile-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+  display: block;
+}
+
+.header-account-profile-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.header-account-photo-actions,
+.header-account-profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.header-account-photo-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.32rem;
+  height: 26px;
+  padding: 0 0.55rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-input);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.header-account-photo-btn svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.header-account-photo-btn:hover:not(:disabled) {
+  background: var(--surface-muted);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.header-account-photo-btn--danger:hover:not(:disabled) {
+  background: var(--overdue-badge-bg);
+  border-color: color-mix(in srgb, var(--overdue-border) 45%, transparent);
+  color: var(--overdue-text);
+}
+
+.header-account-photo-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .header-account-info {
@@ -338,12 +479,13 @@ button {
 }
 
 .header-account-item,
+.header-account-menu-item,
 .header-account-signout {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   width: 100%;
-  padding: 0.48rem 0.55rem;
+  padding: 0.5rem 0.6rem;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -356,16 +498,26 @@ button {
 }
 
 .header-account-item svg,
+.header-account-menu-item svg,
 .header-account-signout svg {
   display: block;
   flex-shrink: 0;
 }
 
-.header-account-item:hover {
+.header-account-item:hover,
+.header-account-menu-item:hover {
   background: var(--surface-muted);
   color: var(--text);
 }
 
+.header-account-item:focus-visible,
+.header-account-menu-item:focus-visible,
+.header-account-signout:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.header-account-menu-item--danger:hover,
 .header-account-signout:hover {
   background: var(--overdue-badge-bg);
   color: var(--overdue-text);
@@ -1716,7 +1868,7 @@ dialog::backdrop {
 .project-list {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.35rem;
 }
 
 .project-row {
@@ -1735,6 +1887,23 @@ dialog::backdrop {
 .project-row.is-active {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.project-row--owned:not(.is-active) {
+  border: 1.5px dashed color-mix(in srgb, var(--border-strong) 85%, var(--accent) 15%);
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+
+.project-row--owned:not(.is-active):hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+  background: var(--surface-muted);
+}
+
+.project-row--owned.is-active {
+  border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
 }
 
 .project-item-btn {
@@ -2709,7 +2878,7 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   justify-content: space-between;
   gap: 0.55rem;
   min-width: 220px;
-  max-width: 320px;
+  max-width: 360px;
   height: 34px;
   padding: 0 0.55rem 0 0.75rem;
   border: 1px solid var(--border);
@@ -3239,10 +3408,19 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   max-width: 260px;
 }
 
-/* 6. My Focus View */
+/* 6. My Focus View (Unified Main-Board Column & Card Aesthetic) */
+.v2-unified-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.85rem;
+  border-radius: var(--radius-lg);
+  background: var(--surface-column);
+  border: 1px solid var(--border);
+}
+
 .v2-focus-view {
   width: 100%;
-  max-width: 1040px;
 }
 
 .v2-focus-sections {
@@ -3252,26 +3430,27 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 }
 
 .v2-focus-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.85rem;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
-  background: var(--surface-card);
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
+  background: var(--surface-column);
 }
 
 .v2-focus-section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.72rem 1rem;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-column) 55%, var(--surface-card));
+  gap: 0.5rem;
+  padding: 0.1rem 0.15rem;
 }
 
 .v2-focus-section-title-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 0.48rem;
+  gap: 0.5rem;
 }
 
 .v2-focus-section--overdue .v2-focus-section-title-wrap,
@@ -3289,8 +3468,9 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 
 .v2-focus-section-title {
   margin: 0;
-  font-size: 0.88rem;
-  font-weight: 700;
+  font-size: 0.92rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
   color: var(--text);
 }
 
@@ -3304,39 +3484,49 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   border-radius: 999px;
   background: var(--surface-muted);
   color: var(--text-secondary);
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-size: 0.74rem;
+  font-weight: 600;
 }
 
 .v2-focus-section-empty {
   margin: 0;
-  padding: 0.9rem 1rem;
+  padding: 1rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
   font-size: 0.82rem;
   color: var(--text-muted);
+  text-align: center;
 }
 
 .v2-focus-list {
   list-style: none;
   margin: 0;
   padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
 }
 
 .v2-focus-row {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.72rem 1rem;
-  border-bottom: 1px solid var(--border);
+  padding: 0.78rem 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
-  transition: background-color 120ms ease;
-}
-
-.v2-focus-row:last-child {
-  border-bottom: none;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 120ms ease;
 }
 
 .v2-focus-row:hover {
   background: var(--surface-card-hover);
+  border-color: var(--border-strong);
+}
+
+.v2-focus-row.is-blocked {
+  border-left: 3px solid var(--overdue-border);
 }
 
 .v2-focus-row-main {
@@ -3402,7 +3592,7 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   font-weight: 600;
 }
 
-/* 7. Delegated Workload View */
+/* 7. Delegated Workload View (Unified Main-Board Column & Card Aesthetic) */
 .v2-delegated-view {
   width: 100%;
 }
@@ -3417,20 +3607,20 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 .v2-delegated-card {
   display: flex;
   flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.85rem;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
-  background: var(--surface-card);
-  box-shadow: var(--shadow-sm);
-  overflow: hidden;
+  background: var(--surface-column);
 }
 
 .v2-delegated-card-header {
   display: flex;
   flex-direction: column;
-  gap: 0.7rem;
-  padding: 0.9rem 1rem;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-column) 55%, var(--surface-card));
+  gap: 0.65rem;
+  padding: 0.1rem 0.15rem 0.5rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  background: transparent;
 }
 
 .v2-delegated-person {
@@ -3450,7 +3640,16 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   background: var(--accent-soft);
   border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
   color: var(--accent);
+  overflow: hidden;
   flex-shrink: 0;
+}
+
+.v2-delegated-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+  display: block;
 }
 
 .v2-delegated-identity {
@@ -3536,6 +3735,9 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   list-style: none;
   margin: 0;
   padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
 }
 
 .v2-delegated-task-row {
@@ -3543,22 +3745,28 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.65rem;
-  padding: 0.7rem 1rem;
-  border-bottom: 1px solid var(--border);
+  padding: 0.75rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
-  transition: background-color 120ms ease;
-}
-
-.v2-delegated-task-row:last-child {
-  border-bottom: none;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 120ms ease;
 }
 
 .v2-delegated-task-row:hover {
   background: var(--surface-card-hover);
+  border-color: var(--border-strong);
 }
 
 .v2-delegated-task-row.is-done {
-  opacity: 0.78;
+  border-left: 3px solid var(--done-dot);
+  background: color-mix(in srgb, var(--surface-card) 92%, var(--done-dot) 8%);
+  border-color: color-mix(in srgb, var(--done-dot) 28%, var(--border));
+}
+
+.v2-delegated-task-row.is-done:hover {
+  background: color-mix(in srgb, var(--surface-card-hover) 90%, var(--done-dot) 10%);
 }
 
 .v2-delegated-task-row.is-blocked {
@@ -3969,9 +4177,16 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   margin-top: 0.35rem;
 }
 
-/* 10. Task Templates Modal */
+/* 10. Task Templates Modal (Unified Main-Board Column & Card Aesthetic) */
 .v2-templates-dialog {
-  width: min(680px, calc(100vw - 2rem));
+  width: min(720px, calc(100vw - 2rem));
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.v2-templates-dialog .modal-header {
+  background: var(--surface-column);
+  border-bottom: 1px solid var(--border);
 }
 
 .v2-templates-header-title {
@@ -3998,6 +4213,7 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 .v2-templates-body {
   max-height: min(68vh, 540px);
   overflow-y: auto;
+  background: var(--surface-column);
 }
 
 .v2-templates-toolbar {
@@ -4023,7 +4239,8 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   padding: 0.9rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-column) 45%, var(--surface-card));
+  background: var(--surface-card);
+  box-shadow: var(--shadow-sm);
 }
 
 .v2-template-form-row {
@@ -4054,16 +4271,17 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.75rem 0.85rem;
+  padding: 0.82rem 0.92rem;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
-  background: var(--surface-input);
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  background: var(--surface-card);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 120ms ease;
 }
 
 .v2-template-card:hover {
+  background: var(--surface-card-hover);
   border-color: var(--border-strong);
-  box-shadow: var(--shadow-sm);
 }
 
 .v2-template-card-info {
@@ -4117,32 +4335,29 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   font-size: 0.78rem;
 }
 
-/* 11. TaskModal V2 — Option A Centered 680px Tabbed Modal */
+/* 11. TaskModal V2 — Wider Fixed-Size, Zero-Jump 5-Tab Modal */
 .task-modal {
   max-height: calc(100dvh - 2.5rem);
 }
 
-.task-modal.v2-task-modal {
-  width: min(680px, calc(100vw - 2rem));
+.task-modal.v2-task-modal,
+.task-modal.v2-task-modal--fixed {
+  width: min(820px, calc(100vw - 2rem));
+  height: min(640px, calc(100dvh - 2.5rem));
   max-height: calc(100dvh - 2.5rem);
   overflow: hidden;
 }
 
-.task-modal.v2-task-modal[open] {
+.task-modal.v2-task-modal[open],
+.task-modal.v2-task-modal--fixed[open] {
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .task-modal .modal-form,
-.v2-modal-details-form {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  max-height: calc(100dvh - 2.5rem);
-  overflow: hidden;
-}
-
+.v2-modal-details-form,
+.v2-modal-tab-shell,
 .v2-modal-tab-panel {
   display: flex;
   flex-direction: column;
@@ -4158,7 +4373,7 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 }
 
 .v2-task-modal .modal-header {
-  padding: 0.9rem 1.25rem 0.8rem;
+  padding: 0.95rem 1.35rem 0.82rem;
   align-items: flex-start;
   gap: 0.75rem;
   flex-shrink: 0;
@@ -4186,31 +4401,38 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   gap: 0.35rem;
 }
 
-/* Modal Horizontal Tab Strip */
+/* Modal Horizontal Tab Strip (5 Compact Tabs) */
 .v2-modal-tabs {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0 1.25rem;
+  gap: 0.2rem;
+  padding: 0 1.35rem;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-column) 45%, var(--surface-card));
+  overflow-x: auto;
+  scrollbar-width: none;
   flex-shrink: 0;
+}
+
+.v2-modal-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .v2-modal-tab {
   display: inline-flex;
   align-items: center;
-  gap: 0.42rem;
-  padding: 0.68rem 0.9rem;
+  gap: 0.38rem;
+  padding: 0.65rem 0.78rem;
   margin-bottom: -1px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: color 130ms ease, border-color 130ms ease;
 }
 
@@ -4252,13 +4474,19 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 }
 
 .v2-task-modal .modal-footer {
-  padding: 0.75rem 1.25rem;
+  padding: 0.78rem 1.35rem;
   flex-shrink: 0;
 }
 
+.v2-modal-body,
 .v2-task-modal .v2-modal-body {
-  padding: 1rem 1.25rem;
-  gap: 0.88rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.1rem 1.35rem;
 }
 
 .v2-modal-meta-grid {
@@ -4769,6 +4997,38 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   pointer-events: none;
 }
 
+.v2-image-download-btn {
+  position: absolute;
+  top: 4px;
+  right: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.v2-image-download-btn:hover {
+  background: var(--accent-solid);
+}
+
+.v2-image-download-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.v2-image-download-btn svg {
+  display: block;
+  flex-shrink: 0;
+}
+
 .v2-image-remove-btn,
 .v2-image-remove {
   position: absolute;
@@ -4784,6 +5044,7 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   background: rgba(15, 23, 42, 0.78);
   color: #ffffff;
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
 
 .v2-image-remove-btn:hover,
@@ -4833,6 +5094,43 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
   object-fit: contain;
+}
+
+.v2-lightbox-download {
+  position: fixed;
+  top: 1rem;
+  right: 3.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: 36px;
+  padding: 0 0.85rem;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 130ms ease, border-color 130ms ease;
+}
+
+.v2-lightbox-download:hover {
+  background: var(--accent-solid);
+  border-color: color-mix(in srgb, var(--accent) 70%, #ffffff);
+}
+
+.v2-lightbox-download:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.v2-lightbox-download svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .v2-lightbox-close {
@@ -4970,6 +5268,34 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   gap: 0.6rem;
 }
 
+/* Mini Profile Avatars Across Board, List, Delegated & Comments */
+.v2-mini-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  display: block;
+}
+
+.v2-mini-avatar-fallback {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1;
+  text-transform: uppercase;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  flex-shrink: 0;
+}
+
 .v2-comment-avatar {
   display: inline-flex;
   align-items: center;
@@ -4984,8 +5310,17 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   font-weight: 700;
   line-height: 1;
   text-transform: uppercase;
+  overflow: hidden;
   flex-shrink: 0;
   margin-top: 0.1rem;
+}
+
+.v2-comment-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+  display: block;
 }
 
 .v2-comment-row.is-own .v2-comment-avatar,
@@ -5231,8 +5566,10 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
 }
 
 @media (max-width: 900px) {
-  .task-modal.v2-task-modal {
-    width: min(640px, calc(100vw - 1.5rem));
+  .task-modal.v2-task-modal,
+  .task-modal.v2-task-modal--fixed {
+    width: min(760px, calc(100vw - 1.5rem));
+    height: min(640px, calc(100dvh - 1.5rem));
   }
 
   .v2-modal-grid {

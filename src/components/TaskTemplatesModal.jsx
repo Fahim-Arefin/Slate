@@ -170,7 +170,7 @@ export default function TaskTemplatesModal({
           </button>
         </div>
 
-        <div className="modal-body v2-templates-body">
+        <div className="modal-body v2-templates-body v2-unified-panel">
           <div className="v2-templates-toolbar">
             <p className="v2-templates-hint">
               Reuse repeatable tasks with pre-filled priority, tags, and checklists.

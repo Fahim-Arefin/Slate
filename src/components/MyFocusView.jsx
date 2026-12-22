@@ -9,6 +9,7 @@ import {
   Clock,
   Folder,
   PlayCircle,
+  Target,
   Users,
 } from 'lucide-react';
 import { formatShortDate, getTodayISO } from '../utils/dates';
@@ -116,25 +117,30 @@ export default function MyFocusView({
 
   return (
     <section className="v2-focus-view" aria-label="My Focus view">
-      <div className="v2-view-header">
-        <div>
-          <h2 className="v2-view-title">My Focus</h2>
-          <p className="v2-view-subtitle">
-            Actionable tasks across your projects and collaborations
-          </p>
+      <div className="project-context-bar" role="region" aria-label="My Focus summary">
+        <div className="project-context-title">
+          <Target size={16} aria-hidden="true" />
+          <h1 className="project-context-name">My Focus</h1>
+          <span className="project-role-pill">
+            {totalCount} {totalCount === 1 ? 'task' : 'tasks'}
+          </span>
         </div>
+        <span className="project-context-owner">
+          Actionable tasks across your projects and collaborations
+        </span>
       </div>
 
-      {totalCount === 0 ? (
-        <div className="v2-empty-state">
-          <CheckCircle2 size={28} className="v2-empty-icon" aria-hidden="true" />
-          <p className="v2-empty-title">You&apos;re all caught up!</p>
-          <p className="v2-empty-desc">
-            No overdue, due today, in-progress, or blocked tasks right now.
-          </p>
-        </div>
-      ) : (
-        <div className="v2-focus-sections">
+      <div className="v2-unified-panel">
+        {totalCount === 0 ? (
+          <div className="v2-empty-state">
+            <CheckCircle2 size={28} className="v2-empty-icon" aria-hidden="true" />
+            <p className="v2-empty-title">You&apos;re all caught up!</p>
+            <p className="v2-empty-desc">
+              No overdue, due today, in-progress, or blocked tasks right now.
+            </p>
+          </div>
+        ) : (
+          <div className="v2-focus-sections">
           {sections.map((section) => {
             const Icon = section.icon;
             return (
@@ -267,8 +273,9 @@ export default function MyFocusView({
               </div>
             );
           })}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

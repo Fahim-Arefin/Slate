@@ -7,7 +7,6 @@ import {
   Clock,
   Pencil,
   Trash2,
-  User,
 } from 'lucide-react';
 import { formatShortDate, getTaskDeadlineState, getTodayISO } from '../utils/dates';
 
@@ -26,6 +25,7 @@ const STATUS_LABELS = {
 export default function ListView({
   tasks = [],
   subtasksByTaskId = {},
+  profilesByEmail = {},
   todayISO: todayISOProp,
   onEditTask,
   onToggleDone,
@@ -74,6 +74,11 @@ export default function ListView({
               const completedSubtasks = subtasks.filter((s) => s.isCompleted).length;
               const tags = Array.isArray(task.tags) ? task.tags : [];
               const assigneeDisplay = task.assigneeName || task.assigneeEmail || '';
+              const assigneeEmailKey = (task.assigneeEmail || '').trim().toLowerCase();
+              const assigneeAvatarUrl = assigneeEmailKey
+                ? profilesByEmail[assigneeEmailKey] || ''
+                : '';
+              const assigneeInitial = (assigneeDisplay.trim()[0] || '?').toUpperCase();
               const endLabel = formatShortDate(task.endDate, todayISO);
               const startLabel = formatShortDate(task.startDate, todayISO);
 
@@ -180,7 +185,13 @@ export default function ListView({
                         className="v2-list-assignee"
                         title={task.assigneeEmail ? `${assigneeDisplay} (${task.assigneeEmail})` : assigneeDisplay}
                       >
-                        <User size={12} aria-hidden="true" />
+                        {assigneeAvatarUrl ? (
+                          <img src={assigneeAvatarUrl} alt="" className="v2-mini-avatar" />
+                        ) : (
+                          <span className="v2-mini-avatar-fallback" aria-hidden="true">
+                            {assigneeInitial}
+                          </span>
+                        )}
                         <span>{assigneeDisplay}</span>
                       </span>
                     ) : (

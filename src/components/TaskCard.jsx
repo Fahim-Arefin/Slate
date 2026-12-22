@@ -13,7 +13,6 @@ import {
   Pencil,
   Repeat,
   Trash2,
-  User,
 } from 'lucide-react';
 import { formatShortDate, getTaskDeadlineState } from '../utils/dates';
 
@@ -39,6 +38,7 @@ const STATUS_OPTIONS = [
 export default function TaskCard({
   task,
   subtasks = [],
+  profilesByEmail = {},
   currentUserId,
   todayISO,
   isDragging,
@@ -51,6 +51,9 @@ export default function TaskCard({
 }) {
   const isOwner = !currentUserId || !task.userId || task.userId === currentUserId;
   const assigneeDisplay = task.assigneeName || task.assigneeEmail;
+  const assigneeEmailKey = (task.assigneeEmail || '').trim().toLowerCase();
+  const assigneeAvatarUrl = assigneeEmailKey ? profilesByEmail[assigneeEmailKey] || '' : '';
+  const assigneeInitial = (assigneeDisplay?.trim()?.[0] || '?').toUpperCase();
   const deadlineState = getTaskDeadlineState(task, todayISO);
   const hasNotes = Boolean(task.notes && task.notes.trim());
   const hasCollabNote = Boolean(task.collaboratorNote && task.collaboratorNote.trim());
@@ -158,7 +161,13 @@ export default function TaskCard({
                   : 'Shared with you'
               }
             >
-              <User size={11} aria-hidden="true" />
+              {assigneeAvatarUrl ? (
+                <img src={assigneeAvatarUrl} alt="" className="v2-mini-avatar" />
+              ) : (
+                <span className="v2-mini-avatar-fallback" aria-hidden="true">
+                  {assigneeInitial}
+                </span>
+              )}
               <span>{isOwner ? assigneeDisplay : 'Assigned to you'}</span>
             </span>
           )}

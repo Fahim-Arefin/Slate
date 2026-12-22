@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
+  Camera,
   Keyboard,
   LogOut,
   Mail,
@@ -10,16 +11,75 @@ import {
   Search,
   Shield,
   Sun,
+  Trash2,
   Users,
 } from 'lucide-react';
 import NotificationsPopover from './NotificationsPopover';
 import '../styles/auth.css';
+
+function SlateLogo() {
+  const gradId = useId();
+  const topGradId = `${gradId}-top`;
+  const midGradId = `${gradId}-mid`;
+  const botGradId = `${gradId}-bot`;
+
+  return (
+    <svg
+      className="brand-logo-svg"
+      viewBox="0 0 32 32"
+      width="30"
+      height="30"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={topGradId} x1="4" y1="3" x2="28" y2="17" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#60A5FA" />
+          <stop offset="100%" stopColor="#3B82F6" />
+        </linearGradient>
+        <linearGradient id={midGradId} x1="4" y1="11" x2="28" y2="23" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#3B82F6" />
+          <stop offset="100%" stopColor="#4F46E5" />
+        </linearGradient>
+        <linearGradient id={botGradId} x1="4" y1="17" x2="28" y2="29" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#4F46E5" />
+          <stop offset="100%" stopColor="#312E81" />
+        </linearGradient>
+      </defs>
+      {/* Bottom slate tile */}
+      <path
+        d="M16 28.5L4.5 22.1C3.83 21.73 3.83 20.77 4.5 20.4L7.4 18.8L16 23.6L24.6 18.8L27.5 20.4C28.17 20.77 28.17 21.73 27.5 22.1L16 28.5Z"
+        fill={`url(#${botGradId})`}
+      />
+      {/* Middle slate tile */}
+      <path
+        d="M16 22.2L4.5 15.8C3.83 15.43 3.83 14.47 4.5 14.1L7.4 12.5L16 17.3L24.6 12.5L27.5 14.1C28.17 14.47 28.17 15.43 27.5 15.8L16 22.2Z"
+        fill={`url(#${midGradId})`}
+      />
+      {/* Top slate tile */}
+      <path
+        d="M16 3.5L27.5 9.9C28.17 10.27 28.17 11.23 27.5 11.6L16 18L4.5 11.6C3.83 11.23 3.83 10.27 4.5 9.9L16 3.5Z"
+        fill={`url(#${topGradId})`}
+      />
+      <path
+        d="M16 4.7L25.6 10.05L16 15.4L6.4 10.05L16 4.7Z"
+        fill="white"
+        fillOpacity="0.14"
+      />
+    </svg>
+  );
+}
 
 export default function Header({
   theme,
   onToggleTheme,
   onNewTask,
   userEmail,
+  userAvatarUrl = '',
+  avatarUploading = false,
+  onUploadAvatar,
+  onRemoveAvatar,
   syncing = false,
   collaboratorCount = 0,
   onOpenCollaborators,
@@ -42,14 +102,9 @@ export default function Header({
   const isDark = theme === 'dark';
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountWrapRef = useRef(null);
+  const avatarFileInputRef = useRef(null);
 
   const userInitial = (userEmail?.trim()?.[0] || '?').toUpperCase();
-  const hasTeamAdminGroup = Boolean(
-    userEmail && (onOpenCollaborators || (isAdmin && onOpenAdmin)),
-  );
-  const hasAlertsHelpGroup = Boolean(
-    userEmail || onOpenShortcuts,
-  );
 
   useEffect(() => {
     if (!accountMenuOpen) return undefined;
@@ -75,6 +130,14 @@ export default function Header({
     };
   }, [accountMenuOpen]);
 
+  const handleAvatarFileChange = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file && onUploadAvatar) {
+      onUploadAvatar(file);
+    }
+  };
+
   return (
     <header className="app-header">
       {/* Zone 1: Brand & Mobile Nav */}
@@ -91,11 +154,7 @@ export default function Header({
               <Menu size={18} aria-hidden="true" />
             </button>
           )}
-          <span className="brand-mark" aria-hidden="true">
-            <span className="brand-mark-bar" />
-            <span className="brand-mark-bar" />
-            <span className="brand-mark-bar" />
-          </span>
+          <SlateLogo />
           <span className="brand-title">Slate</span>
         </div>
       </div>
@@ -117,41 +176,15 @@ export default function Header({
         )}
       </div>
 
-      {/* Zone 3: Grouped Actions & Primary CTA */}
+      {/* Zone 3: Ultra-clean 5-item Right Rail */}
       <div className="header-actions">
-        {/* Group 1: Team / Admin */}
-        {userEmail && onOpenCollaborators && (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={onOpenCollaborators}
-            title="Manage collaborators"
-          >
-            <Users size={16} aria-hidden="true" />
-            <span className="btn-label">Collaborators</span>
-            {collaboratorCount > 0 && (
-              <span className="header-count-pill">{collaboratorCount}</span>
-            )}
+        {!isViewingCollabProject && (
+          <button type="button" className="btn btn-primary" onClick={onNewTask}>
+            <Plus size={17} aria-hidden="true" />
+            <span className="btn-label">New Task</span>
           </button>
         )}
 
-        {userEmail && isAdmin && onOpenAdmin && (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={onOpenAdmin}
-            title="Open Admin Dashboard (/admin)"
-          >
-            <Shield size={16} aria-hidden="true" />
-            <span className="btn-label">Admin</span>
-          </button>
-        )}
-
-        {hasTeamAdminGroup && hasAlertsHelpGroup && (
-          <span className="header-divider" aria-hidden="true" />
-        )}
-
-        {/* Group 2: Alerts & Help */}
         {userEmail && (
           <NotificationsPopover
             notifications={notifications}
@@ -199,21 +232,6 @@ export default function Header({
           </button>
         )}
 
-        {hasAlertsHelpGroup && (
-          <span className="header-divider" aria-hidden="true" />
-        )}
-
-        {/* Group 3: Preferences & Account */}
-        <button
-          type="button"
-          className="btn btn-icon"
-          onClick={onToggleTheme}
-          aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-          title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-        >
-          {isDark ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
-        </button>
-
         {userEmail && (
           <div className="header-account-wrap" ref={accountWrapRef}>
             <button
@@ -225,27 +243,135 @@ export default function Header({
               aria-label={`Account menu for ${userEmail}`}
               title={syncing ? `${userEmail} (Syncing…)` : `${userEmail} (Synced)`}
             >
-              <span className="header-avatar-initial" aria-hidden="true">
-                {userInitial}
-              </span>
+              {userAvatarUrl ? (
+                <img src={userAvatarUrl} alt="" className="header-avatar-img" />
+              ) : (
+                <span className="header-avatar-initial" aria-hidden="true">
+                  {userInitial}
+                </span>
+              )}
               <span className="sync-dot" aria-hidden="true" />
             </button>
 
+            <input
+              ref={avatarFileInputRef}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={handleAvatarFileChange}
+            />
+
             {accountMenuOpen && (
               <div className="header-account-menu" role="menu">
-                <div className="header-account-info">
-                  <span className="header-account-email" title={userEmail}>
-                    {userEmail}
-                  </span>
-                  <span className={`header-account-sync${syncing ? ' is-syncing' : ''}`}>
-                    <span className="sync-dot" aria-hidden="true" />
-                    <span>{syncing ? 'Syncing…' : 'Synced'}</span>
-                  </span>
+                <div className="header-account-profile">
+                  <div className="header-account-profile-top">
+                    <span className="header-account-profile-avatar" aria-hidden="true">
+                      {userAvatarUrl ? (
+                        <img src={userAvatarUrl} alt="" className="header-avatar-img" />
+                      ) : (
+                        <span className="header-avatar-initial">{userInitial}</span>
+                      )}
+                    </span>
+                    <div className="header-account-info">
+                      <span className="header-account-email" title={userEmail}>
+                        {userEmail}
+                      </span>
+                      <span className={`header-account-sync${syncing ? ' is-syncing' : ''}`}>
+                        <span className="sync-dot" aria-hidden="true" />
+                        <span>{syncing ? 'Syncing…' : 'Synced'}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {onUploadAvatar && (
+                    <div className="header-account-photo-actions">
+                      <button
+                        type="button"
+                        className="header-account-photo-btn"
+                        disabled={avatarUploading}
+                        onClick={() => avatarFileInputRef.current?.click()}
+                      >
+                        <Camera size={13} aria-hidden="true" />
+                        <span>
+                          {avatarUploading
+                            ? 'Uploading…'
+                            : userAvatarUrl
+                              ? 'Change Photo'
+                              : 'Upload Photo'}
+                        </span>
+                      </button>
+                      {userAvatarUrl && onRemoveAvatar && (
+                        <button
+                          type="button"
+                          className="header-account-photo-btn header-account-photo-btn--danger"
+                          disabled={avatarUploading}
+                          onClick={() => onRemoveAvatar()}
+                          aria-label="Remove profile photo"
+                          title="Remove photo"
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                          <span>Remove</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
+
+                {onOpenCollaborators && (
+                  <button
+                    type="button"
+                    className="header-account-menu-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onOpenCollaborators();
+                    }}
+                  >
+                    <Users size={15} aria-hidden="true" />
+                    <span>Collaborators</span>
+                    {collaboratorCount > 0 && (
+                      <span className="header-count-pill">{collaboratorCount}</span>
+                    )}
+                  </button>
+                )}
+
+                {isAdmin && onOpenAdmin && (
+                  <button
+                    type="button"
+                    className="header-account-menu-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      onOpenAdmin();
+                    }}
+                  >
+                    <Shield size={15} aria-hidden="true" />
+                    <span>Admin Console</span>
+                  </button>
+                )}
+
+                {onToggleTheme && (
+                  <button
+                    type="button"
+                    className="header-account-menu-item"
+                    role="menuitem"
+                    onClick={() => {
+                      onToggleTheme();
+                    }}
+                  >
+                    {isDark ? (
+                      <Sun size={15} aria-hidden="true" />
+                    ) : (
+                      <Moon size={15} aria-hidden="true" />
+                    )}
+                    <span>{isDark ? 'Light Theme' : 'Dark Theme'}</span>
+                  </button>
+                )}
+
                 {onSignOut && (
                   <button
                     type="button"
-                    className="header-account-signout"
+                    className="header-account-menu-item header-account-signout"
                     role="menuitem"
                     onClick={() => {
                       setAccountMenuOpen(false);
@@ -259,14 +385,6 @@ export default function Header({
               </div>
             )}
           </div>
-        )}
-
-        {/* Primary CTA */}
-        {!isViewingCollabProject && (
-          <button type="button" className="btn btn-primary" onClick={onNewTask}>
-            <Plus size={17} aria-hidden="true" />
-            <span className="btn-label">New Task</span>
-          </button>
         )}
       </div>
     </header>

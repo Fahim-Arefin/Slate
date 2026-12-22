@@ -6,7 +6,7 @@ import {
   CheckCircle2,
   Folder,
   PlayCircle,
-  User,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { formatShortDate, getTaskDeadlineState, getTodayISO } from '../utils/dates';
@@ -42,6 +42,7 @@ function sortDelegatedTasks(tasks, todayISO) {
 export default function DelegatedView({
   allTasks = [],
   projectsById = {},
+  profilesByEmail = {},
   currentUserId,
   todayISO: todayISOProp,
   onEditTask,
@@ -103,37 +104,49 @@ export default function DelegatedView({
 
   return (
     <section className="v2-delegated-view" aria-label="Delegated workload view">
-      <div className="v2-view-header">
-        <div>
-          <h2 className="v2-view-title">Delegated</h2>
-          <p className="v2-view-subtitle">
-            Track workload and progress across tasks you&apos;ve assigned to collaborators
-          </p>
+      <div className="project-context-bar" role="region" aria-label="Delegated tasks summary">
+        <div className="project-context-title">
+          <UserCheck size={16} aria-hidden="true" />
+          <h1 className="project-context-name">Delegated</h1>
+          <span className="project-role-pill">
+            {groups.length} {groups.length === 1 ? 'collaborator' : 'collaborators'}
+          </span>
         </div>
+        <span className="project-context-owner">
+          Track workload and progress across tasks you&apos;ve assigned to collaborators
+        </span>
       </div>
 
-      {groups.length === 0 ? (
-        <div className="v2-empty-state">
-          <Users size={28} className="v2-empty-icon" aria-hidden="true" />
-          <p className="v2-empty-title">No delegated tasks yet</p>
-          <p className="v2-empty-desc">
-            Assign tasks in your projects to collaborators to monitor their workload here.
-          </p>
-        </div>
-      ) : (
-        <div className="v2-delegated-grid">
-          {groups.map((group) => (
-            <article key={group.email} className="v2-delegated-card">
-              <header className="v2-delegated-card-header">
-                <div className="v2-delegated-person">
-                  <span className="v2-delegated-avatar" aria-hidden="true">
-                    <User size={16} />
-                  </span>
-                  <div className="v2-delegated-identity">
-                    <h3 className="v2-delegated-name">{group.displayName}</h3>
-                    <p className="v2-delegated-email">{group.email}</p>
+      <div className="v2-unified-panel">
+        {groups.length === 0 ? (
+          <div className="v2-empty-state">
+            <Users size={28} className="v2-empty-icon" aria-hidden="true" />
+            <p className="v2-empty-title">No delegated tasks yet</p>
+            <p className="v2-empty-desc">
+              Assign tasks in your projects to collaborators to monitor their workload here.
+            </p>
+          </div>
+        ) : (
+          <div className="v2-delegated-grid">
+            {groups.map((group) => {
+              const avatarUrl = profilesByEmail[group.email] || '';
+              const initial = (group.displayName?.trim()?.[0] || group.email?.[0] || '?').toUpperCase();
+              return (
+              <article key={group.email} className="v2-delegated-card">
+                <header className="v2-delegated-card-header">
+                  <div className="v2-delegated-person">
+                    <span className="v2-delegated-avatar" aria-hidden="true">
+                      {avatarUrl ? (
+                        <img src={avatarUrl} alt="" className="header-avatar-img" />
+                      ) : (
+                        <span className="v2-mini-avatar-fallback">{initial}</span>
+                      )}
+                    </span>
+                    <div className="v2-delegated-identity">
+                      <h3 className="v2-delegated-name">{group.displayName}</h3>
+                      <p className="v2-delegated-email">{group.email}</p>
+                    </div>
                   </div>
-                </div>
 
                 <div className="v2-delegated-stats">
                   <span className="v2-stat-chip" title="Open tasks">
@@ -243,10 +256,12 @@ export default function DelegatedView({
                   );
                 })}
               </ul>
-            </article>
-          ))}
-        </div>
-      )}
+              </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabase';
 import { optimizeTaskImage } from '../utils/imageOptimize';
 
 const ATTACHMENTS_BUCKET = 'task-attachments';
+const AVATARS_BUCKET = 'avatars';
 
 function requireSupabase() {
   if (!supabase) {
@@ -334,6 +335,106 @@ export async function deleteTaskImages(paths) {
 
   const client = requireSupabase();
   const { error } = await client.storage.from(ATTACHMENTS_BUCKET).remove(validPaths);
+  if (error) throw error;
+  return true;
+}
+
+// ---------- User Profiles & Avatars (public avatars bucket) ----------
+
+export async function fetchUserProfiles() {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('user_profiles')
+    .select('user_id, email, avatar_url');
+
+  if (error) throw error;
+
+  const avatarMap = {};
+  for (const row of data || []) {
+    const emailKey = String(row?.email || '').trim().toLowerCase();
+    if (emailKey && row?.avatar_url) {
+      avatarMap[emailKey] = row.avatar_url;
+    }
+  }
+  return avatarMap;
+}
+
+export async function uploadUserAvatar(userId, email, file) {
+  const client = requireSupabase();
+  if (!userId) {
+    throw new Error('User ID is required to upload an avatar.');
+  }
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (!normalizedEmail) {
+    throw new Error('Email is required to update user profile.');
+  }
+
+  const optimized = await optimizeTaskImage(file, { maxDim: 256, quality: 0.85 });
+  const path = `${userId}/avatar.webp`;
+
+  const { error: uploadError } = await client.storage
+    .from(AVATARS_BUCKET)
+    .upload(path, optimized, {
+      upsert: true,
+      contentType: optimized.type,
+    });
+
+  if (uploadError) throw uploadError;
+
+  const { data: publicUrlData } = client.storage
+    .from(AVATARS_BUCKET)
+    .getPublicUrl(path);
+
+  const publicUrl = publicUrlData?.publicUrl;
+  if (!publicUrl) {
+    throw new Error('Failed to resolve public avatar URL.');
+  }
+
+  const url = `${publicUrl}?t=${Date.now()}`;
+
+  const { error: upsertError } = await client
+    .from('user_profiles')
+    .upsert(
+      {
+        user_id: userId,
+        email: normalizedEmail,
+        avatar_url: url,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
+
+  if (upsertError) throw upsertError;
+  return url;
+}
+
+export async function removeUserAvatar(userId, email) {
+  const client = requireSupabase();
+  if (!userId) {
+    throw new Error('User ID is required to remove an avatar.');
+  }
+
+  const path = `${userId}/avatar.webp`;
+  try {
+    await client.storage.from(AVATARS_BUCKET).remove([path]);
+  } catch {
+    // Best-effort storage cleanup
+  }
+
+  const updatePayload = {
+    avatar_url: null,
+    updated_at: new Date().toISOString(),
+  };
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (normalizedEmail) {
+    updatePayload.email = normalizedEmail;
+  }
+
+  const { error } = await client
+    .from('user_profiles')
+    .update(updatePayload)
+    .eq('user_id', userId);
+
   if (error) throw error;
   return true;
 }

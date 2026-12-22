@@ -37,6 +37,7 @@ export default function BoardToolbar({
   const internalRef = useRef(null);
   const resolvedRef = searchInputRef || internalRef;
   const hasSearch = Boolean(searchQuery);
+  const hasActiveFilters = activeFilterCount > 0;
 
   const handleClear = () => {
     onSearchChange?.('');
@@ -45,64 +46,64 @@ export default function BoardToolbar({
 
   return (
     <div className="board-toolbar" role="region" aria-label="Filter and sort tasks">
-      {/* Compact Search */}
-      <div className="toolbar-search">
-        <label htmlFor="slate-search-input" className="visually-hidden">
-          Search tasks
-        </label>
-        <Search size={15} className="toolbar-search-icon" aria-hidden="true" />
-        <input
-          ref={resolvedRef}
-          id="slate-search-input"
-          type="search"
-          className="toolbar-search-input"
-          value={searchQuery}
-          onChange={(event) => onSearchChange?.(event.target.value)}
-          placeholder="Search tasks…"
-          autoComplete="off"
-          spellCheck="false"
-        />
-        {hasSearch && (
-          <button
-            type="button"
-            className="toolbar-clear-btn"
-            onClick={handleClear}
-            aria-label="Clear search"
-            title="Clear search"
-          >
-            <X size={14} aria-hidden="true" />
-          </button>
-        )}
-      </div>
-
-      {/* Inline Priority Segmented Chips */}
-      {onPriorityChange && (
-        <div
-          className="toolbar-priority-group"
-          role="group"
-          aria-label="Filter by priority"
-        >
-          {PRIORITY_OPTIONS.map(({ id, label }) => {
-            const isActive = priorityFilter === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                className={`priority-chip ${id !== 'all' ? `priority-chip--${id}` : ''} ${
-                  isActive ? 'is-active' : ''
-                }`}
-                aria-pressed={isActive}
-                onClick={() => onPriorityChange(id)}
-              >
-                {id !== 'all' && <span className="priority-dot" aria-hidden="true" />}
-                <span>{label}</span>
-              </button>
-            );
-          })}
+      <div className="toolbar-left">
+        {/* Compact Search */}
+        <div className="toolbar-search">
+          <label htmlFor="slate-search-input" className="visually-hidden">
+            Search tasks
+          </label>
+          <Search size={15} className="toolbar-search-icon" aria-hidden="true" />
+          <input
+            ref={resolvedRef}
+            id="slate-search-input"
+            type="search"
+            className="toolbar-search-input"
+            value={searchQuery}
+            onChange={(event) => onSearchChange?.(event.target.value)}
+            placeholder="Search tasks…"
+            autoComplete="off"
+            spellCheck="false"
+          />
+          {hasSearch && (
+            <button
+              type="button"
+              className="toolbar-clear-btn"
+              onClick={handleClear}
+              aria-label="Clear search"
+              title="Clear search"
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
         </div>
-      )}
 
-      <div className="toolbar-controls">
+        {/* Inline Priority Segmented Chips */}
+        {onPriorityChange && (
+          <div
+            className="toolbar-priority-group"
+            role="group"
+            aria-label="Filter by priority"
+          >
+            {PRIORITY_OPTIONS.map(({ id, label }) => {
+              const isActive = priorityFilter === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`priority-chip ${id !== 'all' ? `priority-chip--${id}` : ''} ${
+                    isActive ? 'is-active' : ''
+                  }`}
+                  aria-pressed={isActive}
+                  onClick={() => onPriorityChange(id)}
+                >
+                  {id !== 'all' && <span className="priority-dot" aria-hidden="true" />}
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Assignee Select (when assignees exist) */}
         {assignees.length > 0 && onAssigneeChange && (
           <select
@@ -153,20 +154,9 @@ export default function BoardToolbar({
             </select>
           </div>
         )}
+      </div>
 
-        {/* Highlighted Reset Button */}
-        {activeFilterCount > 0 && onResetFilters && (
-          <button
-            type="button"
-            className="reset-filters-btn reset-filters-btn--highlighted toolbar-reset-btn"
-            onClick={onResetFilters}
-          >
-            <RotateCcw size={13} aria-hidden="true" />
-            <span>Reset</span>
-            <span className="reset-filters-count">{activeFilterCount}</span>
-          </button>
-        )}
-
+      <div className="toolbar-right">
         {/* Subtle Auto-reset Checkbox Pill */}
         {onToggleAutoReset && (
           <label
@@ -180,6 +170,24 @@ export default function BoardToolbar({
             />
             <span>Auto-reset</span>
           </label>
+        )}
+
+        {/* Always-mounted Reset Slot so toggling filters NEVER shifts the toolbar */}
+        {onResetFilters && (
+          <button
+            type="button"
+            className={`reset-filters-btn reset-filters-btn--highlighted toolbar-reset-btn${
+              hasActiveFilters ? '' : ' is-hidden'
+            }`}
+            onClick={onResetFilters}
+            disabled={!hasActiveFilters}
+            tabIndex={hasActiveFilters ? 0 : -1}
+            aria-hidden={!hasActiveFilters || undefined}
+          >
+            <RotateCcw size={13} aria-hidden="true" />
+            <span>Reset</span>
+            <span className="reset-filters-count">{activeFilterCount}</span>
+          </button>
         )}
       </div>
     </div>

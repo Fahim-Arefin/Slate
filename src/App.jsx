@@ -52,9 +52,12 @@ import {
   fetchNotifications,
   fetchSubtasksForTasks,
   fetchTemplates,
+  fetchUserProfiles,
   markAllNotificationsRead,
   markNotificationRead,
+  removeUserAvatar,
   uploadTaskImage,
+  uploadUserAvatar,
 } from './services/v2Api';
 import { getTaskDeadlineState, getTodayISO, sortColumnTasks } from './utils/dates';
 import { createTaskId } from './utils/storage';
@@ -200,6 +203,8 @@ export default function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [templatesBusy, setTemplatesBusy] = useState(false);
   const [templateDraft, setTemplateDraft] = useState(null);
+  const [profilesByEmail, setProfilesByEmail] = useState({});
+  const [avatarUploading, setAvatarUploading] = useState(false);
 
   const [viewFilter, setViewFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
@@ -237,6 +242,7 @@ export default function App() {
 
   const userId = session?.user?.id ?? null;
   const userEmail = (session?.user?.email || '').trim().toLowerCase();
+  const userAvatarUrl = userEmail ? profilesByEmail[userEmail] || '' : '';
   const isAdmin = userRole === 'super_admin' || userRole === 'admin';
   const syncing = tasksLoading || pendingSyncs > 0;
 
@@ -443,6 +449,7 @@ export default function App() {
       setSubtasksByTaskId({});
       setNotifications([]);
       setTemplates([]);
+      setProfilesByEmail({});
       setUserRole('user');
       setRoleLoading(false);
       setTasksLoading(false);
@@ -551,6 +558,12 @@ export default function App() {
     fetchTemplates()
       .then((list) => {
         if (!cancelled) setTemplates(list);
+      })
+      .catch(() => {});
+
+    fetchUserProfiles()
+      .then((map) => {
+        if (!cancelled) setProfilesByEmail(map || {});
       })
       .catch(() => {});
 
@@ -1987,6 +2000,47 @@ export default function App() {
     [handleChangeProjectView],
   );
 
+  const handleUploadAvatar = useCallback(
+    async (file) => {
+      if (!userId || !userEmail || !file || avatarUploading) return;
+      setAvatarUploading(true);
+      try {
+        const url = await uploadUserAvatar(userId, userEmail, file);
+        setProfilesByEmail((prev) => ({ ...prev, [userEmail]: url }));
+        showToast({ message: 'Profile photo updated' });
+      } catch (err) {
+        showToast({
+          message: err?.message || 'Failed to upload profile photo.',
+          variant: 'error',
+        });
+      } finally {
+        setAvatarUploading(false);
+      }
+    },
+    [userId, userEmail, avatarUploading, showToast],
+  );
+
+  const handleRemoveAvatar = useCallback(async () => {
+    if (!userId || !userEmail || avatarUploading) return;
+    setAvatarUploading(true);
+    try {
+      await removeUserAvatar(userId, userEmail);
+      setProfilesByEmail((prev) => {
+        const next = { ...prev };
+        delete next[userEmail];
+        return next;
+      });
+      showToast({ message: 'Profile photo removed' });
+    } catch (err) {
+      showToast({
+        message: err?.message || 'Failed to remove profile photo.',
+        variant: 'error',
+      });
+    } finally {
+      setAvatarUploading(false);
+    }
+  }, [userId, userEmail, avatarUploading, showToast]);
+
   useKeyboardShortcuts({
     isModalOpen:
       isModalOpen ||
@@ -2129,6 +2183,10 @@ export default function App() {
         onToggleTheme={handleToggleTheme}
         onNewTask={() => handleOpenNewTask('todo')}
         userEmail={session.user.email}
+        userAvatarUrl={userAvatarUrl}
+        avatarUploading={avatarUploading}
+        onUploadAvatar={handleUploadAvatar}
+        onRemoveAvatar={handleRemoveAvatar}
         syncing={syncing}
         collaboratorCount={collaborators.length}
         onOpenCollaborators={() => setIsCollaboratorsOpen(true)}
@@ -2197,6 +2255,7 @@ export default function App() {
             <DelegatedView
               allTasks={tasks}
               projectsById={projectsById}
+              profilesByEmail={profilesByEmail}
               currentUserId={userId}
               todayISO={todayISO}
               onEditTask={handleOpenEditTask}
@@ -2211,6 +2270,7 @@ export default function App() {
             onChangeProjectView={handleChangeProjectView}
             tasks={filteredTasks}
             subtasksByTaskId={subtasksByTaskId}
+            profilesByEmail={profilesByEmail}
             currentUserId={userId}
             todayISO={todayISO}
             searchQuery={searchQuery}
@@ -2249,6 +2309,7 @@ export default function App() {
         defaultProjectId={!isViewingCollabProject ? effectiveProjectId : defaultOwnedProjectId}
         ownedProjects={ownedProjects}
         collaborators={collaborators}
+        profilesByEmail={profilesByEmail}
         isOwner={!editingTask || !editingTask.userId || editingTask.userId === userId}
         currentUserId={userId}
         subtasks={editingTask ? subtasksByTaskId[editingTask.id] || [] : []}
