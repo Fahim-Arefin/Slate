@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import {
   computeDropdownPosition,
@@ -89,7 +90,9 @@ export default function CustomSelect({
     if (!open) return undefined;
 
     const handlePointerDown = (event) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+      const inWrap = wrapRef.current && wrapRef.current.contains(event.target);
+      const inMenu = menuRef.current && menuRef.current.contains(event.target);
+      if (!inWrap && !inMenu) {
         setOpen(false);
       }
     };
@@ -282,60 +285,65 @@ export default function CustomSelect({
         />
       </button>
 
-      {open && !disabled && (
-        <ul
-          ref={menuRef}
-          id={listboxId}
-          role="listbox"
-          aria-label={ariaLabel}
-          aria-labelledby={ariaLabelledBy}
-          className={`custom-select-menu${menuClassName ? ` ${menuClassName}` : ''}`}
-          style={menuStyle || undefined}
-          onMouseDown={(e) => {
-            // Prevent trigger blur when clicking menu padding or scrollbar
-            e.preventDefault();
-          }}
-          onKeyDown={handleKeyDown}
-        >
-          {options.map((opt, idx) => {
-            const isSelected = opt.value === value;
-            const isActive = idx === activeIndex;
-            return (
-              <li
-                key={`${opt.value}-${idx}`}
-                id={`${listboxId}-opt-${idx}`}
-                data-option-index={idx}
-                role="option"
-                aria-selected={isSelected}
-                className={`custom-select-option${isSelected ? ' is-selected' : ''}${
-                  isActive ? ' is-active' : ''
-                }`}
-                onMouseEnter={() => setActiveIndex(idx)}
-                onMouseDown={(e) => {
-                  // Prevent trigger blur before click commits
-                  e.preventDefault();
-                }}
-                onClick={() => commitOption(opt)}
-              >
-                <span className="custom-select-option-main">
-                  {opt.avatarUrl ? (
-                    <img src={opt.avatarUrl} alt="" className="v2-mini-avatar" />
-                  ) : opt.avatarInitial ? (
-                    <span className="v2-mini-avatar-fallback" aria-hidden="true">
-                      {opt.avatarInitial}
+      {open &&
+        !disabled &&
+        createPortal(
+          <ul
+            ref={menuRef}
+            id={listboxId}
+            role="listbox"
+            aria-label={ariaLabel}
+            aria-labelledby={ariaLabelledBy}
+            className={`custom-select-menu${menuClassName ? ` ${menuClassName}` : ''}`}
+            style={menuStyle || undefined}
+            onMouseDown={(e) => {
+              // Prevent trigger blur when clicking menu padding or scrollbar
+              e.preventDefault();
+            }}
+            onKeyDown={handleKeyDown}
+          >
+            {options.map((opt, idx) => {
+              const isSelected = opt.value === value;
+              const isActive = idx === activeIndex;
+              return (
+                <li
+                  key={`${opt.value}-${idx}`}
+                  id={`${listboxId}-opt-${idx}`}
+                  data-option-index={idx}
+                  role="option"
+                  aria-selected={isSelected}
+                  className={`custom-select-option${isSelected ? ' is-selected' : ''}${
+                    isActive ? ' is-active' : ''
+                  }`}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onMouseDown={(e) => {
+                    // Prevent trigger blur before click commits
+                    e.preventDefault();
+                  }}
+                  onClick={() => commitOption(opt)}
+                >
+                  <span className="custom-select-option-main">
+                    {opt.avatarUrl ? (
+                      <img src={opt.avatarUrl} alt="" className="v2-mini-avatar" />
+                    ) : opt.avatarInitial ? (
+                      <span className="v2-mini-avatar-fallback" aria-hidden="true">
+                        {opt.avatarInitial}
+                      </span>
+                    ) : null}
+                    <span className="custom-select-option-text">
+                      <span className="custom-select-option-label">{opt.label}</span>
+                      {opt.meta && <span className="custom-select-option-meta">{opt.meta}</span>}
                     </span>
-                  ) : null}
-                  <span className="custom-select-option-label">{opt.label}</span>
-                  {opt.meta && <span className="custom-select-option-meta">{opt.meta}</span>}
-                </span>
-                {isSelected && (
-                  <Check size={14} className="custom-select-check" aria-hidden="true" />
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                  </span>
+                  {isSelected && (
+                    <Check size={14} className="custom-select-check" aria-hidden="true" />
+                  )}
+                </li>
+              );
+            })}
+          </ul>,
+          document.body,
+        )}
     </div>
   );
 }

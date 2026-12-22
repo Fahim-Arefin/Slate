@@ -116,10 +116,25 @@
 .badge-assignee {
   color: var(--accent);
   background: var(--accent-soft);
-  max-width: 150px;
+  max-width: 185px;
+  padding-left: 0.22rem;
+}
+
+.badge-assignee > span:last-child,
+.badge-shared > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.badge-assignee .v2-mini-avatar,
+.badge-assignee .v2-mini-avatar-fallback,
+.badge-shared .v2-mini-avatar,
+.badge-shared .v2-mini-avatar-fallback {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 .badge-shared {

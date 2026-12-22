@@ -330,9 +330,12 @@ export default function AdminDashboard({
   const [autoConfirm, setAutoConfirm] = useState(true);
   const [creating, setCreating] = useState(false);
 
-  // Search & actions
+  // Search & filters
   const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('all');
+  const [userStatusFilter, setUserStatusFilter] = useState('all');
   const [projectSearch, setProjectSearch] = useState('');
+  const [projectStatusFilter, setProjectStatusFilter] = useState('all');
   const [busyUserId, setBusyUserId] = useState(null);
   const [pendingDeleteUser, setPendingDeleteUser] = useState(null);
   const [resetTargetUser, setResetTargetUser] = useState(null);
@@ -344,9 +347,13 @@ export default function AdminDashboard({
 
   // Activity, Email, & Storage filters
   const [activityFilter, setActivityFilter] = useState('all');
+  const [activityCategoryFilter, setActivityCategoryFilter] = useState('all');
   const [activitySearch, setActivitySearch] = useState('');
   const [emailSearch, setEmailSearch] = useState('');
+  const [emailStatusFilter, setEmailStatusFilter] = useState('all');
+  const [emailKindFilter, setEmailKindFilter] = useState('all');
   const [bucketSearch, setBucketSearch] = useState('');
+  const [bucketVisibilityFilter, setBucketVisibilityFilter] = useState('all');
 
   // Own password change
   const [ownPassword, setOwnPassword] = useState('');
@@ -553,36 +560,57 @@ export default function AdminDashboard({
 
   const filteredEmailLogs = useMemo(() => {
     const q = emailSearch.trim().toLowerCase();
-    if (!q) return emailLogs;
     return emailLogs.filter((log) => {
-      const kindLabel = EMAIL_KIND_META[log.kind]?.label || log.kind || '';
-      const text = `${log.recipient_email || ''} ${log.subject || ''} ${kindLabel} ${log.status || ''}`.toLowerCase();
-      return text.includes(q);
+      if (emailStatusFilter !== 'all' && log.status !== emailStatusFilter) return false;
+      if (emailKindFilter !== 'all' && log.kind !== emailKindFilter) return false;
+      if (q) {
+        const kindLabel = EMAIL_KIND_META[log.kind]?.label || log.kind || '';
+        const text = `${log.recipient_email || ''} ${log.subject || ''} ${kindLabel} ${log.status || ''}`.toLowerCase();
+        if (!text.includes(q)) return false;
+      }
+      return true;
     });
-  }, [emailLogs, emailSearch]);
+  }, [emailLogs, emailSearch, emailStatusFilter, emailKindFilter]);
 
   const filteredBuckets = useMemo(() => {
     const q = bucketSearch.trim().toLowerCase();
-    if (!q) return bucketsList;
     return bucketsList.filter((b) => {
-      const vis = b.public ? 'public' : 'private';
-      return `${b.name || ''} ${b.id || ''} ${vis}`.toLowerCase().includes(q);
+      if (bucketVisibilityFilter === 'public' && !b.public) return false;
+      if (bucketVisibilityFilter === 'private' && b.public) return false;
+      if (q) {
+        const vis = b.public ? 'public' : 'private';
+        if (!`${b.name || ''} ${b.id || ''} ${vis}`.toLowerCase().includes(q)) return false;
+      }
+      return true;
     });
-  }, [bucketsList, bucketSearch]);
+  }, [bucketsList, bucketSearch, bucketVisibilityFilter]);
 
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
-    if (!q) return usersList;
-    return usersList.filter((u) => u.email.includes(q) || u.role.replace('_', ' ').includes(q));
-  }, [usersList, userSearch]);
+    return usersList.filter((u) => {
+      if (userRoleFilter !== 'all' && u.role !== userRoleFilter) return false;
+      if (userStatusFilter === 'banned' && !u.isBanned) return false;
+      if (userStatusFilter === 'active' && u.isBanned) return false;
+      if (userStatusFilter === 'unverified' && u.emailConfirmed) return false;
+      if (q && !u.email.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [usersList, userSearch, userRoleFilter, userStatusFilter]);
 
   const filteredProjects = useMemo(() => {
     const q = projectSearch.trim().toLowerCase();
-    if (!q) return projectsList;
-    return projectsList.filter(
-      (p) => p.name.toLowerCase().includes(q) || p.ownerEmail.toLowerCase().includes(q),
-    );
-  }, [projectsList, projectSearch]);
+    return projectsList.filter((p) => {
+      if (projectStatusFilter === 'overdue' && p.overdueCount === 0) return false;
+      if (projectStatusFilter === 'completed' && (p.tasksCount === 0 || p.doneCount < p.tasksCount)) return false;
+      if (projectStatusFilter === 'active' && p.tasksCount > 0 && p.doneCount === p.tasksCount) return false;
+      if (q) {
+        if (!p.name.toLowerCase().includes(q) && !p.ownerEmail.toLowerCase().includes(q)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [projectsList, projectSearch, projectStatusFilter]);
 
   const filteredLogs = useMemo(() => {
     const q = activitySearch.trim().toLowerCase();
@@ -590,13 +618,17 @@ export default function AdminDashboard({
       if (activityFilter === 'my' && log.actor_id !== currentUser?.id) return false;
       if (activityFilter === 'super_admin' && log.actor_role !== 'super_admin') return false;
       if (activityFilter === 'users' && log.actor_role !== 'user') return false;
+      if (activityCategoryFilter === 'tasks' && !String(log.action || '').startsWith('task_') && log.action !== 'collaborator_note_updated') return false;
+      if (activityCategoryFilter === 'projects' && !String(log.action || '').startsWith('project_')) return false;
+      if (activityCategoryFilter === 'collaborators' && !String(log.action || '').startsWith('collaborator_')) return false;
+      if (activityCategoryFilter === 'admin' && !String(log.action || '').startsWith('admin_')) return false;
       if (q) {
         const text = `${log.actor_email} ${log.action} ${describeActivity(log)}`.toLowerCase();
         if (!text.includes(q)) return false;
       }
       return true;
     });
-  }, [activityLogs, activityFilter, activitySearch, currentUser?.id]);
+  }, [activityLogs, activityFilter, activityCategoryFilter, activitySearch, currentUser?.id]);
 
   const topUsers = useMemo(() => {
     return [...usersList]
@@ -1476,14 +1508,39 @@ export default function AdminDashboard({
                       Assign roles, set passwords, inspect workload, or remove accounts.
                     </p>
                   </div>
-                  <div className="admin-search-box">
-                    <Search size={14} aria-hidden="true" />
-                    <input
-                      type="search"
-                      placeholder="Search by email or role…"
-                      value={userSearch}
-                      onChange={(e) => setUserSearch(e.target.value)}
-                    />
+                  <div className="admin-filter-row">
+                    <div className="admin-search-box">
+                      <Search size={14} aria-hidden="true" />
+                      <input
+                        type="search"
+                        placeholder="Search by email…"
+                        aria-label="Search users by email"
+                        value={userSearch}
+                        onChange={(e) => setUserSearch(e.target.value)}
+                      />
+                    </div>
+                    <select
+                      className="admin-filter-select"
+                      aria-label="Filter users by role"
+                      value={userRoleFilter}
+                      onChange={(e) => setUserRoleFilter(e.target.value)}
+                    >
+                      <option value="all">All Roles</option>
+                      <option value="super_admin">Super Admin</option>
+                      <option value="admin">Admin</option>
+                      <option value="user">User</option>
+                    </select>
+                    <select
+                      className="admin-filter-select"
+                      aria-label="Filter users by status"
+                      value={userStatusFilter}
+                      onChange={(e) => setUserStatusFilter(e.target.value)}
+                    >
+                      <option value="all">All Status</option>
+                      <option value="active">Active</option>
+                      <option value="banned">Banned / Restricted</option>
+                      <option value="unverified">Unverified</option>
+                    </select>
                   </div>
                 </div>
 
@@ -1765,14 +1822,28 @@ export default function AdminDashboard({
                     Every user can own up to 3 projects and collaborate on others.
                   </p>
                 </div>
-                <div className="admin-search-box">
-                  <Search size={14} aria-hidden="true" />
-                  <input
-                    type="search"
-                    placeholder="Search project or owner…"
-                    value={projectSearch}
-                    onChange={(e) => setProjectSearch(e.target.value)}
-                  />
+                <div className="admin-filter-row">
+                  <div className="admin-search-box">
+                    <Search size={14} aria-hidden="true" />
+                    <input
+                      type="search"
+                      placeholder="Search project or owner…"
+                      aria-label="Search projects"
+                      value={projectSearch}
+                      onChange={(e) => setProjectSearch(e.target.value)}
+                    />
+                  </div>
+                  <select
+                    className="admin-filter-select"
+                    aria-label="Filter projects by status"
+                    value={projectStatusFilter}
+                    onChange={(e) => setProjectStatusFilter(e.target.value)}
+                  >
+                    <option value="all">All Projects</option>
+                    <option value="overdue">Has Overdue</option>
+                    <option value="active">In Progress</option>
+                    <option value="completed">Completed</option>
+                  </select>
                 </div>
               </div>
 
@@ -1866,14 +1937,29 @@ export default function AdminDashboard({
                   ))}
                 </div>
 
-                <div className="admin-search-box">
-                  <Search size={14} aria-hidden="true" />
-                  <input
-                    type="search"
-                    placeholder="Filter by email or action…"
-                    value={activitySearch}
-                    onChange={(e) => setActivitySearch(e.target.value)}
-                  />
+                <div className="admin-filter-row">
+                  <select
+                    className="admin-filter-select"
+                    aria-label="Filter activity by category"
+                    value={activityCategoryFilter}
+                    onChange={(e) => setActivityCategoryFilter(e.target.value)}
+                  >
+                    <option value="all">All Actions</option>
+                    <option value="tasks">Tasks</option>
+                    <option value="projects">Projects</option>
+                    <option value="collaborators">Collaborators</option>
+                    <option value="admin">Admin / Users</option>
+                  </select>
+                  <div className="admin-search-box">
+                    <Search size={14} aria-hidden="true" />
+                    <input
+                      type="search"
+                      placeholder="Filter by email or action…"
+                      aria-label="Search activities"
+                      value={activitySearch}
+                      onChange={(e) => setActivitySearch(e.target.value)}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -2030,14 +2116,39 @@ export default function AdminDashboard({
                           Latest transactional emails sent by Slate (Task Assigned, Task Completed, Daily Digest).
                         </p>
                       </div>
-                      <div className="admin-search-box">
-                        <Search size={14} aria-hidden="true" />
-                        <input
-                          type="search"
-                          placeholder="Search recipient, subject, or type…"
-                          value={emailSearch}
-                          onChange={(e) => setEmailSearch(e.target.value)}
-                        />
+                      <div className="admin-filter-row">
+                        <div className="admin-search-box">
+                          <Search size={14} aria-hidden="true" />
+                          <input
+                            type="search"
+                            placeholder="Search recipient or subject…"
+                            aria-label="Search email deliveries"
+                            value={emailSearch}
+                            onChange={(e) => setEmailSearch(e.target.value)}
+                          />
+                        </div>
+                        <select
+                          className="admin-filter-select"
+                          aria-label="Filter emails by type"
+                          value={emailKindFilter}
+                          onChange={(e) => setEmailKindFilter(e.target.value)}
+                        >
+                          <option value="all">All Types</option>
+                          <option value="task_assigned">Task Assigned</option>
+                          <option value="task_completed">Task Completed</option>
+                          <option value="daily_digest">Daily Digest</option>
+                          <option value="user_banned">Account Restricted</option>
+                        </select>
+                        <select
+                          className="admin-filter-select"
+                          aria-label="Filter emails by status"
+                          value={emailStatusFilter}
+                          onChange={(e) => setEmailStatusFilter(e.target.value)}
+                        >
+                          <option value="all">All Status</option>
+                          <option value="sent">Sent</option>
+                          <option value="failed">Failed</option>
+                        </select>
                       </div>
                     </div>
 
@@ -2215,14 +2326,27 @@ export default function AdminDashboard({
                           Object counts, used capacity, visibility, and per-file upload limits per bucket.
                         </p>
                       </div>
-                      <div className="admin-search-box">
-                        <Search size={14} aria-hidden="true" />
-                        <input
-                          type="search"
-                          placeholder="Search bucket name or visibility…"
-                          value={bucketSearch}
-                          onChange={(e) => setBucketSearch(e.target.value)}
-                        />
+                      <div className="admin-filter-row">
+                        <div className="admin-search-box">
+                          <Search size={14} aria-hidden="true" />
+                          <input
+                            type="search"
+                            placeholder="Search bucket name…"
+                            aria-label="Search storage buckets"
+                            value={bucketSearch}
+                            onChange={(e) => setBucketSearch(e.target.value)}
+                          />
+                        </div>
+                        <select
+                          className="admin-filter-select"
+                          aria-label="Filter buckets by visibility"
+                          value={bucketVisibilityFilter}
+                          onChange={(e) => setBucketVisibilityFilter(e.target.value)}
+                        >
+                          <option value="all">All Buckets</option>
+                          <option value="public">Public</option>
+                          <option value="private">Private</option>
+                        </select>
                       </div>
                     </div>
 

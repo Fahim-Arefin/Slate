@@ -2029,25 +2029,34 @@ export default function App() {
     [userId, userEmail, avatarUploading, showToast],
   );
 
-  const handleRemoveAvatar = useCallback(async () => {
+  const handleRemoveAvatar = useCallback(() => {
     if (!userId || !userEmail || avatarUploading) return;
-    setAvatarUploading(true);
-    try {
-      await removeUserAvatar(userId, userEmail);
-      setProfilesByEmail((prev) => {
-        const next = { ...prev };
-        delete next[userEmail];
-        return next;
-      });
-      showToast({ message: 'Profile photo removed' });
-    } catch (err) {
-      showToast({
-        message: err?.message || 'Failed to remove profile photo.',
-        variant: 'error',
-      });
-    } finally {
-      setAvatarUploading(false);
-    }
+    setConfirmDialog({
+      title: 'Remove profile photo?',
+      message:
+        'Your profile picture will be removed and replaced with your initials across boards and comments.',
+      confirmLabel: 'Remove Photo',
+      tone: 'danger',
+      onConfirm: async () => {
+        setAvatarUploading(true);
+        try {
+          await removeUserAvatar(userId, userEmail);
+          setProfilesByEmail((prev) => {
+            const next = { ...prev };
+            delete next[userEmail];
+            return next;
+          });
+          showToast({ message: 'Profile photo removed' });
+        } catch (err) {
+          showToast({
+            message: err?.message || 'Failed to remove profile photo.',
+            variant: 'error',
+          });
+        } finally {
+          setAvatarUploading(false);
+        }
+      },
+    });
   }, [userId, userEmail, avatarUploading, showToast]);
 
   useKeyboardShortcuts({
@@ -2252,6 +2261,7 @@ export default function App() {
               allTasks={tasks}
               projectsById={projectsById}
               subtasksByTaskId={subtasksByTaskId}
+              profilesByEmail={profilesByEmail}
               currentUserId={userId}
               currentUserEmail={userEmail}
               todayISO={todayISO}
