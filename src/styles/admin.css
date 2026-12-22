@@ -1046,6 +1046,21 @@
   gap: 0.55rem;
 }
 
+.admin-filter-select-slot {
+  width: 170px;
+  flex-shrink: 0;
+}
+
+.admin-role-select-slot {
+  width: 140px;
+}
+
+.admin-role-select-slot .custom-select-trigger {
+  height: 32px;
+  min-height: 32px;
+  font-size: 0.82rem;
+}
+
 .admin-filter-select {
   height: 36px;
   padding: 0 0.75rem;

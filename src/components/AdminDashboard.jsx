@@ -48,6 +48,7 @@ import {
   resolveCurrentUser,
 } from '../utils/adminTelemetry.js';
 import ConfirmModal from './ConfirmModal';
+import CustomSelect from './CustomSelect';
 import '../styles/admin.css';
 
 function SlateLogo() {
@@ -1460,20 +1461,22 @@ export default function AdminDashboard({
                     <label className="field-label" htmlFor="admin-new-role">
                       Role
                     </label>
-                    <div className="admin-select-wrap">
-                      <select
-                        id="admin-new-role"
-                        className="field-select admin-select"
-                        value={newRole}
-                        onChange={(e) => setNewRole(e.target.value)}
-                        disabled={creating}
-                      >
-                        <option value="user">User</option>
-                        {isSuperAdmin && <option value="admin">Admin</option>}
-                        {isSuperAdmin && <option value="super_admin">Super Admin</option>}
-                      </select>
-                      <ChevronDown size={14} className="admin-select-caret" aria-hidden="true" />
-                    </div>
+                    <CustomSelect
+                      id="admin-new-role"
+                      value={newRole}
+                      onChange={setNewRole}
+                      disabled={creating}
+                      ariaLabel="Role"
+                      options={[
+                        { value: 'user', label: 'User' },
+                        ...(isSuperAdmin
+                          ? [
+                              { value: 'admin', label: 'Admin' },
+                              { value: 'super_admin', label: 'Super Admin' },
+                            ]
+                          : []),
+                      ]}
+                    />
                   </div>
 
                   <div className="admin-create-submit-col">
@@ -1519,28 +1522,32 @@ export default function AdminDashboard({
                         onChange={(e) => setUserSearch(e.target.value)}
                       />
                     </div>
-                    <select
-                      className="admin-filter-select"
-                      aria-label="Filter users by role"
-                      value={userRoleFilter}
-                      onChange={(e) => setUserRoleFilter(e.target.value)}
-                    >
-                      <option value="all">All Roles</option>
-                      <option value="super_admin">Super Admin</option>
-                      <option value="admin">Admin</option>
-                      <option value="user">User</option>
-                    </select>
-                    <select
-                      className="admin-filter-select"
-                      aria-label="Filter users by status"
-                      value={userStatusFilter}
-                      onChange={(e) => setUserStatusFilter(e.target.value)}
-                    >
-                      <option value="all">All Status</option>
-                      <option value="active">Active</option>
-                      <option value="banned">Banned / Restricted</option>
-                      <option value="unverified">Unverified</option>
-                    </select>
+                    <div className="admin-filter-select-slot">
+                      <CustomSelect
+                        ariaLabel="Filter users by role"
+                        value={userRoleFilter}
+                        onChange={setUserRoleFilter}
+                        options={[
+                          { value: 'all', label: 'All Roles' },
+                          { value: 'super_admin', label: 'Super Admin' },
+                          { value: 'admin', label: 'Admin' },
+                          { value: 'user', label: 'User' },
+                        ]}
+                      />
+                    </div>
+                    <div className="admin-filter-select-slot">
+                      <CustomSelect
+                        ariaLabel="Filter users by status"
+                        value={userStatusFilter}
+                        onChange={setUserStatusFilter}
+                        options={[
+                          { value: 'all', label: 'All Status' },
+                          { value: 'active', label: 'Active' },
+                          { value: 'banned', label: 'Banned / Restricted' },
+                          { value: 'unverified', label: 'Unverified' },
+                        ]}
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -1688,21 +1695,20 @@ export default function AdminDashboard({
                               </td>
                               <td>
                                 {canChangeRole ? (
-                                  <div className="admin-select-wrap admin-select-wrap--compact">
-                                    <select
-                                      className="admin-role-select admin-select"
+                                  <div className="admin-role-select-slot">
+                                    <CustomSelect
                                       value={u.role}
                                       disabled={busyUserId === u.id}
-                                      onChange={(e) => handleRoleChange(u, e.target.value)}
-                                      aria-label={`Role for ${u.email}`}
-                                    >
-                                      <option value="user">User</option>
-                                      <option value="admin">Admin</option>
-                                      {isSuperAdmin && (
-                                        <option value="super_admin">Super Admin</option>
-                                      )}
-                                    </select>
-                                    <ChevronDown size={13} className="admin-select-caret" aria-hidden="true" />
+                                      onChange={(next) => handleRoleChange(u, next)}
+                                      ariaLabel={`Role for ${u.email}`}
+                                      options={[
+                                        { value: 'user', label: 'User' },
+                                        { value: 'admin', label: 'Admin' },
+                                        ...(isSuperAdmin
+                                          ? [{ value: 'super_admin', label: 'Super Admin' }]
+                                          : []),
+                                      ]}
+                                    />
                                   </div>
                                 ) : (
                                   <span className={`role-pill role-pill--${u.role}`}>
@@ -1833,17 +1839,19 @@ export default function AdminDashboard({
                       onChange={(e) => setProjectSearch(e.target.value)}
                     />
                   </div>
-                  <select
-                    className="admin-filter-select"
-                    aria-label="Filter projects by status"
-                    value={projectStatusFilter}
-                    onChange={(e) => setProjectStatusFilter(e.target.value)}
-                  >
-                    <option value="all">All Projects</option>
-                    <option value="overdue">Has Overdue</option>
-                    <option value="active">In Progress</option>
-                    <option value="completed">Completed</option>
-                  </select>
+                  <div className="admin-filter-select-slot">
+                    <CustomSelect
+                      ariaLabel="Filter projects by status"
+                      value={projectStatusFilter}
+                      onChange={setProjectStatusFilter}
+                      options={[
+                        { value: 'all', label: 'All Projects' },
+                        { value: 'overdue', label: 'Has Overdue' },
+                        { value: 'active', label: 'In Progress' },
+                        { value: 'completed', label: 'Completed' },
+                      ]}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1938,18 +1946,20 @@ export default function AdminDashboard({
                 </div>
 
                 <div className="admin-filter-row">
-                  <select
-                    className="admin-filter-select"
-                    aria-label="Filter activity by category"
-                    value={activityCategoryFilter}
-                    onChange={(e) => setActivityCategoryFilter(e.target.value)}
-                  >
-                    <option value="all">All Actions</option>
-                    <option value="tasks">Tasks</option>
-                    <option value="projects">Projects</option>
-                    <option value="collaborators">Collaborators</option>
-                    <option value="admin">Admin / Users</option>
-                  </select>
+                  <div className="admin-filter-select-slot">
+                    <CustomSelect
+                      ariaLabel="Filter activity by category"
+                      value={activityCategoryFilter}
+                      onChange={setActivityCategoryFilter}
+                      options={[
+                        { value: 'all', label: 'All Actions' },
+                        { value: 'tasks', label: 'Tasks' },
+                        { value: 'projects', label: 'Projects' },
+                        { value: 'collaborators', label: 'Collaborators' },
+                        { value: 'admin', label: 'Admin / Users' },
+                      ]}
+                    />
+                  </div>
                   <div className="admin-search-box">
                     <Search size={14} aria-hidden="true" />
                     <input
@@ -2127,28 +2137,32 @@ export default function AdminDashboard({
                             onChange={(e) => setEmailSearch(e.target.value)}
                           />
                         </div>
-                        <select
-                          className="admin-filter-select"
-                          aria-label="Filter emails by type"
-                          value={emailKindFilter}
-                          onChange={(e) => setEmailKindFilter(e.target.value)}
-                        >
-                          <option value="all">All Types</option>
-                          <option value="task_assigned">Task Assigned</option>
-                          <option value="task_completed">Task Completed</option>
-                          <option value="daily_digest">Daily Digest</option>
-                          <option value="user_banned">Account Restricted</option>
-                        </select>
-                        <select
-                          className="admin-filter-select"
-                          aria-label="Filter emails by status"
-                          value={emailStatusFilter}
-                          onChange={(e) => setEmailStatusFilter(e.target.value)}
-                        >
-                          <option value="all">All Status</option>
-                          <option value="sent">Sent</option>
-                          <option value="failed">Failed</option>
-                        </select>
+                        <div className="admin-filter-select-slot">
+                          <CustomSelect
+                            ariaLabel="Filter emails by type"
+                            value={emailKindFilter}
+                            onChange={setEmailKindFilter}
+                            options={[
+                              { value: 'all', label: 'All Types' },
+                              { value: 'task_assigned', label: 'Task Assigned' },
+                              { value: 'task_completed', label: 'Task Completed' },
+                              { value: 'daily_digest', label: 'Daily Digest' },
+                              { value: 'user_banned', label: 'Account Restricted' },
+                            ]}
+                          />
+                        </div>
+                        <div className="admin-filter-select-slot">
+                          <CustomSelect
+                            ariaLabel="Filter emails by status"
+                            value={emailStatusFilter}
+                            onChange={setEmailStatusFilter}
+                            options={[
+                              { value: 'all', label: 'All Status' },
+                              { value: 'sent', label: 'Sent' },
+                              { value: 'failed', label: 'Failed' },
+                            ]}
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -2337,16 +2351,18 @@ export default function AdminDashboard({
                             onChange={(e) => setBucketSearch(e.target.value)}
                           />
                         </div>
-                        <select
-                          className="admin-filter-select"
-                          aria-label="Filter buckets by visibility"
-                          value={bucketVisibilityFilter}
-                          onChange={(e) => setBucketVisibilityFilter(e.target.value)}
-                        >
-                          <option value="all">All Buckets</option>
-                          <option value="public">Public</option>
-                          <option value="private">Private</option>
-                        </select>
+                        <div className="admin-filter-select-slot">
+                          <CustomSelect
+                            ariaLabel="Filter buckets by visibility"
+                            value={bucketVisibilityFilter}
+                            onChange={setBucketVisibilityFilter}
+                            options={[
+                              { value: 'all', label: 'All Buckets' },
+                              { value: 'public', label: 'Public' },
+                              { value: 'private', label: 'Private' },
+                            ]}
+                          />
+                        </div>
                       </div>
                     </div>
 
