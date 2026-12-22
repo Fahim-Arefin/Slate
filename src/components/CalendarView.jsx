@@ -27,8 +27,8 @@ function buildCalendarDays(year, month) {
   return cells;
 }
 
-export default function CalendarView({ tasks = [], onEditTask }) {
-  const todayISO = getTodayISO();
+export default function CalendarView({ tasks = [], todayISO: todayISOProp, onEditTask }) {
+  const todayISO = todayISOProp || getTodayISO();
   const [cursor, setCursor] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };

@@ -119,12 +119,14 @@
   justify-content: center;
   min-width: 18px;
   height: 18px;
-  padding: 0 0.32rem;
+  padding: 0 0.34rem;
+  padding-block: 0;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
   font-size: 0.7rem;
   font-weight: 700;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 

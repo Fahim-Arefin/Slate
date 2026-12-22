@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Ban,
   CheckSquare,
+  ChevronRight,
   ExternalLink,
   Image as ImageIcon,
   Link2,
@@ -35,6 +36,18 @@ const PRESET_TAGS = ['bug', 'feature', 'urgent', 'design', 'backend', 'docs'];
 const MAX_TAGS = 8;
 const MAX_LINKS = 5;
 const MAX_IMAGES = 3;
+
+const STATUS_LABELS = {
+  todo: 'To Do',
+  in_progress: 'In Progress',
+  done: 'Done',
+};
+
+const PRIORITY_LABELS = {
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+};
 
 const RECURRENCE_OPTIONS = [
   { value: '', label: 'Does not repeat' },
@@ -89,6 +102,27 @@ function createInitialForm(editingTask, defaultStatus, defaultProjectId, templat
   };
 }
 
+function serializeFormSnapshot(form) {
+  return JSON.stringify({
+    title: form.title,
+    notes: form.notes,
+    collaboratorNote: form.collaboratorNote,
+    startDate: form.startDate,
+    endDate: form.endDate,
+    priority: form.priority,
+    status: form.status,
+    projectId: form.projectId,
+    assigneeEmail: form.assigneeEmail,
+    sendEmail: form.sendEmail,
+    tags: form.tags,
+    isBlocked: form.isBlocked,
+    blockedReason: form.blockedReason,
+    recurrenceRule: form.recurrenceRule,
+    links: form.links,
+    images: form.images,
+  });
+}
+
 function formatCommentTime(isoString) {
   if (!isoString) return '';
   const ts = Date.parse(isoString);
@@ -99,6 +133,17 @@ function formatCommentTime(isoString) {
     hour: 'numeric',
     minute: '2-digit',
   }).format(new Date(ts));
+}
+
+function getAuthorInitials(email) {
+  const clean = String(email || '').trim();
+  if (!clean) return '?';
+  const local = clean.split('@')[0] || clean;
+  const parts = local.split(/[._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return local.slice(0, 2).toUpperCase();
 }
 
 export default function TaskModal({
@@ -138,6 +183,18 @@ export default function TaskModal({
   const [form, setForm] = useState(() =>
     createInitialForm(editingTask, defaultStatus, defaultProjectId, templateDraft),
   );
+  const [initialSnapshot, setInitialSnapshot] = useState(() =>
+    serializeFormSnapshot(
+      createInitialForm(editingTask, defaultStatus, defaultProjectId, templateDraft),
+    ),
+  );
+  const [activeTab, setActiveTab] = useState('details');
+  const [openDisclosures, setOpenDisclosures] = useState({
+    tags: false,
+    images: false,
+    links: false,
+    blocked: false,
+  });
   const [error, setError] = useState('');
 
   // Tags input
@@ -154,9 +211,10 @@ export default function TaskModal({
   const [subtaskDraft, setSubtaskDraft] = useState('');
   const [subtaskBusy, setSubtaskBusy] = useState(false);
 
-  // Images + lightbox
+  // Images + lightbox (queue removals until Save so Cancel never breaks saved images)
   const [imageUrls, setImageUrls] = useState({});
   const [pendingImages, setPendingImages] = useState([]);
+  const [removedImagePaths, setRemovedImagePaths] = useState([]);
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState('');
   const [isDragOverImages, setIsDragOverImages] = useState(false);
@@ -176,7 +234,22 @@ export default function TaskModal({
     if (!dialog) return;
 
     if (isOpen) {
-      setForm(createInitialForm(editingTask, defaultStatus, defaultProjectId, templateDraft));
+      const nextForm = createInitialForm(
+        editingTask,
+        defaultStatus,
+        defaultProjectId,
+        templateDraft,
+      );
+      setForm(nextForm);
+      setInitialSnapshot(serializeFormSnapshot(nextForm));
+      setActiveTab('details');
+      setOpenDisclosures({
+        tags: nextForm.tags.length > 0,
+        images: nextForm.images.length > 0,
+        links: nextForm.links.length > 0,
+        blocked: Boolean(nextForm.isBlocked),
+      });
+      setRemovedImagePaths([]);
       setError('');
       setTagDraft('');
       setLinkTitle('');
@@ -353,6 +426,10 @@ export default function TaskModal({
     onClose();
   };
 
+  const toggleDisclosure = (key) => {
+    setOpenDisclosures((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   const handleChange = (field) => (event) => {
     const value = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -456,7 +533,8 @@ export default function TaskModal({
     setSubtaskBusy(true);
     try {
       const maxPos = localSubtasks.reduce(
-        (max, item) => (typeof item.position === 'number' && item.position > max ? item.position : max),
+        (max, item) =>
+          typeof item.position === 'number' && item.position > max ? item.position : max,
         0,
       );
       const created = await createSubtask(editingTaskId, trimmed, maxPos + 1000);
@@ -528,6 +606,7 @@ export default function TaskModal({
     }
 
     const toProcess = imageFiles.slice(0, remaining);
+    setOpenDisclosures((prev) => ({ ...prev, images: true }));
 
     if (!editingTaskId) {
       const queued = toProcess.map((file) => ({
@@ -561,17 +640,16 @@ export default function TaskModal({
     }
   };
 
-  const handleRemoveSavedImage = async (img) => {
+  // Queue storage deletion until handleSubmit so clicking Cancel never breaks saved images
+  const handleRemoveSavedImage = (img) => {
     if (!isOwner) return;
     setImageError('');
     setForm((prev) => ({
       ...prev,
       images: prev.images.filter((item) => item.path !== img.path),
     }));
-    try {
-      await deleteTaskImages([img.path]);
-    } catch {
-      // Non-blocking: reference is removed on save.
+    if (img.path) {
+      setRemovedImagePaths((prev) => (prev.includes(img.path) ? prev : [...prev, img.path]));
     }
   };
 
@@ -629,6 +707,15 @@ export default function TaskModal({
     }
   };
 
+  const isDirty = useMemo(() => {
+    if (!editingTask) return true;
+    return (
+      serializeFormSnapshot(form) !== initialSnapshot ||
+      pendingImages.length > 0 ||
+      removedImagePaths.length > 0
+    );
+  }, [editingTask, form, initialSnapshot, pendingImages.length, removedImagePaths.length]);
+
   const prevAssignee = (editingTask?.assigneeEmail || '').trim().toLowerCase();
   const nextAssignee = form.assigneeEmail.trim().toLowerCase();
   const willTriggerAssignEmail =
@@ -662,6 +749,14 @@ export default function TaskModal({
       return;
     }
 
+    if (removedImagePaths.length > 0) {
+      const pathsToDelete = [...removedImagePaths];
+      setRemovedImagePaths([]);
+      deleteTaskImages(pathsToDelete).catch(() => {
+        // Non-blocking storage cleanup.
+      });
+    }
+
     const assigneeEmail = nextAssignee;
     const assigneeName = assigneeEmail ? selectedAssigneeLabel : '';
 
@@ -689,6 +784,13 @@ export default function TaskModal({
   };
 
   const completedSubtaskCount = localSubtasks.filter((s) => s.isCompleted).length;
+  const checklistTotal = editingTaskId ? localSubtasks.length : pendingSubtasks.length;
+  const checklistPct =
+    editingTaskId && localSubtasks.length > 0
+      ? Math.round((completedSubtaskCount / localSubtasks.length) * 100)
+      : 0;
+
+  const effectiveTab = !editingTaskId && activeTab === 'comments' ? 'details' : activeTab;
 
   return (
     <dialog
@@ -699,11 +801,34 @@ export default function TaskModal({
       onClose={handleDialogClose}
       onPaste={handleModalPaste}
     >
-      <form className="modal-form" onSubmit={handleSubmit} noValidate>
-        <div className="modal-header">
-          <h1 id={titleId} className="modal-title">
-            {!editingTask ? 'New Task' : isOwner ? 'Edit Task' : 'Assigned Task'}
-          </h1>
+      <div className="v2-modal-shell">
+        {/* Pinned Header: always visible across all tabs */}
+        <header className="modal-header">
+          <div className="v2-modal-title-group">
+            <h1 id={titleId} className="modal-title">
+              {!editingTask ? 'New Task' : form.title.trim() || editingTask.title || 'Edit Task'}
+            </h1>
+            {editingTask && (
+              <div className="v2-modal-header-pills">
+                <span className={`v2-status-badge v2-status-badge--${form.status || 'todo'}`}>
+                  <span className="v2-status-dot" aria-hidden="true" />
+                  {STATUS_LABELS[form.status] ?? 'To Do'}
+                </span>
+                <span
+                  className={`badge badge-priority badge-priority--${form.priority || 'medium'}`}
+                >
+                  <span className="priority-dot" aria-hidden="true" />
+                  {PRIORITY_LABELS[form.priority] ?? 'Medium'}
+                </span>
+                {form.isBlocked && (
+                  <span className="badge v2-badge-blocked">
+                    <Ban size={11} aria-hidden="true" />
+                    Blocked
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
           <button
             type="button"
             className="card-icon-btn"
@@ -712,23 +837,64 @@ export default function TaskModal({
           >
             <X size={18} aria-hidden="true" />
           </button>
-        </div>
+        </header>
 
-        <div className="modal-body v2-modal-body">
-          {!isOwner && editingTask && (
-            <div className="modal-role-banner" role="note">
-              <Lock size={14} aria-hidden="true" />
-              <span>
-                Assigned to you. You can update <strong>Status</strong>,{' '}
-                <strong>Blocked</strong> state, toggle <strong>Checklist</strong> items, leave a{' '}
-                <strong>Collaborator Note</strong>, and post <strong>Comments</strong>.
-              </span>
-            </div>
+        {/* 3 Clean Tabs */}
+        <nav className="v2-modal-tabs" role="tablist" aria-label="Task sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === 'details'}
+            className={`v2-modal-tab${effectiveTab === 'details' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('details')}
+          >
+            <span>Details</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === 'checklist'}
+            className={`v2-modal-tab${effectiveTab === 'checklist' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('checklist')}
+          >
+            <CheckSquare size={14} aria-hidden="true" />
+            <span>Checklist</span>
+            <span className="v2-tab-count">
+              {editingTaskId ? `${completedSubtaskCount}/${localSubtasks.length}` : checklistTotal}
+            </span>
+          </button>
+
+          {editingTaskId && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveTab === 'comments'}
+              className={`v2-modal-tab${effectiveTab === 'comments' ? ' is-active' : ''}`}
+              onClick={() => setActiveTab('comments')}
+            >
+              <MessageSquare size={14} aria-hidden="true" />
+              <span>Comments</span>
+              <span className="v2-tab-count">{comments.length}</span>
+            </button>
           )}
+        </nav>
 
-          <div className="v2-modal-grid">
-            {/* LEFT COLUMN: Core Task Content, Checklist, Attachments & Comments */}
-            <div className="v2-modal-col-main">
+        {/* TAB 1: DETAILS (only tab wrapped in <form>) */}
+        {effectiveTab === 'details' && (
+          <form className="v2-modal-details-form" onSubmit={handleSubmit} noValidate>
+            <div className="modal-body v2-modal-body">
+              {!isOwner && editingTask && (
+                <div className="modal-role-banner" role="note">
+                  <Lock size={14} aria-hidden="true" />
+                  <span>
+                    Assigned to you. You can update <strong>Status</strong>,{' '}
+                    <strong>Blocked</strong> state, toggle <strong>Checklist</strong> items, leave a{' '}
+                    <strong>Collaborator Note</strong>, and post <strong>Comments</strong>.
+                  </span>
+                </div>
+              )}
+
               <div className="field">
                 <label htmlFor={titleInputId} className="field-label">
                   Title <span className="required-mark">*</span>
@@ -756,7 +922,7 @@ export default function TaskModal({
                 <textarea
                   id={notesInputId}
                   className="field-textarea"
-                  rows={2}
+                  rows={3}
                   placeholder={isOwner ? 'Add context or details...' : 'No instructions provided.'}
                   value={form.notes}
                   onChange={handleChange('notes')}
@@ -764,413 +930,7 @@ export default function TaskModal({
                 />
               </div>
 
-              {/* Checklists / Subtasks */}
-              <div className="field v2-modal-section">
-                <div className="v2-section-header">
-                  <span className="field-label">
-                    <CheckSquare size={13} aria-hidden="true" />
-                    <span>Checklist</span>
-                    {editingTaskId && localSubtasks.length > 0 && (
-                      <span className="optional-mark">
-                        ({completedSubtaskCount}/{localSubtasks.length})
-                      </span>
-                    )}
-                  </span>
-                </div>
-
-                {editingTaskId ? (
-                  localSubtasks.length > 0 && (
-                    <ul className="v2-subtask-list">
-                      {localSubtasks.map((sub) => (
-                        <li
-                          key={sub.id}
-                          className={`v2-subtask-item${sub.isCompleted ? ' is-done' : ''}`}
-                        >
-                          <label className="v2-subtask-label">
-                            <input
-                              type="checkbox"
-                              checked={sub.isCompleted}
-                              onChange={() => handleToggleSubtask(sub)}
-                            />
-                            <span>{sub.title}</span>
-                          </label>
-                          {isOwner && (
-                            <button
-                              type="button"
-                              className="card-icon-btn card-icon-btn--danger"
-                              onClick={() => handleDeleteSubtask(sub.id)}
-                              aria-label={`Delete subtask "${sub.title}"`}
-                            >
-                              <Trash2 size={12} aria-hidden="true" />
-                            </button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )
-                ) : (
-                  pendingSubtasks.length > 0 && (
-                    <ul className="v2-subtask-list">
-                      {pendingSubtasks.map((item, idx) => (
-                        <li key={`${item}-${idx}`} className="v2-subtask-item">
-                          <span className="v2-subtask-label">{item}</span>
-                          <button
-                            type="button"
-                            className="card-icon-btn card-icon-btn--danger"
-                            onClick={() =>
-                              setPendingSubtasks((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            aria-label={`Remove "${item}"`}
-                          >
-                            <Trash2 size={12} aria-hidden="true" />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )
-                )}
-
-                {isOwner && (
-                  <div className="v2-inline-add">
-                    <input
-                      type="text"
-                      className="field-input"
-                      placeholder="Add a checklist item…"
-                      maxLength={200}
-                      value={subtaskDraft}
-                      onChange={(e) => setSubtaskDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddSubtask();
-                        }
-                      }}
-                      disabled={subtaskBusy}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={handleAddSubtask}
-                      disabled={subtaskBusy || !subtaskDraft.trim()}
-                    >
-                      <Plus size={14} aria-hidden="true" />
-                      <span>Add</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Task Images */}
-              {(isOwner || form.images.length > 0) && (
-                <div className="field v2-modal-section">
-                  <span className="field-label">
-                    <ImageIcon size={13} aria-hidden="true" />
-                    <span>Images</span>
-                    <span className="optional-mark">
-                      ({totalImagesCount}/{MAX_IMAGES})
-                    </span>
-                  </span>
-
-                  {(form.images.length > 0 || pendingImages.length > 0) && (
-                    <div className="v2-image-grid">
-                      {form.images.map((img) => {
-                        const signedUrl = imageUrls[img.path];
-                        return (
-                          <div key={img.path} className="v2-image-thumb">
-                            {signedUrl ? (
-                              <button
-                                type="button"
-                                className="v2-image-thumb-btn"
-                                onClick={() => setLightboxUrl(signedUrl)}
-                                title={`View ${img.name || 'image'}`}
-                              >
-                                <img src={signedUrl} alt={img.name || 'Task attachment'} />
-                              </button>
-                            ) : (
-                              <div className="v2-image-thumb-placeholder">Loading…</div>
-                            )}
-                            {isOwner && (
-                              <button
-                                type="button"
-                                className="v2-image-remove-btn"
-                                onClick={() => handleRemoveSavedImage(img)}
-                                aria-label={`Remove ${img.name || 'image'}`}
-                              >
-                                <X size={12} aria-hidden="true" />
-                              </button>
-                            )}
-                            <span className="v2-image-meta">
-                              {img.size ? formatFileSize(img.size) : img.name}
-                            </span>
-                          </div>
-                        );
-                      })}
-
-                      {pendingImages.map((item) => (
-                        <div key={item.id} className="v2-image-thumb">
-                          <button
-                            type="button"
-                            className="v2-image-thumb-btn"
-                            onClick={() => setLightboxUrl(item.previewUrl)}
-                            title={`Preview ${item.name}`}
-                          >
-                            <img src={item.previewUrl} alt={item.name} />
-                          </button>
-                          <button
-                            type="button"
-                            className="v2-image-remove-btn"
-                            onClick={() => handleRemovePendingImage(item.id)}
-                            aria-label={`Remove ${item.name}`}
-                          >
-                            <X size={12} aria-hidden="true" />
-                          </button>
-                          <span className="v2-image-meta">{formatFileSize(item.size)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {isOwner && totalImagesCount < MAX_IMAGES && (
-                    <div
-                      className={`v2-image-dropzone${isDragOverImages ? ' is-drag-over' : ''}`}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setIsDragOverImages(true);
-                      }}
-                      onDragLeave={() => setIsDragOverImages(false)}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        setIsDragOverImages(false);
-                        handleImageFiles(e.dataTransfer?.files);
-                      }}
-                      onClick={() => fileInputRef.current?.click()}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          fileInputRef.current?.click();
-                        }
-                      }}
-                    >
-                      <Upload size={14} aria-hidden="true" />
-                      <span>
-                        {imageBusy
-                          ? 'Optimizing & uploading…'
-                          : 'Click, drop, or paste (Ctrl+V) an image'}
-                      </span>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="image/*"
-                        multiple
-                        hidden
-                        onChange={(e) => {
-                          handleImageFiles(e.target.files);
-                          e.target.value = '';
-                        }}
-                      />
-                    </div>
-                  )}
-
-                  {imageError && <p className="form-error">{imageError}</p>}
-                </div>
-              )}
-
-              {/* Reference Links */}
-              {(isOwner || form.links.length > 0) && (
-                <div className="field v2-modal-section">
-                  <span className="field-label">
-                    <Link2 size={13} aria-hidden="true" />
-                    <span>Reference Links</span>
-                    <span className="optional-mark">
-                      ({form.links.length}/{MAX_LINKS})
-                    </span>
-                  </span>
-
-                  {form.links.length > 0 && (
-                    <div className="v2-links-list">
-                      {form.links.map((link, idx) => (
-                        <div key={`${link.url}-${idx}`} className="v2-link-chip">
-                          <a
-                            href={link.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="v2-link-anchor"
-                          >
-                            <ExternalLink size={12} aria-hidden="true" />
-                            <span>{link.title || link.url}</span>
-                          </a>
-                          {isOwner && (
-                            <button
-                              type="button"
-                              className="v2-tag-remove"
-                              onClick={() => handleRemoveLink(idx)}
-                              aria-label={`Remove link ${link.title || link.url}`}
-                            >
-                              <X size={11} aria-hidden="true" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {isOwner && form.links.length < MAX_LINKS && (
-                    <div className="v2-link-inputs">
-                      <input
-                        type="text"
-                        className="field-input"
-                        placeholder="Label (optional)"
-                        maxLength={80}
-                        value={linkTitle}
-                        onChange={(e) => setLinkTitle(e.target.value)}
-                      />
-                      <input
-                        type="url"
-                        className="field-input"
-                        placeholder="https://…"
-                        maxLength={500}
-                        value={linkUrl}
-                        onChange={(e) => {
-                          setLinkUrl(e.target.value);
-                          if (linkError) setLinkError('');
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddLink();
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={handleAddLink}
-                        disabled={!linkUrl.trim()}
-                      >
-                        <Plus size={14} aria-hidden="true" />
-                        <span>Add</span>
-                      </button>
-                    </div>
-                  )}
-                  {linkError && <p className="form-error">{linkError}</p>}
-                </div>
-              )}
-
-              {/* Threaded Comments (existing tasks) */}
-              {editingTaskId && (
-                <div className="field v2-modal-section v2-comments-section">
-                  <span className="field-label">
-                    <MessageSquare size={13} aria-hidden="true" />
-                    <span>Comments</span>
-                    {comments.length > 0 && (
-                      <span className="optional-mark">({comments.length})</span>
-                    )}
-                  </span>
-
-                  {commentsLoading ? (
-                    <p className="v2-comments-empty">Loading comments…</p>
-                  ) : comments.length === 0 ? (
-                    <p className="v2-comments-empty">No comments yet.</p>
-                  ) : (
-                    <ul className="v2-comments-list">
-                      {comments.map((c) => {
-                        const canDelete = isOwner || (currentUserId && c.authorId === currentUserId);
-                        return (
-                          <li key={c.id} className="v2-comment-item">
-                            <div className="v2-comment-header">
-                              <span className="v2-comment-author">{c.authorEmail}</span>
-                              <span className="v2-comment-time">
-                                {formatCommentTime(c.createdAt)}
-                              </span>
-                              {canDelete && (
-                                <button
-                                  type="button"
-                                  className="card-icon-btn card-icon-btn--danger"
-                                  onClick={() => handleDeleteComment(c.id)}
-                                  aria-label="Delete comment"
-                                  title="Delete comment"
-                                >
-                                  <Trash2 size={12} aria-hidden="true" />
-                                </button>
-                              )}
-                            </div>
-                            <p className="v2-comment-body">{c.body}</p>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-
-                  <div className="v2-inline-add">
-                    <input
-                      type="text"
-                      className="field-input"
-                      placeholder="Write a comment…"
-                      maxLength={2000}
-                      value={commentDraft}
-                      onChange={(e) => setCommentDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handlePostComment();
-                        }
-                      }}
-                      disabled={commentBusy}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={handlePostComment}
-                      disabled={commentBusy || !commentDraft.trim()}
-                      aria-label="Post comment"
-                    >
-                      <Send size={13} aria-hidden="true" />
-                      <span>Post</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* RIGHT COLUMN: Metadata, Schedule, Assignment, Blocker & Tags */}
-            <aside className="v2-modal-col-side">
-              <div className="field-row">
-                <div className="field">
-                  <label htmlFor={statusId} className="field-label">
-                    Status
-                  </label>
-                  <select
-                    id={statusId}
-                    className="field-select"
-                    value={form.status}
-                    onChange={handleChange('status')}
-                  >
-                    <option value="todo">To Do</option>
-                    <option value="in_progress">In Progress</option>
-                    <option value="done">Done</option>
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label htmlFor={priorityId} className="field-label">
-                    Priority
-                  </label>
-                  <select
-                    id={priorityId}
-                    className="field-select"
-                    value={form.priority}
-                    onChange={handleChange('priority')}
-                    disabled={!isOwner}
-                  >
-                    <option value="high">High</option>
-                    <option value="medium">Medium</option>
-                    <option value="low">Low</option>
-                  </select>
-                </div>
-              </div>
-
+              {/* 2-col Dates + Quick Due Chips */}
               <div className="field-row">
                 <div className="field">
                   <label htmlFor={startDateId} className="field-label">
@@ -1238,27 +998,95 @@ export default function TaskModal({
                 </div>
               )}
 
+              {/* Compact Metadata Grid: Status, Priority, Project (if >1) */}
+              <div
+                className={
+                  isOwner && ownedProjects.length > 1 ? 'field-row field-row--3' : 'field-row'
+                }
+              >
+                <div className="field">
+                  <label htmlFor={statusId} className="field-label">
+                    Status
+                  </label>
+                  <select
+                    id={statusId}
+                    className="field-select"
+                    value={form.status}
+                    onChange={handleChange('status')}
+                  >
+                    <option value="todo">To Do</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="done">Done</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor={priorityId} className="field-label">
+                    Priority
+                  </label>
+                  <select
+                    id={priorityId}
+                    className="field-select"
+                    value={form.priority}
+                    onChange={handleChange('priority')}
+                    disabled={!isOwner}
+                  >
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                </div>
+
+                {isOwner && ownedProjects.length > 1 && (
+                  <div className="field">
+                    <label htmlFor={projectSelectId} className="field-label">
+                      Project
+                    </label>
+                    <select
+                      id={projectSelectId}
+                      className="field-select"
+                      value={form.projectId}
+                      onChange={handleChange('projectId')}
+                    >
+                      {ownedProjects.map((project) => (
+                        <option key={project.id} value={project.id}>
+                          {project.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {/* Assign To + Recurrence Row */}
               {isOwner ? (
-                <div className={ownedProjects.length > 1 ? 'field-row' : undefined}>
-                  {ownedProjects.length > 1 && (
-                    <div className="field">
-                      <label htmlFor={projectSelectId} className="field-label">
-                        Project
-                      </label>
-                      <select
-                        id={projectSelectId}
-                        className="field-select"
-                        value={form.projectId}
-                        onChange={handleChange('projectId')}
-                      >
-                        {ownedProjects.map((project) => (
-                          <option key={project.id} value={project.id}>
-                            {project.name}
+                <div className="field-row">
+                  <div className="field">
+                    <label htmlFor={assigneeId} className="field-label">
+                      Assign To <span className="optional-mark">(optional)</span>
+                    </label>
+                    <select
+                      id={assigneeId}
+                      className="field-select"
+                      value={form.assigneeEmail}
+                      onChange={handleChange('assigneeEmail')}
+                    >
+                      <option value="">Unassigned (Me)</option>
+                      {collaborators.map((collab) => (
+                        <option key={collab.id} value={collab.email}>
+                          {collab.name} ({collab.email})
+                        </option>
+                      ))}
+                      {form.assigneeEmail &&
+                        !collaborators.some(
+                          (c) => c.email.toLowerCase() === form.assigneeEmail.toLowerCase(),
+                        ) && (
+                          <option value={form.assigneeEmail}>
+                            {editingTask?.assigneeName || form.assigneeEmail} ({form.assigneeEmail})
                           </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                        )}
+                    </select>
+                  </div>
 
                   <div className="field">
                     <label htmlFor={recurrenceId} className="field-label">
@@ -1292,153 +1120,22 @@ export default function TaskModal({
                 )
               )}
 
-              {isOwner && (
-                <div className="field">
-                  <label htmlFor={assigneeId} className="field-label">
-                    Assign To <span className="optional-mark">(optional)</span>
-                  </label>
-                  <select
-                    id={assigneeId}
-                    className="field-select"
-                    value={form.assigneeEmail}
-                    onChange={handleChange('assigneeEmail')}
-                  >
-                    <option value="">Unassigned (Me)</option>
-                    {collaborators.map((collab) => (
-                      <option key={collab.id} value={collab.email}>
-                        {collab.name} ({collab.email})
-                      </option>
-                    ))}
-                    {form.assigneeEmail &&
-                      !collaborators.some(
-                        (c) => c.email.toLowerCase() === form.assigneeEmail.toLowerCase(),
-                      ) && (
-                        <option value={form.assigneeEmail}>
-                          {editingTask?.assigneeName || form.assigneeEmail} ({form.assigneeEmail})
-                        </option>
-                      )}
-                  </select>
-
-                  {willTriggerAssignEmail && (
-                    <label htmlFor={sendEmailId} className="email-notify-toggle">
-                      <input
-                        id={sendEmailId}
-                        type="checkbox"
-                        checked={form.sendEmail}
-                        onChange={handleChange('sendEmail')}
-                      />
-                      <Mail size={14} aria-hidden="true" />
-                      <span>Send email notification to {selectedAssigneeLabel}</span>
-                    </label>
-                  )}
-                </div>
-              )}
-
-              {/* Blocked toggle + reason (editable by BOTH owner AND collaborator) */}
-              <div className={`v2-blocked-box${form.isBlocked ? ' is-blocked' : ''}`}>
-                <label htmlFor={blockedId} className="v2-blocked-toggle">
+              {willTriggerAssignEmail && (
+                <label htmlFor={sendEmailId} className="email-notify-toggle">
                   <input
-                    id={blockedId}
+                    id={sendEmailId}
                     type="checkbox"
-                    checked={form.isBlocked}
-                    onChange={handleChange('isBlocked')}
+                    checked={form.sendEmail}
+                    onChange={handleChange('sendEmail')}
                   />
-                  <Ban size={14} aria-hidden="true" />
-                  <span>Mark as Blocked</span>
+                  <Mail size={14} aria-hidden="true" />
+                  <span>Send email notification to {selectedAssigneeLabel}</span>
                 </label>
-                {form.isBlocked && (
-                  <input
-                    id={blockedReasonId}
-                    type="text"
-                    className="field-input v2-blocked-reason-input"
-                    placeholder="Why is this task blocked? (optional)"
-                    maxLength={300}
-                    value={form.blockedReason}
-                    onChange={handleChange('blockedReason')}
-                    aria-label="Blocker reason"
-                  />
-                )}
-              </div>
-
-              {/* Tags / Labels */}
-              {(isOwner || form.tags.length > 0) && (
-                <div className="field v2-modal-section">
-                  <span className="field-label">
-                    <Tag size={13} aria-hidden="true" />
-                    <span>Tags</span>
-                    <span className="optional-mark">
-                      ({form.tags.length}/{MAX_TAGS})
-                    </span>
-                  </span>
-
-                  {form.tags.length > 0 && (
-                    <div className="v2-tag-list">
-                      {form.tags.map((tag) => (
-                        <span key={tag} className="v2-tag-pill">
-                          #{tag}
-                          {isOwner && (
-                            <button
-                              type="button"
-                              className="v2-tag-remove"
-                              onClick={() => handleRemoveTag(tag)}
-                              aria-label={`Remove tag ${tag}`}
-                            >
-                              <X size={11} aria-hidden="true" />
-                            </button>
-                          )}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {isOwner && form.tags.length < MAX_TAGS && (
-                    <>
-                      <div className="v2-inline-add">
-                        <input
-                          type="text"
-                          className="field-input"
-                          placeholder="Add custom tag…"
-                          maxLength={32}
-                          value={tagDraft}
-                          onChange={(e) => setTagDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleAddTag(tagDraft);
-                            }
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => handleAddTag(tagDraft)}
-                          disabled={!tagDraft.trim()}
-                        >
-                          <Plus size={14} aria-hidden="true" />
-                          <span>Add</span>
-                        </button>
-                      </div>
-                      <div className="v2-tag-presets">
-                        {PRESET_TAGS.filter(
-                          (preset) => !form.tags.some((t) => t.toLowerCase() === preset),
-                        ).map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            className="date-preset-chip"
-                            onClick={() => handleAddTag(preset)}
-                          >
-                            +{preset}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
               )}
 
+              {/* Collaborator Note (editable by collaborator, read-only for owner) */}
               {!isOwner && editingTask && (
-                <div className="field v2-modal-section">
+                <div className="field">
                   <label htmlFor={collabNoteInputId} className="field-label field-label--collab">
                     <MessageSquare size={13} aria-hidden="true" />
                     <span>Collaborator Note</span>
@@ -1468,29 +1165,663 @@ export default function TaskModal({
                   <p className="collab-note-readonly-body">{editingTask.collaboratorNote.trim()}</p>
                 </div>
               )}
-            </aside>
+
+              {/* 4 Clean Collapsible Disclosure Rows */}
+              <div className="v2-disclosures">
+                {/* 1. Tags */}
+                {(isOwner || form.tags.length > 0) && (
+                  <details
+                    className={`v2-disclosure${openDisclosures.tags ? ' is-open' : ''}`}
+                    open={openDisclosures.tags}
+                  >
+                    <summary
+                      className="v2-disclosure-summary"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        toggleDisclosure('tags');
+                      }}
+                    >
+                      <ChevronRight size={14} className="v2-disclosure-chevron" aria-hidden="true" />
+                      <Tag size={14} className="v2-disclosure-icon" aria-hidden="true" />
+                      <span className="v2-disclosure-label">Tags</span>
+                      <span className="v2-badge-pill">
+                        {form.tags.length}/{MAX_TAGS}
+                      </span>
+                      {!openDisclosures.tags && form.tags.length > 0 && (
+                        <span className="v2-disclosure-preview">
+                          {form.tags.slice(0, 3).map((tag) => (
+                            <span key={tag} className="v2-tag-pill">
+                              #{tag}
+                            </span>
+                          ))}
+                          {form.tags.length > 3 && (
+                            <span className="v2-tag-pill v2-tag-pill--more">
+                              +{form.tags.length - 3}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </summary>
+
+                    <div className="v2-disclosure-body">
+                      {form.tags.length > 0 && (
+                        <div className="v2-tag-list">
+                          {form.tags.map((tag) => (
+                            <span key={tag} className="v2-tag-pill">
+                              #{tag}
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  className="v2-tag-remove"
+                                  onClick={() => handleRemoveTag(tag)}
+                                  aria-label={`Remove tag ${tag}`}
+                                >
+                                  <X size={11} aria-hidden="true" />
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {isOwner && form.tags.length < MAX_TAGS && (
+                        <>
+                          <div className="v2-inline-add">
+                            <input
+                              type="text"
+                              className="field-input"
+                              placeholder="Add custom tag…"
+                              maxLength={32}
+                              value={tagDraft}
+                              onChange={(e) => setTagDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddTag(tagDraft);
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => handleAddTag(tagDraft)}
+                              disabled={!tagDraft.trim()}
+                            >
+                              <Plus size={14} aria-hidden="true" />
+                              <span>Add</span>
+                            </button>
+                          </div>
+                          <div className="v2-tag-presets">
+                            {PRESET_TAGS.filter(
+                              (preset) => !form.tags.some((t) => t.toLowerCase() === preset),
+                            ).map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                className="date-preset-chip"
+                                onClick={() => handleAddTag(preset)}
+                              >
+                                +{preset}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </details>
+                )}
+
+                {/* 2. Images */}
+                {(isOwner || totalImagesCount > 0) && (
+                  <details
+                    className={`v2-disclosure${openDisclosures.images ? ' is-open' : ''}`}
+                    open={openDisclosures.images}
+                  >
+                    <summary
+                      className="v2-disclosure-summary"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        toggleDisclosure('images');
+                      }}
+                    >
+                      <ChevronRight size={14} className="v2-disclosure-chevron" aria-hidden="true" />
+                      <ImageIcon size={14} className="v2-disclosure-icon" aria-hidden="true" />
+                      <span className="v2-disclosure-label">Images</span>
+                      <span className="v2-badge-pill">
+                        {totalImagesCount}/{MAX_IMAGES}
+                      </span>
+                    </summary>
+
+                    <div className="v2-disclosure-body">
+                      {(form.images.length > 0 || pendingImages.length > 0) && (
+                        <div className="v2-image-grid">
+                          {form.images.map((img) => {
+                            const signedUrl = imageUrls[img.path];
+                            return (
+                              <div key={img.path} className="v2-image-thumb">
+                                {signedUrl ? (
+                                  <button
+                                    type="button"
+                                    className="v2-image-thumb-btn"
+                                    onClick={() => setLightboxUrl(signedUrl)}
+                                    title={`View ${img.name || 'image'}`}
+                                  >
+                                    <img src={signedUrl} alt={img.name || 'Task attachment'} />
+                                  </button>
+                                ) : (
+                                  <div className="v2-image-thumb-placeholder">Loading…</div>
+                                )}
+                                {isOwner && (
+                                  <button
+                                    type="button"
+                                    className="v2-image-remove-btn"
+                                    onClick={() => handleRemoveSavedImage(img)}
+                                    aria-label={`Remove ${img.name || 'image'}`}
+                                  >
+                                    <X size={12} aria-hidden="true" />
+                                  </button>
+                                )}
+                                <span className="v2-image-meta">
+                                  {img.size ? formatFileSize(img.size) : img.name}
+                                </span>
+                              </div>
+                            );
+                          })}
+
+                          {pendingImages.map((item) => (
+                            <div key={item.id} className="v2-image-thumb">
+                              <button
+                                type="button"
+                                className="v2-image-thumb-btn"
+                                onClick={() => setLightboxUrl(item.previewUrl)}
+                                title={`Preview ${item.name}`}
+                              >
+                                <img src={item.previewUrl} alt={item.name} />
+                              </button>
+                              <button
+                                type="button"
+                                className="v2-image-remove-btn"
+                                onClick={() => handleRemovePendingImage(item.id)}
+                                aria-label={`Remove ${item.name}`}
+                              >
+                                <X size={12} aria-hidden="true" />
+                              </button>
+                              <span className="v2-image-meta">{formatFileSize(item.size)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {isOwner && totalImagesCount < MAX_IMAGES && (
+                        <div
+                          className={`v2-image-dropzone${isDragOverImages ? ' is-drag-over' : ''}`}
+                          onDragOver={(e) => {
+                            e.preventDefault();
+                            setIsDragOverImages(true);
+                          }}
+                          onDragLeave={() => setIsDragOverImages(false)}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            setIsDragOverImages(false);
+                            handleImageFiles(e.dataTransfer?.files);
+                          }}
+                          onClick={() => fileInputRef.current?.click()}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              fileInputRef.current?.click();
+                            }
+                          }}
+                        >
+                          <Upload size={14} aria-hidden="true" />
+                          <span>
+                            {imageBusy
+                              ? 'Optimizing & uploading…'
+                              : 'Click, drop, or paste (Ctrl+V) an image'}
+                          </span>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/*"
+                            multiple
+                            hidden
+                            onChange={(e) => {
+                              handleImageFiles(e.target.files);
+                              e.target.value = '';
+                            }}
+                          />
+                        </div>
+                      )}
+
+                      {imageError && <p className="form-error">{imageError}</p>}
+                    </div>
+                  </details>
+                )}
+
+                {/* 3. Reference Links */}
+                {(isOwner || form.links.length > 0) && (
+                  <details
+                    className={`v2-disclosure${openDisclosures.links ? ' is-open' : ''}`}
+                    open={openDisclosures.links}
+                  >
+                    <summary
+                      className="v2-disclosure-summary"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        toggleDisclosure('links');
+                      }}
+                    >
+                      <ChevronRight size={14} className="v2-disclosure-chevron" aria-hidden="true" />
+                      <Link2 size={14} className="v2-disclosure-icon" aria-hidden="true" />
+                      <span className="v2-disclosure-label">Reference Links</span>
+                      <span className="v2-badge-pill">
+                        {form.links.length}/{MAX_LINKS}
+                      </span>
+                    </summary>
+
+                    <div className="v2-disclosure-body">
+                      {form.links.length > 0 && (
+                        <div className="v2-links-list">
+                          {form.links.map((link, idx) => (
+                            <div key={`${link.url}-${idx}`} className="v2-link-chip">
+                              <a
+                                href={link.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="v2-link-anchor"
+                              >
+                                <ExternalLink size={12} aria-hidden="true" />
+                                <span>{link.title || link.url}</span>
+                              </a>
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  className="v2-tag-remove"
+                                  onClick={() => handleRemoveLink(idx)}
+                                  aria-label={`Remove link ${link.title || link.url}`}
+                                >
+                                  <X size={11} aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {isOwner && form.links.length < MAX_LINKS && (
+                        <div className="v2-link-inputs">
+                          <input
+                            type="text"
+                            className="field-input"
+                            placeholder="Label (optional)"
+                            maxLength={80}
+                            value={linkTitle}
+                            onChange={(e) => setLinkTitle(e.target.value)}
+                          />
+                          <input
+                            type="url"
+                            className="field-input"
+                            placeholder="https://…"
+                            maxLength={500}
+                            value={linkUrl}
+                            onChange={(e) => {
+                              setLinkUrl(e.target.value);
+                              if (linkError) setLinkError('');
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddLink();
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={handleAddLink}
+                            disabled={!linkUrl.trim()}
+                          >
+                            <Plus size={14} aria-hidden="true" />
+                            <span>Add</span>
+                          </button>
+                        </div>
+                      )}
+                      {linkError && <p className="form-error">{linkError}</p>}
+                    </div>
+                  </details>
+                )}
+
+                {/* 4. Mark as Blocked */}
+                <details
+                  className={`v2-disclosure${openDisclosures.blocked ? ' is-open' : ''}${
+                    form.isBlocked ? ' is-blocked' : ''
+                  }`}
+                  open={openDisclosures.blocked}
+                >
+                  <summary
+                    className="v2-disclosure-summary"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      toggleDisclosure('blocked');
+                    }}
+                  >
+                    <ChevronRight size={14} className="v2-disclosure-chevron" aria-hidden="true" />
+                    <Ban size={14} className="v2-disclosure-icon" aria-hidden="true" />
+                    <span className="v2-disclosure-label">Mark as Blocked</span>
+                    {form.isBlocked && (
+                      <span className="badge v2-badge-blocked">Blocked</span>
+                    )}
+                  </summary>
+
+                  <div className="v2-disclosure-body">
+                    <div className={`v2-blocked-box${form.isBlocked ? ' is-blocked' : ''}`}>
+                      <label htmlFor={blockedId} className="v2-blocked-toggle">
+                        <input
+                          id={blockedId}
+                          type="checkbox"
+                          checked={form.isBlocked}
+                          onChange={handleChange('isBlocked')}
+                        />
+                        <Ban size={14} aria-hidden="true" />
+                        <span>Task is currently blocked</span>
+                      </label>
+                      {form.isBlocked && (
+                        <input
+                          id={blockedReasonId}
+                          type="text"
+                          className="field-input v2-blocked-reason-input"
+                          placeholder="Why is this task blocked? (optional)"
+                          maxLength={300}
+                          value={form.blockedReason}
+                          onChange={handleChange('blockedReason')}
+                          aria-label="Blocker reason"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </details>
+              </div>
+
+              {error && (
+                <p id={errorId} className="form-error" role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => dialogRef.current?.close()}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={imageBusy || (Boolean(editingTask) && !isDirty)}
+              >
+                {!editingTask ? 'Create Task' : isOwner ? 'Save Changes' : 'Update Progress'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* TAB 2: CHECKLIST (OUTSIDE <form> — instant save) */}
+        {effectiveTab === 'checklist' && (
+          <div className="v2-modal-tab-panel" role="tabpanel" aria-label="Checklist">
+            <div className="modal-body v2-modal-body">
+              <div className="v2-checklist-progress">
+                <div className="v2-checklist-progress-header">
+                  <span className="v2-checklist-progress-label">
+                    {editingTaskId
+                      ? `${completedSubtaskCount} of ${localSubtasks.length} completed`
+                      : `${pendingSubtasks.length} ${
+                          pendingSubtasks.length === 1 ? 'item' : 'items'
+                        } queued`}
+                  </span>
+                  {editingTaskId && localSubtasks.length > 0 && (
+                    <span className="v2-checklist-progress-pct">{checklistPct}%</span>
+                  )}
+                </div>
+                {editingTaskId && (
+                  <div className="v2-checklist-progress-bar" aria-hidden="true">
+                    <div
+                      className="v2-checklist-progress-fill"
+                      style={{ width: `${checklistPct}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {editingTaskId ? (
+                localSubtasks.length > 0 ? (
+                  <ul className="v2-subtask-list">
+                    {localSubtasks.map((sub) => (
+                      <li
+                        key={sub.id}
+                        className={`v2-subtask-item${sub.isCompleted ? ' is-done' : ''}`}
+                      >
+                        <label className="v2-subtask-label">
+                          <input
+                            type="checkbox"
+                            checked={sub.isCompleted}
+                            onChange={() => handleToggleSubtask(sub)}
+                          />
+                          <span>{sub.title}</span>
+                        </label>
+                        {isOwner && (
+                          <button
+                            type="button"
+                            className="card-icon-btn card-icon-btn--danger"
+                            onClick={() => handleDeleteSubtask(sub.id)}
+                            aria-label={`Delete subtask "${sub.title}"`}
+                          >
+                            <Trash2 size={12} aria-hidden="true" />
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="v2-comments-empty">
+                    No checklist items yet.{isOwner ? ' Add one below to break down this task.' : ''}
+                  </p>
+                )
+              ) : pendingSubtasks.length > 0 ? (
+                <ul className="v2-subtask-list">
+                  {pendingSubtasks.map((item, idx) => (
+                    <li key={`${item}-${idx}`} className="v2-subtask-item">
+                      <span className="v2-subtask-label">{item}</span>
+                      <button
+                        type="button"
+                        className="card-icon-btn card-icon-btn--danger"
+                        onClick={() =>
+                          setPendingSubtasks((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label={`Remove "${item}"`}
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="v2-comments-empty">
+                  Add checklist items to be created alongside this task.
+                </p>
+              )}
+
+              {isOwner && (
+                <div className="v2-inline-add">
+                  <input
+                    type="text"
+                    className="field-input"
+                    placeholder="Add a checklist item… (Enter)"
+                    maxLength={200}
+                    value={subtaskDraft}
+                    onChange={(e) => setSubtaskDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddSubtask();
+                      }
+                    }}
+                    disabled={subtaskBusy}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleAddSubtask}
+                    disabled={subtaskBusy || !subtaskDraft.trim()}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    <span>Add</span>
+                  </button>
+                </div>
+              )}
+
+              {error && (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+
+            <div className="v2-autosave-footer">
+              <span className="v2-autosave-status">
+                <span className="v2-autosave-dot" aria-hidden="true" />
+                <span>
+                  {editingTaskId
+                    ? 'Checklist saves automatically'
+                    : 'Items save when you create this task'}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => dialogRef.current?.close()}
+              >
+                Close
+              </button>
+            </div>
           </div>
+        )}
 
-          {error && (
-            <p id={errorId} className="form-error" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
+        {/* TAB 3: COMMENTS (OUTSIDE <form> — instant save, existing tasks only) */}
+        {effectiveTab === 'comments' && editingTaskId && (
+          <div className="v2-modal-tab-panel" role="tabpanel" aria-label="Comments">
+            <div className="modal-body v2-modal-body v2-comments-tab-body">
+              {editingTask?.collaboratorNote?.trim() && (
+                <div className="v2-comments-pinned" role="note">
+                  <div className="v2-comments-pinned-header">
+                    <MessageSquare size={13} aria-hidden="true" />
+                    <span>
+                      Pinned Collaborator Note
+                      {editingTask.assigneeName ? ` · ${editingTask.assigneeName}` : ''}
+                    </span>
+                  </div>
+                  <p className="v2-comments-pinned-body">{editingTask.collaboratorNote.trim()}</p>
+                </div>
+              )}
 
-        <div className="modal-footer">
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => dialogRef.current?.close()}
-          >
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={imageBusy}>
-            {!editingTask ? 'Create Task' : isOwner ? 'Save Changes' : 'Update Progress'}
-          </button>
-        </div>
-      </form>
+              {commentsLoading ? (
+                <p className="v2-comments-empty">Loading comments…</p>
+              ) : comments.length === 0 ? (
+                <p className="v2-comments-empty">
+                  No comments yet. Start a discussion with your team below.
+                </p>
+              ) : (
+                <ul className="v2-comments-list">
+                  {comments.map((c) => {
+                    const isOwn = Boolean(currentUserId && c.authorId === currentUserId);
+                    const canDelete = isOwner || isOwn;
+                    return (
+                      <li key={c.id} className={`v2-comment-row${isOwn ? ' is-own' : ''}`}>
+                        <span className="v2-comment-avatar" aria-hidden="true">
+                          {getAuthorInitials(c.authorEmail)}
+                        </span>
+                        <div className={`v2-comment-item${isOwn ? ' is-own' : ''}`}>
+                          <div className="v2-comment-header">
+                            <span className="v2-comment-author">{c.authorEmail}</span>
+                            {isOwn && <span className="v2-comment-you">you</span>}
+                            <span className="v2-comment-time">
+                              {formatCommentTime(c.createdAt)}
+                            </span>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                className="card-icon-btn card-icon-btn--danger v2-comment-delete-btn"
+                                onClick={() => handleDeleteComment(c.id)}
+                                aria-label="Delete comment"
+                                title="Delete comment"
+                              >
+                                <Trash2 size={12} aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                          <p className="v2-comment-body">{c.body}</p>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {error && (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+
+            <div className="v2-comment-composer">
+              <input
+                type="text"
+                className="field-input"
+                placeholder="Write a comment… (Press Enter to post)"
+                maxLength={2000}
+                value={commentDraft}
+                onChange={(e) => setCommentDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handlePostComment();
+                  }
+                }}
+                disabled={commentBusy}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handlePostComment}
+                disabled={commentBusy || !commentDraft.trim()}
+                aria-label="Post comment"
+              >
+                <Send size={13} aria-hidden="true" />
+                <span>Post</span>
+              </button>
+            </div>
+
+            <div className="v2-autosave-footer">
+              <span className="v2-autosave-status">
+                <span className="v2-autosave-dot" aria-hidden="true" />
+                <span>Comments save automatically</span>
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => dialogRef.current?.close()}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
 
       {lightboxUrl && (
         <div

@@ -43,10 +43,11 @@ export default function DelegatedView({
   allTasks = [],
   projectsById = {},
   currentUserId,
+  todayISO: todayISOProp,
   onEditTask,
   onSelectProject,
 }) {
-  const todayISO = getTodayISO();
+  const todayISO = todayISOProp || getTodayISO();
 
   const groups = useMemo(() => {
     const byEmail = new Map();

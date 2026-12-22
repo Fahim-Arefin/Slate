@@ -30,6 +30,15 @@ export default function KanbanBoard({
   todayISO,
   searchQuery = '',
   onSearchChange,
+  priorityFilter = 'all',
+  onPriorityChange,
+  assigneeFilter = 'all',
+  onAssigneeChange,
+  collaborators = [],
+  activeFilterCount = 0,
+  onResetFilters,
+  autoResetFilters = true,
+  onToggleAutoResetFilters,
   sortBy = 'smart',
   onSortChange,
   totalVisible,
@@ -63,6 +72,25 @@ export default function KanbanBoard({
       );
     }
     return map;
+  }, [tasks, todayISO, sortBy]);
+
+  const sortedListTasks = useMemo(() => {
+    if (sortBy === 'smart') {
+      const active = sortColumnTasks(
+        tasks.filter((task) => task.status !== 'done'),
+        'todo',
+        todayISO,
+        'smart',
+      );
+      const done = sortColumnTasks(
+        tasks.filter((task) => task.status === 'done'),
+        'done',
+        todayISO,
+        'smart',
+      );
+      return [...active, ...done];
+    }
+    return sortColumnTasks(tasks, 'todo', todayISO, sortBy);
   }, [tasks, todayISO, sortBy]);
 
   const resetDragState = () => {
@@ -222,7 +250,7 @@ export default function KanbanBoard({
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    className={`v2-view-tab${isActive ? ' is-active' : ''}`}
+                    className={`v2-view-btn${isActive ? ' is-active' : ''}`}
                     onClick={() => onChangeProjectView(id)}
                   >
                     <Icon size={14} aria-hidden="true" />
@@ -238,23 +266,34 @@ export default function KanbanBoard({
       <BoardToolbar
         searchQuery={searchQuery}
         onSearchChange={onSearchChange}
+        priorityFilter={priorityFilter}
+        onPriorityChange={onPriorityChange}
+        assigneeFilter={assigneeFilter}
+        onAssigneeChange={onAssigneeChange}
+        assignees={isViewingCollabProject ? [] : collaborators}
         sortBy={sortBy}
         onSortChange={onSortChange}
+        showSort={projectView !== 'calendar'}
+        activeFilterCount={activeFilterCount}
+        onResetFilters={onResetFilters}
+        autoResetOnSwitch={autoResetFilters}
+        onToggleAutoReset={onToggleAutoResetFilters}
         totalVisible={totalVisible}
         totalTasks={totalTasks}
       />
 
       {projectView === 'list' ? (
         <ListView
-          tasks={tasks}
+          tasks={sortedListTasks}
           subtasksByTaskId={subtasksByTaskId}
+          todayISO={todayISO}
           onEditTask={onEditTask}
           onToggleDone={onToggleDone}
           onDeleteTask={onDeleteTask}
           currentUserId={currentUserId}
         />
       ) : projectView === 'calendar' ? (
-        <CalendarView tasks={tasks} onEditTask={onEditTask} />
+        <CalendarView tasks={tasks} todayISO={todayISO} onEditTask={onEditTask} />
       ) : (
         <div className="kanban-grid">
         {COLUMNS.map((column) => {
@@ -314,7 +353,9 @@ export default function KanbanBoard({
               >
                 {!isViewingCollabProject && column.id === 'todo' && onQuickAddTask && (
                   <form className="quick-add-form" onSubmit={handleQuickAddSubmit}>
-                    <Plus size={15} className="quick-add-icon" aria-hidden="true" />
+                    <span className="quick-add-badge" aria-hidden="true">
+                      <Plus size={14} />
+                    </span>
                     <input
                       type="text"
                       className="quick-add-input"
@@ -323,6 +364,11 @@ export default function KanbanBoard({
                       placeholder="Quick add a task… (Enter)"
                       aria-label="Quick add a task to To Do"
                     />
+                    {quickTitle.trim() && (
+                      <button type="submit" className="quick-add-submit">
+                        Add ↵
+                      </button>
+                    )}
                   </form>
                 )}
 

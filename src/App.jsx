@@ -9,6 +9,7 @@ import DelegatedView from './components/DelegatedView';
 import Header from './components/Header';
 import KanbanBoard from './components/KanbanBoard';
 import MyFocusView from './components/MyFocusView';
+import ShortcutsModal from './components/ShortcutsModal';
 import Sidebar from './components/Sidebar';
 import TaskModal from './components/TaskModal';
 import TaskTemplatesModal from './components/TaskTemplatesModal';
@@ -196,6 +197,7 @@ export default function App() {
   const [templates, setTemplates] = useState([]);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [templatesBusy, setTemplatesBusy] = useState(false);
   const [templateDraft, setTemplateDraft] = useState(null);
 
@@ -786,9 +788,10 @@ export default function App() {
         typeof task.assigneeEmail === 'string' &&
         task.assigneeEmail.trim().toLowerCase() === userEmail;
       if (isMine || isAssignedToMe) {
+        const isBlocked = Boolean(task.isBlocked);
         const isOverdue = Boolean(task.endDate && task.endDate < todayISO);
         const isToday = !isOverdue && (task.endDate === todayISO || task.startDate === todayISO);
-        if (isOverdue || isToday) focus += 1;
+        if (isBlocked || isOverdue || isToday) focus += 1;
       }
       if (isMine && task.assigneeEmail && task.assigneeEmail.trim()) {
         delegated += 1;
@@ -1021,6 +1024,7 @@ export default function App() {
     setIsCollaboratorsOpen(false);
     setIsCommandPaletteOpen(false);
     setIsTemplatesOpen(false);
+    setShortcutsOpen(false);
     setEditingTask(null);
     setTemplateDraft(null);
     setIsPasswordRecovery(false);
@@ -1989,6 +1993,7 @@ export default function App() {
       isCollaboratorsOpen ||
       isCommandPaletteOpen ||
       isTemplatesOpen ||
+      shortcutsOpen ||
       Boolean(confirmDialog) ||
       isAdminRoute ||
       !session ||
@@ -2111,6 +2116,12 @@ export default function App() {
     );
   }
 
+  const activeFilterCount =
+    (viewFilter !== 'all' ? 1 : 0) +
+    (priorityFilter !== 'all' ? 1 : 0) +
+    (!isViewingCollabProject && assigneeFilter !== 'all' ? 1 : 0) +
+    (searchQuery.trim() ? 1 : 0);
+
   return (
     <div className="app-shell">
       <Header
@@ -2130,6 +2141,7 @@ export default function App() {
         isAdmin={isAdmin}
         onOpenAdmin={() => navigateTo('/admin')}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         notifications={notifications}
         unreadNotificationCount={unreadNotificationCount}
         onMarkNotificationRead={handleMarkNotificationRead}
@@ -2164,16 +2176,7 @@ export default function App() {
           onRequestDeleteProject={handleRequestDeleteProject}
           stats={stats}
           viewFilter={viewFilter}
-          priorityFilter={priorityFilter}
-          assigneeFilter={assigneeFilter}
-          searchQuery={searchQuery}
-          autoResetFilters={autoResetFilters}
-          onToggleAutoResetFilters={handleToggleAutoResetFilters}
-          collaborators={collaborators}
           onChangeViewFilter={setViewFilter}
-          onChangePriorityFilter={setPriorityFilter}
-          onChangeAssigneeFilter={setAssigneeFilter}
-          onResetFilters={handleResetFilters}
         />
 
         {workspaceMode === 'focus' ? (
@@ -2184,6 +2187,7 @@ export default function App() {
               subtasksByTaskId={subtasksByTaskId}
               currentUserId={userId}
               currentUserEmail={userEmail}
+              todayISO={todayISO}
               onEditTask={handleOpenEditTask}
               onToggleDone={handleToggleDone}
             />
@@ -2194,6 +2198,7 @@ export default function App() {
               allTasks={tasks}
               projectsById={projectsById}
               currentUserId={userId}
+              todayISO={todayISO}
               onEditTask={handleOpenEditTask}
               onSelectProject={handleSelectProject}
             />
@@ -2210,6 +2215,15 @@ export default function App() {
             todayISO={todayISO}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
+            priorityFilter={priorityFilter}
+            onPriorityChange={setPriorityFilter}
+            assigneeFilter={assigneeFilter}
+            onAssigneeChange={setAssigneeFilter}
+            collaborators={collaborators}
+            activeFilterCount={activeFilterCount}
+            onResetFilters={handleResetFilters}
+            autoResetFilters={autoResetFilters}
+            onToggleAutoResetFilters={handleToggleAutoResetFilters}
             sortBy={sortBy}
             onSortChange={setSortBy}
             totalVisible={filteredTasks.length}
@@ -2275,6 +2289,8 @@ export default function App() {
         onUseTemplate={handleUseTemplate}
         busy={templatesBusy}
       />
+
+      <ShortcutsModal isOpen={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       <ConfirmModal
         isOpen={Boolean(confirmDialog)}

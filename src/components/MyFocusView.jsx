@@ -41,10 +41,11 @@ export default function MyFocusView({
   subtasksByTaskId = {},
   currentUserId,
   currentUserEmail,
+  todayISO: todayISOProp,
   onEditTask,
   onToggleDone,
 }) {
-  const todayISO = getTodayISO();
+  const todayISO = todayISOProp || getTodayISO();
   const normalizedEmail = (currentUserEmail || '').trim().toLowerCase();
 
   const sections = useMemo(() => {
@@ -58,23 +59,35 @@ export default function MyFocusView({
       return Boolean(isMine || isAssignedToMe);
     });
 
+    const blocked = [];
     const overdue = [];
     const today = [];
     const inProgress = [];
-    const blocked = [];
 
     for (const task of relevant) {
       const isOverdue = Boolean(task.endDate && task.endDate < todayISO);
       const isDueOrStartingToday =
         !isOverdue && (task.endDate === todayISO || task.startDate === todayISO);
 
-      if (isOverdue) overdue.push(task);
-      if (isDueOrStartingToday) today.push(task);
-      if (task.status === 'in_progress') inProgress.push(task);
-      if (task.isBlocked) blocked.push(task);
+      if (task.isBlocked) {
+        blocked.push(task);
+      } else if (isOverdue) {
+        overdue.push(task);
+      } else if (isDueOrStartingToday) {
+        today.push(task);
+      } else if (task.status === 'in_progress') {
+        inProgress.push(task);
+      }
     }
 
     return [
+      {
+        key: 'blocked',
+        title: 'Blocked',
+        icon: Ban,
+        tone: 'blocked',
+        items: sortFocusTasks(blocked),
+      },
       {
         key: 'overdue',
         title: 'Overdue',
@@ -95,13 +108,6 @@ export default function MyFocusView({
         icon: PlayCircle,
         tone: 'progress',
         items: sortFocusTasks(inProgress),
-      },
-      {
-        key: 'blocked',
-        title: 'Blocked',
-        icon: Ban,
-        tone: 'blocked',
-        items: sortFocusTasks(blocked),
       },
     ];
   }, [allTasks, currentUserId, normalizedEmail, todayISO]);

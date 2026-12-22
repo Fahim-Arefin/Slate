@@ -26,13 +26,14 @@ const STATUS_LABELS = {
 export default function ListView({
   tasks = [],
   subtasksByTaskId = {},
+  todayISO: todayISOProp,
   onEditTask,
   onToggleDone,
   onDeleteTask,
   currentUserId,
   readOnly = false,
 }) {
-  const todayISO = getTodayISO();
+  const todayISO = todayISOProp || getTodayISO();
 
   if (tasks.length === 0) {
     return (

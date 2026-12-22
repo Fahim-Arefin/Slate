@@ -76,7 +76,7 @@ export default function TaskCard({
   }
 
   const cardStateClass = isBlocked
-    ? 'card--blocked'
+    ? 'is-blocked'
     : deadlineState === 'overdue'
       ? 'card--overdue'
       : deadlineState === 'due_today'
@@ -200,7 +200,7 @@ export default function TaskCard({
       <h3 className="task-title">{task.title}</h3>
 
       {visibleTags.length > 0 && (
-        <div className="v2-card-tags" aria-label="Task tags">
+        <div className="v2-tag-list" aria-label="Task tags">
           {visibleTags.map((tag) => (
             <span key={tag} className="v2-tag-pill">
               #{tag}
@@ -301,7 +301,7 @@ export default function TaskCard({
         </div>
 
         <select
-          className="status-select"
+          className="status-select status-select--touch-only"
           value={task.status}
           aria-label={`Status for "${task.title}"`}
           onChange={(event) => onStatusChange(task.id, event.target.value)}

@@ -2,14 +2,12 @@ import { useState } from 'react';
 import {
   AlertCircle,
   Check,
-  CheckCircle2,
   Clock,
   FileStack,
   Folder,
-  FolderPlus,
   Layers,
   Pencil,
-  RotateCcw,
+  Plus,
   Target,
   Trash2,
   UserCheck,
@@ -17,19 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import { MAX_OWNED_PROJECTS } from '../services/projectsApi';
-import '../styles/shortcuts.css';
 
 const VIEW_OPTIONS = [
   { id: 'all', label: 'All Tasks', icon: Layers },
   { id: 'overdue', label: 'Overdue', icon: AlertCircle },
   { id: 'due_today', label: 'Due Today', icon: Clock },
-];
-
-const PRIORITY_OPTIONS = [
-  { id: 'all', label: 'All' },
-  { id: 'high', label: 'High' },
-  { id: 'medium', label: 'Medium' },
-  { id: 'low', label: 'Low' },
 ];
 
 export default function Sidebar({
@@ -46,24 +36,14 @@ export default function Sidebar({
   ownedProjects = [],
   collabProjects = [],
   activeProjectId = null,
-  isViewingCollabProject = false,
   projectOpenCounts = {},
   onSelectProject,
   onCreateProject,
   onRenameProject,
   onRequestDeleteProject,
-  stats,
-  viewFilter,
-  priorityFilter,
-  assigneeFilter = 'all',
-  searchQuery = '',
-  autoResetFilters = true,
-  onToggleAutoResetFilters,
-  collaborators = [],
+  stats = { total: 0, overdue: 0, dueToday: 0, done: 0 },
+  viewFilter = 'all',
   onChangeViewFilter,
-  onChangePriorityFilter,
-  onChangeAssigneeFilter,
-  onResetFilters,
 }) {
   const [isCreating, setIsCreating] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
@@ -75,12 +55,6 @@ export default function Sidebar({
   const [collabOwnerFilter, setCollabOwnerFilter] = useState('all');
 
   const atProjectLimit = ownedProjects.length >= MAX_OWNED_PROJECTS;
-
-  const activeFilterCount =
-    (viewFilter !== 'all' ? 1 : 0) +
-    (priorityFilter !== 'all' ? 1 : 0) +
-    (!isViewingCollabProject && assigneeFilter !== 'all' ? 1 : 0) +
-    (searchQuery.trim() ? 1 : 0);
 
   const distinctCollabOwners = Array.from(
     new Set(collabProjects.map((p) => p.ownerEmail).filter(Boolean)),
@@ -147,10 +121,10 @@ export default function Sidebar({
 
       <aside
         className={`sidebar${mobileOpen ? ' is-mobile-open' : ''}`}
-        aria-label="Projects, collaboration, and filters"
+        aria-label="Workspace navigation and projects"
       >
         <div className="sidebar-mobile-header">
-          <span className="sidebar-mobile-title">Projects &amp; Filters</span>
+          <span className="sidebar-mobile-title">Navigation</span>
           <button
             type="button"
             className="card-icon-btn"
@@ -161,8 +135,9 @@ export default function Sidebar({
           </button>
         </div>
 
-        {/* Workspace Switcher: My Focus, Delegated, Templates */}
+        {/* Section 1: Workspace */}
         <section className="sidebar-section v2-sidebar-workspace" aria-label="Workspace views">
+          <h2 className="sidebar-heading">Workspace</h2>
           <nav className="filter-list" aria-label="Global workspace views">
             <button
               type="button"
@@ -215,13 +190,32 @@ export default function Sidebar({
           </nav>
         </section>
 
-        {/* Panel 1: My Projects (max 3) */}
+        {/* Section 2: My Projects (max 3) */}
         <section className="sidebar-section" aria-label="My projects">
           <div className="sidebar-section-header">
             <h2 className="sidebar-heading">My Projects</h2>
-            <span className="project-limit-badge" title="Each account can create up to 3 projects">
-              {ownedProjects.length} / {MAX_OWNED_PROJECTS}
-            </span>
+            <div className="sidebar-section-header-right">
+              <span
+                className="project-limit-badge"
+                title={`Each account can create up to ${MAX_OWNED_PROJECTS} projects`}
+              >
+                {ownedProjects.length}/{MAX_OWNED_PROJECTS}
+              </span>
+              <button
+                type="button"
+                className="sidebar-add-icon-btn"
+                onClick={() => setIsCreating(true)}
+                disabled={atProjectLimit || isCreating}
+                aria-label="Create new project"
+                title={
+                  atProjectLimit
+                    ? `Limit reached (${MAX_OWNED_PROJECTS}/${MAX_OWNED_PROJECTS} projects)`
+                    : 'Create a new project'
+                }
+              >
+                <Plus size={14} aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           <nav className="project-list" aria-label="Your own projects">
@@ -319,7 +313,7 @@ export default function Sidebar({
             })}
           </nav>
 
-          {isCreating ? (
+          {isCreating && (
             <form className="project-inline-form project-create-form" onSubmit={handleCreateSubmit}>
               <input
                 type="text"
@@ -362,29 +356,10 @@ export default function Sidebar({
                 <X size={13} aria-hidden="true" />
               </button>
             </form>
-          ) : (
-            <button
-              type="button"
-              className="create-project-btn"
-              onClick={() => setIsCreating(true)}
-              disabled={atProjectLimit}
-              title={
-                atProjectLimit
-                  ? `Limit reached (${MAX_OWNED_PROJECTS}/${MAX_OWNED_PROJECTS} projects)`
-                  : 'Create a new project'
-              }
-            >
-              <FolderPlus size={14} aria-hidden="true" />
-              <span>
-                {atProjectLimit
-                  ? `Max ${MAX_OWNED_PROJECTS} Projects Reached`
-                  : 'Create New Project'}
-              </span>
-            </button>
           )}
         </section>
 
-        {/* Panel 2: Collaboration Projects (owned by others) */}
+        {/* Section 3: Collaborations */}
         <section className="sidebar-section" aria-label="Collaboration projects">
           <div className="sidebar-section-header">
             <h2 className="sidebar-heading">Collaborations</h2>
@@ -444,151 +419,39 @@ export default function Sidebar({
           )}
         </section>
 
-        <section className="sidebar-section" aria-label="Overview stats">
-          <h2 className="sidebar-heading">Overview</h2>
-          <div className="stats-grid">
-            <div className="stat-card">
-              <span className="stat-value">{stats.total}</span>
-              <span className="stat-label">Total</span>
-            </div>
-            <div className={`stat-card ${stats.overdue > 0 ? 'stat-card--overdue' : ''}`}>
-              <span className="stat-value">{stats.overdue}</span>
-              <span className="stat-label">Overdue</span>
-            </div>
-            <div className={`stat-card ${stats.dueToday > 0 ? 'stat-card--due-today' : ''}`}>
-              <span className="stat-value">{stats.dueToday}</span>
-              <span className="stat-label">Due Today</span>
-            </div>
-            <div className="stat-card stat-card--done">
-              <span className="stat-value">{stats.done}</span>
-              <span className="stat-label">
-                <CheckCircle2 size={12} aria-hidden="true" />
-                Done
-              </span>
-            </div>
-          </div>
-        </section>
-
-        <section className="sidebar-section" aria-label="View filters">
-          <h2 className="sidebar-heading">View</h2>
-          <nav className="filter-list" aria-label="Deadline view">
-            {VIEW_OPTIONS.map(({ id, label, icon: Icon }) => {
-              const count =
-                id === 'all' ? stats.total : id === 'overdue' ? stats.overdue : stats.dueToday;
-              const isActive = viewFilter === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className={`filter-item ${isActive ? 'is-active' : ''} ${
-                    id === 'overdue' && stats.overdue > 0 ? 'is-overdue' : ''
-                  } ${id === 'due_today' && stats.dueToday > 0 ? 'is-due-today' : ''}`}
-                  aria-pressed={isActive}
-                  onClick={() => onChangeViewFilter(id)}
-                >
-                  <span className="filter-item-left">
-                    <Icon size={15} aria-hidden="true" />
-                    <span>{label}</span>
-                  </span>
-                  <span className="filter-count">{count}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </section>
-
-        <section className="sidebar-section" aria-label="Priority filters">
-          <h2 className="sidebar-heading">Priority</h2>
-          <div className="priority-filter-group" role="group" aria-label="Filter by priority">
-            {PRIORITY_OPTIONS.map(({ id, label }) => {
-              const isActive = priorityFilter === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className={`priority-chip ${id !== 'all' ? `priority-chip--${id}` : ''} ${
-                    isActive ? 'is-active' : ''
-                  }`}
-                  aria-pressed={isActive}
-                  onClick={() => onChangePriorityFilter(id)}
-                >
-                  {id !== 'all' && <span className="priority-dot" aria-hidden="true" />}
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {!isViewingCollabProject && onChangeAssigneeFilter && (
-          <section className="sidebar-section" aria-label="Assignee filter">
-            <h2 className="sidebar-heading">Assignee</h2>
-            <select
-              className="sidebar-select"
-              aria-label="Filter by assignee"
-              value={assigneeFilter}
-              onChange={(event) => onChangeAssigneeFilter(event.target.value)}
-            >
-              <option value="all">Everyone</option>
-              <option value="me">My Tasks (Unassigned)</option>
-              {collaborators.map((collab) => (
-                <option key={collab.id} value={collab.email}>
-                  {collab.name}
-                </option>
-              ))}
-            </select>
+        {/* Section 4: Quick Views (only when viewing a project) */}
+        {workspaceMode === 'project' && (
+          <section className="sidebar-section" aria-label="Quick views">
+            <h2 className="sidebar-heading">Quick Views</h2>
+            <nav className="filter-list" aria-label="Deadline quick views">
+              {VIEW_OPTIONS.map(({ id, label, icon: Icon }) => {
+                const count =
+                  id === 'all' ? stats.total : id === 'overdue' ? stats.overdue : stats.dueToday;
+                const isActive = viewFilter === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`filter-item ${isActive ? 'is-active' : ''} ${
+                      id === 'overdue' && stats.overdue > 0 ? 'is-overdue' : ''
+                    } ${id === 'due_today' && stats.dueToday > 0 ? 'is-due-today' : ''}`}
+                    aria-pressed={isActive}
+                    onClick={() => {
+                      onChangeViewFilter?.(id);
+                      onCloseMobile?.();
+                    }}
+                  >
+                    <span className="filter-item-left">
+                      <Icon size={15} aria-hidden="true" />
+                      <span>{label}</span>
+                    </span>
+                    <span className="filter-count">{count}</span>
+                  </button>
+                );
+              })}
+            </nav>
           </section>
         )}
-
-        <div className="filter-reset-controls">
-          {activeFilterCount > 0 && (
-            <button
-              type="button"
-              className="reset-filters-btn reset-filters-btn--highlighted"
-              onClick={onResetFilters}
-            >
-              <RotateCcw size={14} aria-hidden="true" />
-              <span>Reset filters</span>
-              <span className="reset-filters-count">{activeFilterCount}</span>
-            </button>
-          )}
-
-          {onToggleAutoResetFilters && (
-            <label
-              className="auto-reset-toggle"
-              title="Automatically clear active filters when switching between projects"
-            >
-              <input
-                type="checkbox"
-                checked={autoResetFilters}
-                onChange={(e) => onToggleAutoResetFilters(e.target.checked)}
-              />
-              <span>Auto-reset filters on project switch</span>
-            </label>
-          )}
-        </div>
-
-        <section className="sidebar-section sidebar-shortcuts" aria-label="Keyboard shortcuts">
-          <h2 className="sidebar-heading">Shortcuts</h2>
-          <ul className="shortcuts-list">
-            <li className="shortcut-item">
-              <kbd className="shortcut-kbd">N</kbd>
-              <span className="shortcut-label">New task</span>
-            </li>
-            <li className="shortcut-item">
-              <kbd className="shortcut-kbd">/</kbd>
-              <span className="shortcut-label">Search</span>
-            </li>
-            <li className="shortcut-item">
-              <kbd className="shortcut-kbd">⌘K</kbd>
-              <span className="shortcut-label">Command palette</span>
-            </li>
-            <li className="shortcut-item">
-              <kbd className="shortcut-kbd">Esc</kbd>
-              <span className="shortcut-label">Close / Clear</span>
-            </li>
-          </ul>
-        </section>
 
         {onStartResize && (
           <div
