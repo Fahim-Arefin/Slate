@@ -6,8 +6,16 @@ const ALLOWED_ORIGINS = new Set([
   APP_URL,
   "http://localhost:5173",
   "http://127.0.0.1:5173",
+  "http://localhost:4173",
+  "http://127.0.0.1:4173",
 ]);
 const PAGE_SIZE = 1000;
+const BYTES_PER_MB = 1_048_576;
+const FREE_TIER_LIMIT_MB = 1024;
+const FREE_TIER_LIMIT_BYTES = 1_073_741_824;
+const STORAGE_MAX_CONCURRENCY = 4;
+const STORAGE_MAX_OBJECTS = 20_000;
+const STORAGE_MAX_FOLDERS = 5_000;
 
 function getCorsHeaders(req: Request): Record<string, string> {
   const origin = (req.headers.get("origin") || "").replace(/\/+$/, "");
@@ -21,6 +29,89 @@ function getCorsHeaders(req: Request): Record<string, string> {
 }
 
 const VALID_ROLES = new Set(["super_admin", "admin", "user"]);
+
+type AuthUserRecord = {
+  id: string;
+  email?: string;
+  email_confirmed_at?: string | null;
+  created_at: string;
+  last_sign_in_at?: string | null;
+};
+
+async function fetchAllAuthUsers(
+  // deno-lint-ignore no-explicit-any
+  adminClient: any,
+): Promise<{ users: AuthUserRecord[]; error: { message: string } | null }> {
+  const allUsers: AuthUserRecord[] = [];
+  for (let page = 1; ; page += 1) {
+    const { data: usersPage, error: usersErr } = await adminClient.auth.admin.listUsers({
+      page,
+      perPage: 1000,
+    });
+    if (usersErr) {
+      return { users: [], error: usersErr };
+    }
+    const list = usersPage?.users || [];
+    allUsers.push(...list);
+    if (list.length < 1000) break;
+  }
+  return { users: allUsers, error: null };
+}
+
+async function computeEmailStats(todayEmailRows: Array<{ id: string; status: string }>) {
+  const slateSentToday = (todayEmailRows || []).filter((r) => r.status === "sent").length;
+  const slateFailedToday = (todayEmailRows || []).filter((r) => r.status === "failed").length;
+
+  const brevoApiKey = Deno.env.get("BREVO_API_KEY")?.trim();
+  const dailyLimit = 300;
+  let brevoLiveRemaining: number | null = null;
+  let brevoPlanType: string | null = null;
+  let brevoSource: "brevo_live" | "slate_logs" = "slate_logs";
+
+  if (brevoApiKey) {
+    try {
+      const brevoRes = await fetch("https://api.brevo.com/v3/account", {
+        headers: { "api-key": brevoApiKey, accept: "application/json" },
+      });
+      if (brevoRes.ok) {
+        const acc = await brevoRes.json();
+        const plans = Array.isArray(acc?.plan) ? acc.plan : [];
+        const emailPlan =
+          plans.find((p: Record<string, unknown>) => p?.type === "free") ||
+          plans.find((p: Record<string, unknown>) => p?.creditsType === "sendLimit") ||
+          plans[0];
+        if (emailPlan && typeof emailPlan.credits === "number") {
+          brevoLiveRemaining = Math.max(0, Math.round(emailPlan.credits));
+          brevoPlanType = typeof emailPlan.type === "string" ? emailPlan.type : "free";
+          brevoSource = "brevo_live";
+        }
+      }
+    } catch (e) {
+      console.error("Brevo account quota check error:", e);
+    }
+  }
+
+  const remainingToday =
+    brevoLiveRemaining !== null
+      ? brevoLiveRemaining
+      : Math.max(0, dailyLimit - slateSentToday);
+  const sentToday =
+    brevoLiveRemaining !== null
+      ? Math.max(slateSentToday, dailyLimit - brevoLiveRemaining)
+      : slateSentToday;
+
+  return {
+    provider: "brevo",
+    planType: brevoPlanType || "free",
+    source: brevoSource,
+    dailyLimit,
+    sentToday,
+    remainingToday,
+    slateSentToday,
+    failedToday: slateFailedToday,
+    resetsAt: "00:00 UTC",
+  };
+}
 
 async function fetchAllRows<T>(
   buildQuery: (
@@ -130,27 +221,405 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // 1. OVERVIEW: users, roles, stats, and activity feed
-  if (action === "overview") {
-    const allUsers: Array<{
-      id: string;
-      email?: string;
-      email_confirmed_at?: string | null;
-      created_at: string;
-      last_sign_in_at?: string | null;
-    }> = [];
+  const currentUserPayload = { id: caller.id, email: callerEmail, role: callerRole };
 
-    for (let page = 1; ; page += 1) {
-      const { data: usersPage, error: usersErr } = await adminClient.auth.admin.listUsers({
-        page,
-        perPage: 1000,
-      });
-      if (usersErr) {
-        return jsonResponse({ error: usersErr.message }, 500);
+  // 1a. USERS & SUMMARY: independent fast telemetry slice
+  if (action === "users_summary") {
+    const [
+      { users: allUsers, error: usersErr },
+      { data: rolesRows, error: rolesErr },
+      { data: projectsRows, error: projectsErr },
+      { data: tasksRows, error: tasksErr },
+      { data: collabRows, error: collabErr },
+    ] = await Promise.all([
+      fetchAllAuthUsers(adminClient),
+      fetchAllRows<{ user_id: string; role: string; updated_at: string }>((from, to) =>
+        adminClient.from("user_roles").select("user_id, role, updated_at").range(from, to),
+      ),
+      fetchAllRows<{ id: string; owner_id: string }>((from, to) =>
+        adminClient.from("projects").select("id, owner_id").range(from, to),
+      ),
+      fetchAllRows<{
+        id: string;
+        user_id: string;
+        assignee_email: string | null;
+        status: string;
+        end_date: string | null;
+      }>((from, to) =>
+        adminClient
+          .from("tasks")
+          .select("id, user_id, assignee_email, status, end_date")
+          .range(from, to),
+      ),
+      fetchAllRows<{ id: string }>((from, to) =>
+        adminClient.from("collaborators").select("id").range(from, to),
+      ),
+    ]);
+
+    if (usersErr) return jsonResponse({ error: usersErr.message }, 500);
+    if (rolesErr) return jsonResponse({ error: "Failed to load user roles" }, 500);
+    if (projectsErr || tasksErr || collabErr) {
+      const msg = projectsErr?.message || tasksErr?.message || collabErr?.message;
+      return jsonResponse({ error: msg || "Failed to load users summary" }, 500);
+    }
+
+    const roleMap = new Map<string, string>();
+    for (const r of rolesRows || []) {
+      roleMap.set(r.user_id, r.role);
+    }
+
+    const projectsByOwner = new Map<string, number>();
+    for (const p of projectsRows || []) {
+      projectsByOwner.set(p.owner_id, (projectsByOwner.get(p.owner_id) || 0) + 1);
+    }
+
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const ownedTasksCount = new Map<string, number>();
+    const assignedTasksCount = new Map<string, number>();
+    const doneTasksCount = new Map<string, number>();
+    const overdueTasksCount = new Map<string, number>();
+
+    let todoTotal = 0;
+    let inProgressTotal = 0;
+    let doneTotal = 0;
+    let overdueTotal = 0;
+
+    for (const t of tasksRows || []) {
+      ownedTasksCount.set(t.user_id, (ownedTasksCount.get(t.user_id) || 0) + 1);
+      if (t.status === "done") {
+        doneTotal += 1;
+        doneTasksCount.set(t.user_id, (doneTasksCount.get(t.user_id) || 0) + 1);
+      } else {
+        if (t.status === "in_progress") inProgressTotal += 1;
+        else todoTotal += 1;
+        if (t.end_date && t.end_date < todayISO) {
+          overdueTotal += 1;
+          overdueTasksCount.set(t.user_id, (overdueTasksCount.get(t.user_id) || 0) + 1);
+        }
       }
-      const list = usersPage?.users || [];
-      allUsers.push(...list);
-      if (list.length < 1000) break;
+      if (t.assignee_email) {
+        const clean = String(t.assignee_email).trim().toLowerCase();
+        assignedTasksCount.set(clean, (assignedTasksCount.get(clean) || 0) + 1);
+      }
+    }
+
+    let superAdminCount = 0;
+    let adminCount = 0;
+    let confirmedUsersCount = 0;
+
+    const users = allUsers
+      .map((u) => {
+        const email = (u.email || "").trim().toLowerCase();
+        const role = roleMap.get(u.id) || "user";
+        if (role === "super_admin") superAdminCount += 1;
+        else if (role === "admin") adminCount += 1;
+        if (u.email_confirmed_at) confirmedUsersCount += 1;
+
+        return {
+          id: u.id,
+          email,
+          role,
+          emailConfirmed: Boolean(u.email_confirmed_at),
+          createdAt: u.created_at,
+          lastSignInAt: u.last_sign_in_at || null,
+          projectsCount: projectsByOwner.get(u.id) || 0,
+          tasksOwned: ownedTasksCount.get(u.id) || 0,
+          tasksAssigned: assignedTasksCount.get(email) || 0,
+          tasksDone: doneTasksCount.get(u.id) || 0,
+          tasksOverdue: overdueTasksCount.get(u.id) || 0,
+        };
+      })
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+    return jsonResponse({
+      currentUser: currentUserPayload,
+      summary: {
+        totalUsers: users.length,
+        confirmedUsers: confirmedUsersCount,
+        superAdmins: superAdminCount,
+        admins: adminCount,
+        totalProjects: (projectsRows || []).length,
+        totalTasks: (tasksRows || []).length,
+        todoTasks: todoTotal,
+        inProgressTasks: inProgressTotal,
+        doneTasks: doneTotal,
+        overdueTasks: overdueTotal,
+        totalCollaborators: (collabRows || []).length,
+      },
+      users,
+    });
+  }
+
+  // 1b. PROJECTS: independent telemetry slice
+  if (action === "projects") {
+    const [
+      { users: allUsers, error: usersErr },
+      { data: projectsRows, error: projectsErr },
+      { data: tasksRows, error: tasksErr },
+    ] = await Promise.all([
+      fetchAllAuthUsers(adminClient),
+      fetchAllRows<{
+        id: string;
+        owner_id: string;
+        owner_email: string | null;
+        name: string;
+        created_at: string;
+      }>((from, to) =>
+        adminClient
+          .from("projects")
+          .select("id, owner_id, owner_email, name, created_at")
+          .range(from, to),
+      ),
+      fetchAllRows<{
+        project_id: string | null;
+        status: string;
+        end_date: string | null;
+      }>((from, to) =>
+        adminClient
+          .from("tasks")
+          .select("project_id, status, end_date")
+          .range(from, to),
+      ),
+    ]);
+
+    if (usersErr) return jsonResponse({ error: usersErr.message }, 500);
+    if (projectsErr || tasksErr) {
+      const msg = projectsErr?.message || tasksErr?.message;
+      return jsonResponse({ error: msg || "Failed to load projects" }, 500);
+    }
+
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const projectStats = new Map<string, { total: number; done: number; overdue: number }>();
+    for (const t of tasksRows || []) {
+      if (!t.project_id) continue;
+      const st = projectStats.get(t.project_id) || { total: 0, done: 0, overdue: 0 };
+      st.total += 1;
+      if (t.status === "done") {
+        st.done += 1;
+      } else if (t.end_date && t.end_date < todayISO) {
+        st.overdue += 1;
+      }
+      projectStats.set(t.project_id, st);
+    }
+
+    const emailById = new Map<string, string>();
+    for (const u of allUsers) {
+      if (u.email) emailById.set(u.id, u.email.trim().toLowerCase());
+    }
+
+    const projects = (projectsRows || [])
+      .map((p) => {
+        const st = projectStats.get(p.id) || { total: 0, done: 0, overdue: 0 };
+        return {
+          id: p.id,
+          name: p.name,
+          ownerId: p.owner_id,
+          ownerEmail: (p.owner_email || emailById.get(p.owner_id) || "").trim().toLowerCase(),
+          tasksCount: st.total,
+          doneCount: st.done,
+          overdueCount: st.overdue,
+          createdAt: p.created_at,
+        };
+      })
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+    return jsonResponse({
+      currentUser: currentUserPayload,
+      projects,
+    });
+  }
+
+  // 1c. ACTIVITIES: independent audit feed slice
+  if (action === "activities") {
+    const { data: logsRows, error: logsErr } = await adminClient
+      .from("activity_logs")
+      .select("id, actor_id, actor_email, actor_role, action, entity_type, entity_id, details, created_at")
+      .order("created_at", { ascending: false })
+      .limit(150);
+
+    if (logsErr) {
+      return jsonResponse({ error: logsErr.message || "Failed to load activity logs" }, 500);
+    }
+
+    return jsonResponse({
+      currentUser: currentUserPayload,
+      activityLogs: logsRows || [],
+    });
+  }
+
+  // 1d. EMAILS: independent Brevo quota & delivery logs slice
+  if (action === "emails") {
+    const todayStartUTC = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+    const [{ data: emailLogsRows, error: emailLogsErr }, { data: todayEmailRows, error: todayEmailErr }] =
+      await Promise.all([
+        adminClient
+          .from("email_logs")
+          .select("id, provider, kind, recipient_email, subject, status, error_message, created_at")
+          .order("created_at", { ascending: false })
+          .limit(80),
+        fetchAllRows<{ id: string; status: string }>((from, to) =>
+          adminClient
+            .from("email_logs")
+            .select("id, status")
+            .gte("created_at", todayStartUTC)
+            .range(from, to),
+        ),
+      ]);
+
+    if (emailLogsErr || todayEmailErr) {
+      const msg = emailLogsErr?.message || todayEmailErr?.message;
+      return jsonResponse({ error: msg || "Failed to load email telemetry" }, 500);
+    }
+
+    const emailStats = await computeEmailStats(todayEmailRows || []);
+    return jsonResponse({
+      currentUser: currentUserPayload,
+      emailStats,
+      emailLogs: emailLogsRows || [],
+    });
+  }
+
+  // 1e. STORAGE: live Supabase bucket storage usage vs 1 GB (1,024 MB) free-tier limit
+  if (action === "storage") {
+    const { data: bucketsRaw, error: bucketsErr } = await adminClient.storage.listBuckets();
+    if (bucketsErr) {
+      console.error("Failed to list storage buckets:", bucketsErr.message);
+      return jsonResponse({ error: bucketsErr.message || "Failed to list storage buckets" }, 500);
+    }
+
+    const bucketList = bucketsRaw || [];
+    const bucketAggs = bucketList.map(() => ({ fileCount: 0, usedBytes: 0 }));
+    const queue: Array<{ bucketIndex: number; bucketId: string; prefix: string }> = bucketList.map(
+      (b, idx) => ({ bucketIndex: idx, bucketId: b.id, prefix: "" }),
+    );
+
+    let nextIdx = 0;
+    let totalFiles = 0;
+    let foldersVisited = 0;
+    let truncated = false;
+    let fatalError: string | null = null;
+
+    async function scanFolder(job: { bucketIndex: number; bucketId: string; prefix: string }) {
+      for (let offset = 0; ; offset += PAGE_SIZE) {
+        if (fatalError || truncated) return;
+        const { data: items, error: listErr } = await adminClient.storage
+          .from(job.bucketId)
+          .list(job.prefix, { limit: PAGE_SIZE, offset });
+
+        if (listErr) {
+          fatalError = listErr.message || `Failed to list objects in bucket ${job.bucketId}`;
+          return;
+        }
+
+        const entries = items || [];
+        for (const entry of entries) {
+          if (!entry || !entry.name) continue;
+          if (entry.id === null) {
+            if (foldersVisited >= STORAGE_MAX_FOLDERS) {
+              truncated = true;
+              return;
+            }
+            foldersVisited += 1;
+            const nextPrefix = job.prefix ? `${job.prefix}/${entry.name}` : entry.name;
+            queue.push({ bucketIndex: job.bucketIndex, bucketId: job.bucketId, prefix: nextPrefix });
+          } else {
+            if (totalFiles >= STORAGE_MAX_OBJECTS) {
+              truncated = true;
+              return;
+            }
+            const rawSize = Number(entry.metadata?.size ?? entry.metadata?.contentLength ?? 0);
+            const sizeBytes = Number.isFinite(rawSize) && rawSize > 0 ? rawSize : 0;
+            bucketAggs[job.bucketIndex].fileCount += 1;
+            bucketAggs[job.bucketIndex].usedBytes += sizeBytes;
+            totalFiles += 1;
+          }
+        }
+
+        if (entries.length < PAGE_SIZE) break;
+      }
+    }
+
+    const inFlight = new Set<Promise<void>>();
+    while (nextIdx < queue.length || inFlight.size > 0) {
+      if (fatalError || truncated) break;
+      while (
+        inFlight.size < STORAGE_MAX_CONCURRENCY &&
+        nextIdx < queue.length &&
+        !fatalError &&
+        !truncated
+      ) {
+        const job = queue[nextIdx++];
+        const promise = scanFolder(job).finally(() => {
+          inFlight.delete(promise);
+        });
+        inFlight.add(promise);
+      }
+      if (inFlight.size > 0) {
+        await Promise.race(inFlight);
+      }
+    }
+    if (inFlight.size > 0) {
+      await Promise.allSettled(inFlight);
+    }
+
+    if (fatalError) {
+      console.error("Storage scan failed:", fatalError);
+      return jsonResponse({ error: fatalError }, 500);
+    }
+
+    let totalUsedBytes = 0;
+    const buckets = bucketList
+      .map((b, idx) => {
+        const agg = bucketAggs[idx];
+        totalUsedBytes += agg.usedBytes;
+        return {
+          id: b.id,
+          name: b.name || b.id,
+          public: Boolean(b.public),
+          fileCount: agg.fileCount,
+          usedBytes: agg.usedBytes,
+          usedMb: agg.usedBytes / BYTES_PER_MB,
+          pctOfLimit: Math.min(
+            100,
+            Math.round((agg.usedBytes / FREE_TIER_LIMIT_BYTES) * 10000) / 100,
+          ),
+          fileSizeLimitBytes: typeof b.file_size_limit === "number" ? b.file_size_limit : null,
+          allowedMimeTypes: Array.isArray(b.allowed_mime_types) ? b.allowed_mime_types : null,
+          createdAt: b.created_at || null,
+          updatedAt: b.updated_at || null,
+        };
+      })
+      .sort((a, b) => b.usedBytes - a.usedBytes || a.name.localeCompare(b.name));
+
+    const remainingBytes = Math.max(0, FREE_TIER_LIMIT_BYTES - totalUsedBytes);
+
+    return jsonResponse({
+      currentUser: currentUserPayload,
+      storageStats: {
+        source: "supabase_live",
+        limitBytes: FREE_TIER_LIMIT_BYTES,
+        limitMb: FREE_TIER_LIMIT_MB,
+        usedBytes: totalUsedBytes,
+        usedMb: totalUsedBytes / BYTES_PER_MB,
+        remainingBytes,
+        remainingMb: remainingBytes / BYTES_PER_MB,
+        usagePct: Math.min(
+          100,
+          Math.round((totalUsedBytes / FREE_TIER_LIMIT_BYTES) * 1000) / 10,
+        ),
+        totalBuckets: bucketList.length,
+        totalFiles,
+        truncated,
+      },
+      buckets,
+    });
+  }
+
+  // 1. OVERVIEW: users, roles, stats, and activity feed (preserved for backwards compatibility)
+  if (action === "overview") {
+    const { users: allUsers, error: usersErr } = await fetchAllAuthUsers(adminClient);
+    if (usersErr) {
+      return jsonResponse({ error: usersErr.message }, 500);
     }
 
     const todayStartUTC = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
@@ -226,47 +695,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: msg || "Failed to load overview data" }, 500);
     }
 
-    const slateSentToday = (todayEmailRows || []).filter((r) => r.status === "sent").length;
-    const slateFailedToday = (todayEmailRows || []).filter((r) => r.status === "failed").length;
-
-    // Fetch live Brevo daily remaining quota (covers BOTH Slate app emails + Supabase Auth SMTP!)
-    const brevoApiKey = Deno.env.get("BREVO_API_KEY")?.trim();
-    const dailyLimit = 300;
-    let brevoLiveRemaining: number | null = null;
-    let brevoPlanType: string | null = null;
-    let brevoSource: "brevo_live" | "slate_logs" = "slate_logs";
-
-    if (brevoApiKey) {
-      try {
-        const brevoRes = await fetch("https://api.brevo.com/v3/account", {
-          headers: { "api-key": brevoApiKey, accept: "application/json" },
-        });
-        if (brevoRes.ok) {
-          const acc = await brevoRes.json();
-          const plans = Array.isArray(acc?.plan) ? acc.plan : [];
-          const emailPlan =
-            plans.find((p: Record<string, unknown>) => p?.type === "free") ||
-            plans.find((p: Record<string, unknown>) => p?.creditsType === "sendLimit") ||
-            plans[0];
-          if (emailPlan && typeof emailPlan.credits === "number") {
-            brevoLiveRemaining = Math.max(0, Math.round(emailPlan.credits));
-            brevoPlanType = typeof emailPlan.type === "string" ? emailPlan.type : "free";
-            brevoSource = "brevo_live";
-          }
-        }
-      } catch (e) {
-        console.error("Brevo account quota check error:", e);
-      }
-    }
-
-    const remainingToday =
-      brevoLiveRemaining !== null
-        ? brevoLiveRemaining
-        : Math.max(0, dailyLimit - slateSentToday);
-    const sentToday =
-      brevoLiveRemaining !== null
-        ? Math.max(slateSentToday, dailyLimit - brevoLiveRemaining)
-        : slateSentToday;
+    const emailStats = await computeEmailStats(todayEmailRows || []);
 
     const roleMap = new Map<string, string>();
     for (const r of rolesRows || []) {
@@ -386,17 +815,7 @@ Deno.serve(async (req: Request) => {
       users,
       projects,
       activityLogs: logsRows || [],
-      emailStats: {
-        provider: "brevo",
-        planType: brevoPlanType || "free",
-        source: brevoSource,
-        dailyLimit,
-        sentToday,
-        remainingToday,
-        slateSentToday,
-        failedToday: slateFailedToday,
-        resetsAt: "00:00 UTC",
-      },
+      emailStats,
       emailLogs: emailLogsRows || [],
     });
   }

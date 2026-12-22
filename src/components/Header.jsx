@@ -14,6 +14,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import ImageCropperModal from './ImageCropperModal';
 import NotificationsPopover from './NotificationsPopover';
 import '../styles/auth.css';
 
@@ -101,6 +102,7 @@ export default function Header({
 }) {
   const isDark = theme === 'dark';
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [pendingAvatarFile, setPendingAvatarFile] = useState(null);
   const accountWrapRef = useRef(null);
   const avatarFileInputRef = useRef(null);
 
@@ -133,13 +135,15 @@ export default function Header({
   const handleAvatarFileChange = (event) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (file && onUploadAvatar) {
-      onUploadAvatar(file);
-    }
+    if (!file || !onUploadAvatar) return;
+    if (!file.type || !file.type.startsWith('image/')) return;
+    setAccountMenuOpen(false);
+    setPendingAvatarFile(file);
   };
 
   return (
-    <header className="app-header">
+    <>
+      <header className="app-header">
       {/* Zone 1: Brand & Mobile Nav */}
       <div className="header-left">
         <div className="brand">
@@ -388,5 +392,25 @@ export default function Header({
         )}
       </div>
     </header>
+
+      <ImageCropperModal
+        isOpen={Boolean(pendingAvatarFile)}
+        file={pendingAvatarFile}
+        mode="avatar"
+        busy={avatarUploading}
+        onConfirm={async (croppedFile) => {
+          try {
+            await onUploadAvatar?.(croppedFile);
+          } finally {
+            setPendingAvatarFile(null);
+          }
+        }}
+        onCancel={() => {
+          if (!avatarUploading) {
+            setPendingAvatarFile(null);
+          }
+        }}
+      />
+    </>
   );
 }

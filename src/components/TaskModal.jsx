@@ -33,6 +33,8 @@ import {
 } from '../services/v2Api';
 import { addDaysISO, getTodayISO } from '../utils/dates';
 import { formatFileSize } from '../utils/imageOptimize';
+import CustomSelect from './CustomSelect';
+import ImageCropperModal from './ImageCropperModal';
 
 const PRESET_TAGS = ['bug', 'feature', 'urgent', 'design', 'backend', 'docs'];
 const MAX_TAGS = 8;
@@ -45,11 +47,23 @@ const STATUS_LABELS = {
   done: 'Done',
 };
 
+const STATUS_OPTIONS = [
+  { value: 'todo', label: 'To Do' },
+  { value: 'in_progress', label: 'In Progress' },
+  { value: 'done', label: 'Done' },
+];
+
 const PRIORITY_LABELS = {
   high: 'High',
   medium: 'Medium',
   low: 'Low',
 };
+
+const PRIORITY_OPTIONS = [
+  { value: 'high', label: 'High' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'low', label: 'Low' },
+];
 
 const RECURRENCE_OPTIONS = [
   { value: '', label: 'Does not repeat' },
@@ -211,11 +225,17 @@ export default function TaskModal({
   // Images + lightbox (queue removals until Save so Cancel never breaks saved images)
   const [imageUrls, setImageUrls] = useState({});
   const [pendingImages, setPendingImages] = useState([]);
+  const pendingImagesRef = useRef([]);
+  pendingImagesRef.current = pendingImages;
   const [removedImagePaths, setRemovedImagePaths] = useState([]);
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState('');
   const [isDragOverImages, setIsDragOverImages] = useState(false);
   const [lightboxItem, setLightboxItem] = useState(null);
+  const [cropState, setCropState] = useState({ queue: [], total: 0 });
+  const cropQueue = cropState.queue;
+  const cropTotal = cropState.total;
+  const [cropBusy, setCropBusy] = useState(false);
 
   // Comments
   const [comments, setComments] = useState([]);
@@ -249,16 +269,17 @@ export default function TaskModal({
       setSubtaskDraft('');
       setImageError('');
       setLightboxItem(null);
+      setCropState({ queue: [], total: 0 });
+      setCropBusy(false);
       setCommentDraft('');
       setPendingSubtasks(
         !editingTask && Array.isArray(templateDraft?.checklist)
           ? templateDraft.checklist.map((item) => String(item || '').trim()).filter(Boolean)
           : [],
       );
-      setPendingImages((prev) => {
-        prev.forEach((item) => URL.revokeObjectURL(item.previewUrl));
-        return [];
-      });
+      pendingImagesRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+      pendingImagesRef.current = [];
+      setPendingImages([]);
       if (!dialog.open) {
         dialog.showModal();
       }
@@ -267,12 +288,13 @@ export default function TaskModal({
     }
   }, [isOpen, editingTask, defaultStatus, defaultProjectId, templateDraft]);
 
-  // Revoke object URLs on unmount
+  // Revoke object URLs on unmount only
   useEffect(() => {
     return () => {
-      pendingImages.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+      pendingImagesRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+      pendingImagesRef.current = [];
     };
-  }, [pendingImages]);
+  }, []);
 
   // Sync live subtasks prop when editing an existing task
   useEffect(() => {
@@ -392,10 +414,14 @@ export default function TaskModal({
 
     let pressedOutside = false;
     const handlePointerDown = (event) => {
+      if (cropQueue.length > 0) {
+        pressedOutside = false;
+        return;
+      }
       pressedOutside = isOutside(event);
     };
     const handlePointerUp = (event) => {
-      if (pressedOutside && isOutside(event)) {
+      if (cropQueue.length === 0 && pressedOutside && isOutside(event)) {
         dialog.close();
       }
       pressedOutside = false;
@@ -407,19 +433,29 @@ export default function TaskModal({
       dialog.removeEventListener('pointerdown', handlePointerDown);
       dialog.removeEventListener('pointerup', handlePointerUp);
     };
-  }, []);
+  }, [cropQueue.length]);
 
   const handleDialogClose = () => {
     if (dialogRef.current) {
       dialogRef.current.returnValue = '';
     }
     setLightboxItem(null);
+    setCropState({ queue: [], total: 0 });
+    setCropBusy(false);
+    pendingImagesRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+    pendingImagesRef.current = [];
+    setPendingImages([]);
     onClose();
   };
 
   const handleChange = (field) => (event) => {
     const value = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
     setForm((prev) => ({ ...prev, [field]: value }));
+    if (error) setError('');
+  };
+
+  const handleSelectChange = (field) => (nextValue) => {
+    setForm((prev) => ({ ...prev, [field]: nextValue }));
     if (error) setError('');
   };
 
@@ -596,7 +632,7 @@ export default function TaskModal({
   // ---------- Images ----------
   const totalImagesCount = form.images.length + pendingImages.length;
 
-  const handleImageFiles = async (fileList) => {
+  const handleImageFiles = (fileList) => {
     if (!isOwner || !fileList || fileList.length === 0) return;
     setImageError('');
 
@@ -606,44 +642,68 @@ export default function TaskModal({
       return;
     }
 
-    const remaining = MAX_IMAGES - totalImagesCount;
+    const remaining = MAX_IMAGES - (totalImagesCount + cropQueue.length);
     if (remaining <= 0) {
       setImageError(`Maximum ${MAX_IMAGES} images per task.`);
       return;
     }
 
     const toProcess = imageFiles.slice(0, remaining);
+    setCropState((prev) => ({
+      queue: [...prev.queue, ...toProcess],
+      total: prev.queue.length === 0 ? toProcess.length : prev.total + toProcess.length,
+    }));
+  };
 
+  const handleImageCropConfirm = async (croppedFile) => {
+    if (!croppedFile || cropBusy) return;
     if (!editingTaskId) {
-      const queued = toProcess.map((file) => ({
+      const pendingItem = {
         id: `${Date.now()}-${Math.random()}`,
-        file,
-        name: file.name || 'pasted-image.png',
-        size: file.size || 0,
-        previewUrl: URL.createObjectURL(file),
-      }));
-      setPendingImages((prev) => [...prev, ...queued]);
+        file: croppedFile,
+        name: croppedFile.name || 'pasted-image.webp',
+        size: croppedFile.size || 0,
+        previewUrl: URL.createObjectURL(croppedFile),
+      };
+      setPendingImages((prev) => [...prev, pendingItem].slice(0, MAX_IMAGES));
+      setCropState((prev) => {
+        const nextQueue = prev.queue.slice(1);
+        return {
+          queue: nextQueue,
+          total: nextQueue.length === 0 ? 0 : prev.total,
+        };
+      });
       return;
     }
 
+    setCropBusy(true);
     setImageBusy(true);
+    setImageError('');
     try {
-      const uploaded = [];
-      for (const file of toProcess) {
-        const meta = await uploadTaskImage(editingTaskId, file);
-        uploaded.push(meta);
-      }
-      if (uploaded.length > 0) {
-        setForm((prev) => ({
-          ...prev,
-          images: [...prev.images, ...uploaded].slice(0, MAX_IMAGES),
-        }));
-      }
+      const meta = await uploadTaskImage(editingTaskId, croppedFile);
+      setForm((prev) => ({
+        ...prev,
+        images: [...prev.images, meta].slice(0, MAX_IMAGES),
+      }));
+      setCropState((prev) => {
+        const nextQueue = prev.queue.slice(1);
+        return {
+          queue: nextQueue,
+          total: nextQueue.length === 0 ? 0 : prev.total,
+        };
+      });
     } catch (err) {
       setImageError(err?.message || 'Failed to upload image.');
+      setCropState({ queue: [], total: 0 });
     } finally {
+      setCropBusy(false);
       setImageBusy(false);
     }
+  };
+
+  const handleImageCropCancel = () => {
+    if (cropBusy) return;
+    setCropState({ queue: [], total: 0 });
   };
 
   // Queue storage deletion until handleSubmit so clicking Cancel never breaks saved images
@@ -660,15 +720,16 @@ export default function TaskModal({
   };
 
   const handleRemovePendingImage = (id) => {
-    setPendingImages((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target) URL.revokeObjectURL(target.previewUrl);
-      return prev.filter((item) => item.id !== id);
-    });
+    const target = pendingImagesRef.current.find((item) => item.id === id);
+    if (target) {
+      URL.revokeObjectURL(target.previewUrl);
+      pendingImagesRef.current = pendingImagesRef.current.filter((item) => item.id !== id);
+    }
+    setPendingImages((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleModalPaste = (event) => {
-    if (!isOwner) return;
+    if (!isOwner || cropQueue.length > 0) return;
     const items = event.clipboardData?.items;
     if (!items) return;
     const files = [];
@@ -730,6 +791,31 @@ export default function TaskModal({
 
   const selectedCollab = collaborators.find((c) => c.email.toLowerCase() === nextAssignee);
   const selectedAssigneeLabel = selectedCollab?.name || editingTask?.assigneeName || nextAssignee;
+
+  const projectOptions = useMemo(
+    () => ownedProjects.map((project) => ({ value: project.id, label: project.name })),
+    [ownedProjects],
+  );
+
+  const assigneeOptions = useMemo(() => {
+    const opts = [{ value: '', label: 'Unassigned (Me)' }];
+    for (const collab of collaborators) {
+      opts.push({
+        value: collab.email,
+        label: `${collab.name} (${collab.email})`,
+      });
+    }
+    if (
+      form.assigneeEmail &&
+      !collaborators.some((c) => c.email.toLowerCase() === form.assigneeEmail.toLowerCase())
+    ) {
+      opts.push({
+        value: form.assigneeEmail,
+        label: `${editingTask?.assigneeName || form.assigneeEmail} (${form.assigneeEmail})`,
+      });
+    }
+    return opts;
+  }, [collaborators, form.assigneeEmail, editingTask]);
 
   const handleSubmit = (event) => {
     event.preventDefault();
@@ -803,16 +889,19 @@ export default function TaskModal({
   const effectiveTab = !editingTaskId && activeTab === 'comments' ? 'overview' : activeTab;
   const isFormTab =
     effectiveTab === 'overview' || effectiveTab === 'plan' || effectiveTab === 'media';
+  const activeCropFile = cropQueue[0] || null;
+  const cropQueueIndex = cropTotal > 0 ? Math.max(1, cropTotal - cropQueue.length + 1) : 1;
 
   return (
-    <dialog
-      ref={dialogRef}
-      className="task-modal v2-task-modal v2-task-modal--fixed"
-      aria-labelledby={titleId}
-      closedby="any"
-      onClose={handleDialogClose}
-      onPaste={handleModalPaste}
-    >
+    <>
+      <dialog
+        ref={dialogRef}
+        className="task-modal v2-task-modal v2-task-modal--fixed"
+        aria-labelledby={titleId}
+        closedby={cropQueue.length > 0 ? 'none' : 'any'}
+        onClose={handleDialogClose}
+        onPaste={handleModalPaste}
+      >
       <div className="v2-modal-shell">
         {/* Pinned Header: always visible across all tabs */}
         <header className="modal-header">
@@ -977,33 +1066,27 @@ export default function TaskModal({
                       <label htmlFor={statusId} className="field-label">
                         Status
                       </label>
-                      <select
+                      <CustomSelect
                         id={statusId}
-                        className="field-select"
+                        ariaLabel="Status"
                         value={form.status}
-                        onChange={handleChange('status')}
-                      >
-                        <option value="todo">To Do</option>
-                        <option value="in_progress">In Progress</option>
-                        <option value="done">Done</option>
-                      </select>
+                        options={STATUS_OPTIONS}
+                        onChange={handleSelectChange('status')}
+                      />
                     </div>
 
                     <div className="field">
                       <label htmlFor={priorityId} className="field-label">
                         Priority
                       </label>
-                      <select
+                      <CustomSelect
                         id={priorityId}
-                        className="field-select"
+                        ariaLabel="Priority"
                         value={form.priority}
-                        onChange={handleChange('priority')}
+                        options={PRIORITY_OPTIONS}
+                        onChange={handleSelectChange('priority')}
                         disabled={!isOwner}
-                      >
-                        <option value="high">High</option>
-                        <option value="medium">Medium</option>
-                        <option value="low">Low</option>
-                      </select>
+                      />
                     </div>
                   </div>
 
@@ -1084,18 +1167,13 @@ export default function TaskModal({
                       <label htmlFor={projectSelectId} className="field-label">
                         Project
                       </label>
-                      <select
+                      <CustomSelect
                         id={projectSelectId}
-                        className="field-select"
+                        ariaLabel="Project"
                         value={form.projectId}
-                        onChange={handleChange('projectId')}
-                      >
-                        {ownedProjects.map((project) => (
-                          <option key={project.id} value={project.id}>
-                            {project.name}
-                          </option>
-                        ))}
-                      </select>
+                        options={projectOptions}
+                        onChange={handleSelectChange('projectId')}
+                      />
                     </div>
                   )}
 
@@ -1105,28 +1183,13 @@ export default function TaskModal({
                         <label htmlFor={assigneeId} className="field-label">
                           Assign To <span className="optional-mark">(optional)</span>
                         </label>
-                        <select
+                        <CustomSelect
                           id={assigneeId}
-                          className="field-select"
+                          ariaLabel="Assign To"
                           value={form.assigneeEmail}
-                          onChange={handleChange('assigneeEmail')}
-                        >
-                          <option value="">Unassigned (Me)</option>
-                          {collaborators.map((collab) => (
-                            <option key={collab.id} value={collab.email}>
-                              {collab.name} ({collab.email})
-                            </option>
-                          ))}
-                          {form.assigneeEmail &&
-                            !collaborators.some(
-                              (c) => c.email.toLowerCase() === form.assigneeEmail.toLowerCase(),
-                            ) && (
-                              <option value={form.assigneeEmail}>
-                                {editingTask?.assigneeName || form.assigneeEmail} (
-                                {form.assigneeEmail})
-                              </option>
-                            )}
-                        </select>
+                          options={assigneeOptions}
+                          onChange={handleSelectChange('assigneeEmail')}
+                        />
                       </div>
 
                       <div className="field">
@@ -1134,18 +1197,13 @@ export default function TaskModal({
                           <Repeat size={13} aria-hidden="true" />
                           <span>Recurrence</span>
                         </label>
-                        <select
+                        <CustomSelect
                           id={recurrenceId}
-                          className="field-select"
+                          ariaLabel="Recurrence"
                           value={form.recurrenceRule}
-                          onChange={handleChange('recurrenceRule')}
-                        >
-                          {RECURRENCE_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                          options={RECURRENCE_OPTIONS}
+                          onChange={handleSelectChange('recurrenceRule')}
+                        />
                       </div>
                     </div>
                   ) : (
@@ -1881,6 +1939,18 @@ export default function TaskModal({
           />
         </div>
       )}
-    </dialog>
+      </dialog>
+
+      <ImageCropperModal
+        isOpen={Boolean(isOpen && activeCropFile)}
+        file={activeCropFile}
+        mode="task"
+        queueIndex={cropQueueIndex}
+        queueTotal={cropTotal}
+        busy={cropBusy}
+        onConfirm={handleImageCropConfirm}
+        onCancel={handleImageCropCancel}
+      />
+    </>
   );
 }

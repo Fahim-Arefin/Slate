@@ -1,5 +1,6 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { ArrowUpDown, RotateCcw, Search, X } from 'lucide-react';
+import CustomSelect from './CustomSelect';
 import '../styles/toolbar.css';
 
 export const SORT_OPTIONS = [
@@ -39,6 +40,29 @@ export default function BoardToolbar({
   const hasSearch = Boolean(searchQuery);
   const hasActiveFilters = activeFilterCount > 0;
 
+  const showAssigneeSelect = assignees.length > 0 && Boolean(onAssigneeChange);
+  const showSortSelect = Boolean(showSort && onSortChange);
+  const showControlsGroup = showAssigneeSelect || showSortSelect;
+
+  const assigneeOptions = useMemo(() => {
+    const opts = [
+      { value: 'all', label: 'Everyone' },
+      { value: 'me', label: 'My Tasks (Unassigned)' },
+    ];
+    for (const assignee of assignees) {
+      if (typeof assignee === 'string') {
+        opts.push({ value: assignee, label: assignee });
+      } else if (assignee) {
+        const value = assignee.value ?? assignee.email ?? assignee.id;
+        const label = assignee.label ?? assignee.name ?? assignee.email;
+        if (value !== undefined && value !== null) {
+          opts.push({ value: String(value), label: String(label ?? value) });
+        }
+      }
+    }
+    return opts;
+  }, [assignees]);
+
   const handleClear = () => {
     onSearchChange?.('');
     resolvedRef.current?.focus();
@@ -76,9 +100,11 @@ export default function BoardToolbar({
             </button>
           )}
         </div>
+      </div>
 
-        {/* Inline Priority Segmented Chips */}
-        {onPriorityChange && (
+      {/* Centered Middle Priority Filter Group */}
+      {onPriorityChange && (
+        <div className="toolbar-middle">
           <div
             className="toolbar-priority-group"
             role="group"
@@ -102,59 +128,44 @@ export default function BoardToolbar({
               );
             })}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Assignee Select (when assignees exist) */}
-        {assignees.length > 0 && onAssigneeChange && (
-          <select
-            className="toolbar-sort-select toolbar-assignee-select"
-            aria-label="Filter by assignee"
-            value={assigneeFilter}
-            onChange={(event) => onAssigneeChange(event.target.value)}
-          >
-            <option value="all">Everyone</option>
-            <option value="me">My Tasks (Unassigned)</option>
-            {assignees.map((assignee) => {
-              if (typeof assignee === 'string') {
-                return (
-                  <option key={assignee} value={assignee}>
-                    {assignee}
-                  </option>
-                );
-              }
-              const value = assignee.value ?? assignee.email ?? assignee.id;
-              const label = assignee.label ?? assignee.name ?? assignee.email;
-              return (
-                <option key={assignee.id ?? value} value={value}>
-                  {label}
-                </option>
-              );
-            })}
-          </select>
-        )}
+      {/* Separate Assignee & Sort Controls Group */}
+      {showControlsGroup && (
+        <div
+          className="toolbar-controls-group"
+          role="group"
+          aria-label="Assignee and sort controls"
+        >
+          {showAssigneeSelect && (
+            <CustomSelect
+              ariaLabel="Filter by assignee"
+              className="toolbar-sort-select toolbar-assignee-select"
+              value={assigneeFilter}
+              options={assigneeOptions}
+              onChange={(nextValue) => onAssigneeChange(nextValue)}
+            />
+          )}
 
-        {/* Sort Select (hidden in Calendar view) */}
-        {showSort && onSortChange && (
-          <div className="toolbar-sort">
-            <label htmlFor="slate-sort-select" className="toolbar-sort-label">
-              <ArrowUpDown size={14} aria-hidden="true" />
-              <span>Sort</span>
-            </label>
-            <select
-              id="slate-sort-select"
-              className="toolbar-sort-select"
-              value={sortBy}
-              onChange={(event) => onSortChange(event.target.value)}
-            >
-              {SORT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
+          {showSortSelect && (
+            <div className="toolbar-sort">
+              <label htmlFor="slate-sort-select" className="toolbar-sort-label">
+                <ArrowUpDown size={14} aria-hidden="true" />
+                <span>Sort</span>
+              </label>
+              <CustomSelect
+                id="slate-sort-select"
+                ariaLabel="Sort"
+                className="toolbar-sort-select"
+                value={sortBy}
+                options={SORT_OPTIONS}
+                onChange={(nextValue) => onSortChange(nextValue)}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="toolbar-right">
         {/* Subtle Auto-reset Checkbox Pill */}

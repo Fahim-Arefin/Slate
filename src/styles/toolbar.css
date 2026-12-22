@@ -16,8 +16,27 @@
   display: flex;
   align-items: center;
   gap: 0.65rem;
-  flex-wrap: wrap;
-  flex: 1;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.toolbar-middle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-inline: auto;
+  min-width: 0;
+}
+
+.toolbar-controls-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.16rem 0.25rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-column);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
   min-width: 0;
 }
 
@@ -29,12 +48,16 @@
   margin-left: auto;
 }
 
+.toolbar-middle ~ .toolbar-right {
+  margin-left: 0;
+}
+
 .toolbar-search {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 1 1 200px;
-  max-width: 280px;
+  width: clamp(165px, 19vw, 250px);
+  flex: 0 1 auto;
   min-width: 160px;
 }
 
@@ -196,6 +219,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.28rem;
+  padding-left: 0.28rem;
   font-size: 0.76rem;
   font-weight: 600;
   color: var(--text-muted);
@@ -223,6 +247,26 @@
   cursor: pointer;
   max-width: 175px;
   transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.toolbar-controls-group .toolbar-select,
+.toolbar-controls-group .toolbar-assignee-select,
+.toolbar-controls-group .toolbar-sort-select,
+.toolbar-controls-group .custom-select-trigger {
+  height: 26px;
+  padding: 0 0.5rem;
+  border-radius: calc(var(--radius-sm) - 2px);
+  font-size: 0.76rem;
+  line-height: 1;
+  min-width: 0;
+}
+
+.toolbar-controls-group .toolbar-assignee-select {
+  max-width: 165px;
+}
+
+.toolbar-controls-group .toolbar-sort-select {
+  max-width: 175px;
 }
 
 .toolbar-select:hover,
@@ -315,6 +359,22 @@
   cursor: pointer;
 }
 
+@media (max-width: 1100px) {
+  .toolbar-middle {
+    margin-inline: 0;
+  }
+
+  .toolbar-middle ~ .toolbar-right {
+    margin-left: auto;
+  }
+
+  .toolbar-search {
+    width: auto;
+    flex: 1 1 200px;
+    max-width: none;
+  }
+}
+
 @media (max-width: 900px) {
   .toolbar-search {
     flex: 1 1 220px;
@@ -342,9 +402,36 @@
     gap: 0.5rem;
   }
 
+  .toolbar-middle {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .toolbar-controls-group {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+
+  .toolbar-controls-group .toolbar-sort,
+  .toolbar-controls-group .custom-select-wrap {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+
+  .toolbar-controls-group .toolbar-assignee-select,
+  .toolbar-controls-group .toolbar-sort-select {
+    max-width: none;
+    width: 100%;
+  }
+
   .toolbar-right {
     width: 100%;
     justify-content: space-between;
+    margin-left: 0;
+  }
+
+  .toolbar-middle ~ .toolbar-right {
     margin-left: 0;
   }
 

@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
   Crown,
   Eye,
   EyeOff,
   Folder,
+  HardDrive,
   KeyRound,
   Layers,
   LayoutDashboard,
@@ -18,7 +20,6 @@ import {
   Moon,
   RefreshCw,
   Search,
-  Shield,
   ShieldCheck,
   Sun,
   Trash2,
@@ -31,10 +32,71 @@ import {
   adminDeleteUser,
   adminResetUserPassword,
   adminUpdateUserRole,
-  fetchAdminOverview,
+  fetchAdminActivities,
+  fetchAdminEmails,
+  fetchAdminProjects,
+  fetchAdminStorage,
+  fetchAdminUsersSummary,
+  getCachedAdminSection,
 } from '../services/adminApi';
+import {
+  formatStorageMbValue,
+  formatStorageSize,
+  resolveCurrentUser,
+} from '../utils/adminTelemetry.js';
 import ConfirmModal from './ConfirmModal';
 import '../styles/admin.css';
+
+function SlateLogo() {
+  const gradId = useId();
+  const topGradId = `${gradId}-top`;
+  const midGradId = `${gradId}-mid`;
+  const botGradId = `${gradId}-bot`;
+
+  return (
+    <svg
+      className="brand-logo-svg"
+      viewBox="0 0 32 32"
+      width="30"
+      height="30"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={topGradId} x1="4" y1="3" x2="28" y2="17" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#60A5FA" />
+          <stop offset="100%" stopColor="#3B82F6" />
+        </linearGradient>
+        <linearGradient id={midGradId} x1="4" y1="11" x2="28" y2="23" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#3B82F6" />
+          <stop offset="100%" stopColor="#4F46E5" />
+        </linearGradient>
+        <linearGradient id={botGradId} x1="4" y1="17" x2="28" y2="29" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#4F46E5" />
+          <stop offset="100%" stopColor="#312E81" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M16 28.5L4.5 22.1C3.83 21.73 3.83 20.77 4.5 20.4L7.4 18.8L16 23.6L24.6 18.8L27.5 20.4C28.17 20.77 28.17 21.73 27.5 22.1L16 28.5Z"
+        fill={`url(#${botGradId})`}
+      />
+      <path
+        d="M16 22.2L4.5 15.8C3.83 15.43 3.83 14.47 4.5 14.1L7.4 12.5L16 17.3L24.6 12.5L27.5 14.1C28.17 14.47 28.17 15.43 27.5 15.8L16 22.2Z"
+        fill={`url(#${midGradId})`}
+      />
+      <path
+        d="M16 3.5L27.5 9.9C28.17 10.27 28.17 11.23 27.5 11.6L16 18L4.5 11.6C3.83 11.23 3.83 10.27 4.5 9.9L16 3.5Z"
+        fill={`url(#${topGradId})`}
+      />
+      <path
+        d="M16 4.7L25.6 10.05L16 15.4L6.4 10.05L16 4.7Z"
+        fill="white"
+        fillOpacity="0.14"
+      />
+    </svg>
+  );
+}
 
 const ACTION_META = {
   admin_user_created: { label: 'User Created', tone: 'accent' },
@@ -62,13 +124,44 @@ const EMAIL_KIND_META = {
 };
 
 const NAV_ITEMS = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, sub: 'Executive overview & workspace health' },
-  { id: 'users', label: 'Users & Roles', icon: Users, sub: 'Create accounts, assign roles, reset passwords' },
-  { id: 'projects', label: 'Projects', icon: Folder, sub: 'All workspace projects & completion status' },
-  { id: 'activities', label: 'Activities', icon: Activity, sub: 'Audit feed for users, admins & super admins' },
-  { id: 'emails', label: 'Emails', icon: Mail, sub: 'Brevo daily free quota & delivery logs' },
-  { id: 'security', label: 'Security', icon: ShieldCheck, sub: 'Manage your admin password & role boundaries' },
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, sub: 'Executive overview & workspace health', group: 'Overview' },
+  { id: 'users', label: 'Users & Roles', icon: Users, sub: 'Create accounts, assign roles, reset passwords', group: 'Operations' },
+  { id: 'projects', label: 'Projects', icon: Folder, sub: 'All workspace projects & completion status', group: 'Operations' },
+  { id: 'activities', label: 'Activities', icon: Activity, sub: 'Audit feed for users, admins & super admins', group: 'Monitoring' },
+  { id: 'emails', label: 'Emails', icon: Mail, sub: 'Brevo daily free quota & delivery logs', group: 'Monitoring' },
+  { id: 'storage', label: 'Bucket Storage', icon: HardDrive, sub: 'Supabase free-tier storage usage & per-bucket breakdown', group: 'Monitoring' },
+  { id: 'security', label: 'Security', icon: ShieldCheck, sub: 'Manage your admin password & role boundaries', group: 'Account' },
 ];
+
+const NAV_GROUPS = ['Overview', 'Operations', 'Monitoring', 'Account'];
+
+const SLICE_CONFIG = {
+  usersSummary: { section: 'users_summary', fetcher: fetchAdminUsersSummary, label: 'Workspace summary & users' },
+  projects: { section: 'projects', fetcher: fetchAdminProjects, label: 'Projects' },
+  activities: { section: 'activities', fetcher: fetchAdminActivities, label: 'Activity logs' },
+  emails: { section: 'emails', fetcher: fetchAdminEmails, label: 'Brevo email quota' },
+  storage: { section: 'storage', fetcher: fetchAdminStorage, label: 'Bucket storage' },
+};
+
+function createInitialSliceState(section) {
+  const cached = getCachedAdminSection(section);
+  if (cached) {
+    return {
+      data: cached.data,
+      loading: false,
+      refreshing: cached.status === 'stale',
+      error: '',
+      updatedAt: cached.updatedAt,
+    };
+  }
+  return {
+    data: null,
+    loading: true,
+    refreshing: false,
+    error: '',
+    updatedAt: null,
+  };
+}
 
 function formatDateTime(iso) {
   if (!iso) return 'Never';
@@ -122,6 +215,76 @@ function describeActivity(log) {
   }
 }
 
+function SectionErrorCard({ title, message, onRetry, compact = false }) {
+  return (
+    <div
+      className={`admin-error-card${compact ? ' admin-error-card--compact' : ''}`}
+      role="alert"
+    >
+      <AlertCircle size={compact ? 17 : 20} className="admin-error-icon" aria-hidden="true" />
+      <div className="admin-error-body">
+        <strong>{title}</strong>
+        <p>{message}</p>
+      </div>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={onRetry}>
+        Retry
+      </button>
+    </div>
+  );
+}
+
+function KpiSkeletonCard() {
+  return (
+    <div className="admin-kpi-card admin-skeleton-box" aria-busy="true" aria-hidden="true" inert="">
+      <div className="admin-kpi-top">
+        <span className="admin-skel-bar admin-skel-bar--sm" />
+        <span className="admin-skel-dot" />
+      </div>
+      <span className="admin-skel-bar admin-skel-bar--lg" />
+      <span className="admin-skel-bar admin-skel-bar--md" />
+    </div>
+  );
+}
+
+function TableSkeleton({ rows = 5 }) {
+  return (
+    <div className="admin-skeleton-table" aria-busy="true" aria-hidden="true" inert="">
+      {Array.from({ length: rows }).map((_, idx) => (
+        <div key={idx} className="admin-skeleton-row">
+          <span className="admin-skel-bar admin-skel-bar--md" />
+          <span className="admin-skel-bar admin-skel-bar--sm" />
+          <span className="admin-skel-bar admin-skel-bar--md" />
+          <span className="admin-skel-bar admin-skel-bar--sm" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function QuotaSkeletonCard() {
+  return (
+    <section className="admin-card admin-skeleton-box" aria-busy="true" aria-hidden="true" inert="">
+      <div className="admin-card-header admin-card-header--split">
+        <div className="admin-skel-stack">
+          <span className="admin-skel-bar admin-skel-bar--md" />
+          <span className="admin-skel-bar admin-skel-bar--lg" />
+        </div>
+        <span className="admin-skel-pill" />
+      </div>
+      <div className="admin-email-quota-grid">
+        {Array.from({ length: 4 }).map((_, idx) => (
+          <div key={idx} className="admin-quota-stat">
+            <span className="admin-skel-bar admin-skel-bar--sm" />
+            <span className="admin-skel-bar admin-skel-bar--lg" />
+            <span className="admin-skel-bar admin-skel-bar--md" />
+          </div>
+        ))}
+      </div>
+      <div className="admin-skel-bar admin-skel-bar--full" />
+    </section>
+  );
+}
+
 export default function AdminDashboard({
   theme,
   onToggleTheme,
@@ -130,10 +293,22 @@ export default function AdminDashboard({
   onUpdateOwnPassword,
   showToast,
 }) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState('');
+  const [usersSlice, setUsersSlice] = useState(() =>
+    createInitialSliceState(SLICE_CONFIG.usersSummary.section),
+  );
+  const [projectsSlice, setProjectsSlice] = useState(() =>
+    createInitialSliceState(SLICE_CONFIG.projects.section),
+  );
+  const [activitiesSlice, setActivitiesSlice] = useState(() =>
+    createInitialSliceState(SLICE_CONFIG.activities.section),
+  );
+  const [emailsSlice, setEmailsSlice] = useState(() =>
+    createInitialSliceState(SLICE_CONFIG.emails.section),
+  );
+  const [storageSlice, setStorageSlice] = useState(() =>
+    createInitialSliceState(SLICE_CONFIG.storage.section),
+  );
+
   const [activeNav, setActiveNav] = useState('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
@@ -154,10 +329,11 @@ export default function AdminDashboard({
   const [resetPasswordVal, setResetPasswordVal] = useState('');
   const [showResetPassword, setShowResetPassword] = useState(false);
 
-  // Activity & Email filters
+  // Activity, Email, & Storage filters
   const [activityFilter, setActivityFilter] = useState('all');
   const [activitySearch, setActivitySearch] = useState('');
   const [emailSearch, setEmailSearch] = useState('');
+  const [bucketSearch, setBucketSearch] = useState('');
 
   // Own password change
   const [ownPassword, setOwnPassword] = useState('');
@@ -166,36 +342,119 @@ export default function AdminDashboard({
 
   const isDark = theme === 'dark';
 
-  const hasDataRef = useRef(false);
+  const mountedRef = useRef(true);
   const showToastRef = useRef(showToast);
   showToastRef.current = showToast;
+  const seqRef = useRef({
+    usersSummary: 0,
+    projects: 0,
+    activities: 0,
+    emails: 0,
+    storage: 0,
+  });
 
-  const loadOverview = useCallback(async (isManual = false) => {
-    if (isManual) setRefreshing(true);
-    else setLoading(true);
-    if (!isManual || !hasDataRef.current) {
-      setError('');
-    }
-    try {
-      const res = await fetchAdminOverview();
-      hasDataRef.current = true;
-      setData(res);
-      setError('');
-    } catch (err) {
-      if (isManual && hasDataRef.current) {
-        showToastRef.current?.({ message: err?.message || 'Refresh failed.', variant: 'error' });
-      } else {
-        setError(err?.message || 'Failed to load admin dashboard.');
-      }
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+  const getSetter = useCallback((sliceKey) => {
+    switch (sliceKey) {
+      case 'usersSummary':
+        return setUsersSlice;
+      case 'projects':
+        return setProjectsSlice;
+      case 'activities':
+        return setActivitiesSlice;
+      case 'emails':
+        return setEmailsSlice;
+      case 'storage':
+        return setStorageSlice;
+      default:
+        return null;
     }
   }, []);
 
+  const loadSlice = useCallback(
+    async (sliceKey, { force = false, silentToast = false } = {}) => {
+      const cfg = SLICE_CONFIG[sliceKey];
+      const setSlice = getSetter(sliceKey);
+      if (!cfg || !setSlice) return false;
+
+      const reqSeq = (seqRef.current[sliceKey] += 1);
+      let hadData = false;
+
+      setSlice((prev) => {
+        hadData = Boolean(prev.data);
+        return {
+          ...prev,
+          loading: !prev.data,
+          refreshing: Boolean(prev.data),
+          error: prev.data ? prev.error : '',
+        };
+      });
+
+      try {
+        const res = await cfg.fetcher({ force });
+        if (!mountedRef.current || seqRef.current[sliceKey] !== reqSeq) return true;
+        setSlice({
+          data: res,
+          loading: false,
+          refreshing: false,
+          error: '',
+          updatedAt: Date.now(),
+        });
+        return true;
+      } catch (err) {
+        if (!mountedRef.current || seqRef.current[sliceKey] !== reqSeq) return false;
+        const errMsg = err?.message || `Failed to load ${cfg.label.toLowerCase()}.`;
+        setSlice((prev) => {
+          const keepData = Boolean(prev.data);
+          if (keepData && !silentToast) {
+            showToastRef.current?.({ message: errMsg, variant: 'error' });
+          }
+          return {
+            ...prev,
+            loading: false,
+            refreshing: false,
+            error: keepData ? '' : errMsg,
+          };
+        });
+        return false;
+      }
+    },
+    [getSetter],
+  );
+
   useEffect(() => {
-    loadOverview(false);
-  }, [loadOverview]);
+    mountedRef.current = true;
+    const keys = Object.keys(SLICE_CONFIG);
+    for (const sliceKey of keys) {
+      const { section } = SLICE_CONFIG[sliceKey];
+      const cached = getCachedAdminSection(section);
+      if (cached?.status === 'fresh') {
+        const setSlice = getSetter(sliceKey);
+        setSlice?.({
+          data: cached.data,
+          loading: false,
+          refreshing: false,
+          error: '',
+          updatedAt: cached.updatedAt,
+        });
+      } else if (cached?.status === 'stale') {
+        const setSlice = getSetter(sliceKey);
+        setSlice?.({
+          data: cached.data,
+          loading: false,
+          refreshing: true,
+          error: '',
+          updatedAt: cached.updatedAt,
+        });
+        loadSlice(sliceKey, { force: true, silentToast: true });
+      } else {
+        loadSlice(sliceKey, { force: false, silentToast: true });
+      }
+    }
+
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [getSetter, loadSlice]);
 
   useEffect(() => {
     if (!mobileNavOpen) return undefined;
@@ -208,10 +467,64 @@ export default function AdminDashboard({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [mobileNavOpen]);
 
-  const currentUser = data?.currentUser || null;
+  const handleRefreshAll = useCallback(async () => {
+    const keys = Object.keys(SLICE_CONFIG);
+    const results = await Promise.all(
+      keys.map((key) => loadSlice(key, { force: true, silentToast: true })),
+    );
+    if (results.some((ok) => !ok)) {
+      const anyHadCachedData = [
+        usersSlice.data,
+        projectsSlice.data,
+        activitiesSlice.data,
+        emailsSlice.data,
+        storageSlice.data,
+      ].some(Boolean);
+      if (anyHadCachedData) {
+        showToastRef.current?.({
+          message: 'Some telemetry sections could not be refreshed.',
+          variant: 'error',
+        });
+      }
+    }
+  }, [
+    activitiesSlice.data,
+    emailsSlice.data,
+    loadSlice,
+    projectsSlice.data,
+    storageSlice.data,
+    usersSlice.data,
+  ]);
+
+  const currentUser = useMemo(
+    () =>
+      resolveCurrentUser({
+        usersSummary: usersSlice,
+        projects: projectsSlice,
+        activities: activitiesSlice,
+        emails: emailsSlice,
+        storage: storageSlice,
+      }),
+    [usersSlice, projectsSlice, activitiesSlice, emailsSlice, storageSlice],
+  );
+
   const isSuperAdmin = currentUser?.role === 'super_admin';
-  const summary = data?.summary || null;
-  const emailStats = data?.emailStats || null;
+  const summary = usersSlice.data?.summary || null;
+  const usersList = usersSlice.data?.users || [];
+  const projectsList = projectsSlice.data?.projects || [];
+  const activityLogs = activitiesSlice.data?.activityLogs || [];
+  const emailStats = emailsSlice.data?.emailStats || null;
+  const emailLogs = emailsSlice.data?.emailLogs || [];
+  const storageStats = storageSlice.data?.storageStats || null;
+  const bucketsList = storageSlice.data?.buckets || [];
+
+  const anyRefreshing =
+    usersSlice.refreshing ||
+    projectsSlice.refreshing ||
+    activitiesSlice.refreshing ||
+    emailsSlice.refreshing ||
+    storageSlice.refreshing;
+
   const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeNav) || NAV_ITEMS[0];
 
   const emailUsagePct =
@@ -221,37 +534,46 @@ export default function AdminDashboard({
   const emailQuotaTone =
     emailUsagePct >= 90 ? 'danger' : emailUsagePct >= 75 ? 'warn' : 'ok';
 
+  const storageUsagePct = storageStats ? Math.min(100, Math.max(0, storageStats.usagePct || 0)) : 0;
+  const storageQuotaTone =
+    storageUsagePct >= 90 ? 'danger' : storageUsagePct >= 75 ? 'warn' : 'ok';
+
   const filteredEmailLogs = useMemo(() => {
-    const list = data?.emailLogs || [];
     const q = emailSearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((log) => {
+    if (!q) return emailLogs;
+    return emailLogs.filter((log) => {
       const kindLabel = EMAIL_KIND_META[log.kind]?.label || log.kind || '';
       const text = `${log.recipient_email || ''} ${log.subject || ''} ${kindLabel} ${log.status || ''}`.toLowerCase();
       return text.includes(q);
     });
-  }, [data?.emailLogs, emailSearch]);
+  }, [emailLogs, emailSearch]);
+
+  const filteredBuckets = useMemo(() => {
+    const q = bucketSearch.trim().toLowerCase();
+    if (!q) return bucketsList;
+    return bucketsList.filter((b) => {
+      const vis = b.public ? 'public' : 'private';
+      return `${b.name || ''} ${b.id || ''} ${vis}`.toLowerCase().includes(q);
+    });
+  }, [bucketsList, bucketSearch]);
 
   const filteredUsers = useMemo(() => {
-    const list = data?.users || [];
     const q = userSearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((u) => u.email.includes(q) || u.role.replace('_', ' ').includes(q));
-  }, [data?.users, userSearch]);
+    if (!q) return usersList;
+    return usersList.filter((u) => u.email.includes(q) || u.role.replace('_', ' ').includes(q));
+  }, [usersList, userSearch]);
 
   const filteredProjects = useMemo(() => {
-    const list = data?.projects || [];
     const q = projectSearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
+    if (!q) return projectsList;
+    return projectsList.filter(
       (p) => p.name.toLowerCase().includes(q) || p.ownerEmail.toLowerCase().includes(q),
     );
-  }, [data?.projects, projectSearch]);
+  }, [projectsList, projectSearch]);
 
   const filteredLogs = useMemo(() => {
-    const list = data?.activityLogs || [];
     const q = activitySearch.trim().toLowerCase();
-    return list.filter((log) => {
+    return activityLogs.filter((log) => {
       if (activityFilter === 'my' && log.actor_id !== currentUser?.id) return false;
       if (activityFilter === 'super_admin' && log.actor_role !== 'super_admin') return false;
       if (activityFilter === 'users' && log.actor_role !== 'user') return false;
@@ -261,18 +583,26 @@ export default function AdminDashboard({
       }
       return true;
     });
-  }, [data?.activityLogs, activityFilter, activitySearch, currentUser?.id]);
+  }, [activityLogs, activityFilter, activitySearch, currentUser?.id]);
 
   const topUsers = useMemo(() => {
-    return [...(data?.users || [])]
+    return [...usersList]
       .sort((a, b) => b.tasksOwned + b.tasksAssigned - (a.tasksOwned + a.tasksAssigned))
       .slice(0, 6);
-  }, [data?.users]);
+  }, [usersList]);
 
   const handleSelectNav = (id) => {
     setActiveNav(id);
     setMobileNavOpen(false);
   };
+
+  const refreshMutationSlices = useCallback(async () => {
+    await Promise.allSettled([
+      loadSlice('usersSummary', { force: true, silentToast: true }),
+      loadSlice('projects', { force: true, silentToast: true }),
+      loadSlice('activities', { force: true, silentToast: true }),
+    ]);
+  }, [loadSlice]);
 
   const handleCreateUser = async (event) => {
     event.preventDefault();
@@ -299,7 +629,7 @@ export default function AdminDashboard({
       setNewPassword('');
       setNewRole('user');
       showToast?.({ message: `Created user ${cleanEmail} (ready to sign in immediately)` });
-      await loadOverview(true);
+      await refreshMutationSlices();
     } catch (err) {
       showToast?.({ message: err?.message || 'Could not create user.', variant: 'error' });
     } finally {
@@ -313,7 +643,7 @@ export default function AdminDashboard({
     try {
       await adminUpdateUserRole(user.id, nextRole);
       showToast?.({ message: `Updated ${user.email} to ${nextRole.replace('_', ' ')}` });
-      await loadOverview(true);
+      await refreshMutationSlices();
     } catch (err) {
       showToast?.({ message: err?.message || 'Could not update role.', variant: 'error' });
     } finally {
@@ -329,7 +659,7 @@ export default function AdminDashboard({
       await adminDeleteUser(target.id);
       setPendingDeleteUser(null);
       showToast?.({ message: `Deleted user ${target.email}` });
-      await loadOverview(true);
+      await refreshMutationSlices();
     } catch (err) {
       showToast?.({ message: err?.message || 'Could not delete user.', variant: 'error' });
       setPendingDeleteUser(null);
@@ -348,7 +678,7 @@ export default function AdminDashboard({
       setResetTargetUser(null);
       setResetPasswordVal('');
       setShowResetPassword(false);
-      await loadOverview(true);
+      await refreshMutationSlices();
     } catch (err) {
       showToast?.({ message: err?.message || 'Could not reset password.', variant: 'error' });
     } finally {
@@ -379,6 +709,15 @@ export default function AdminDashboard({
       ? Math.round((summary.doneTasks / summary.totalTasks) * 100)
       : 0;
 
+  const getNavBadge = (id) => {
+    if (id === 'users') return usersSlice.data ? usersList.length : null;
+    if (id === 'projects') return projectsSlice.data ? projectsList.length : null;
+    if (id === 'activities') return activitiesSlice.data ? activityLogs.length : null;
+    if (id === 'emails' && emailStats) return `${emailStats.sentToday}/${emailStats.dailyLimit}`;
+    if (id === 'storage' && storageStats) return formatStorageSize(storageStats.usedBytes);
+    return null;
+  };
+
   return (
     <div className="admin-layout">
       {mobileNavOpen && (
@@ -393,11 +732,12 @@ export default function AdminDashboard({
       <aside className={`admin-sidebar${mobileNavOpen ? ' is-open' : ''}`} aria-label="Admin navigation">
         <div className="admin-sidebar-top">
           <div className="admin-brand">
-            <span className="admin-brand-icon" aria-hidden="true">
-              <Shield size={17} />
-            </span>
+            <SlateLogo />
             <div className="admin-brand-text">
-              <span className="admin-brand-title">Slate Admin</span>
+              <div className="admin-brand-heading">
+                <span className="admin-brand-title">Slate</span>
+                <span className="admin-brand-tag">Admin</span>
+              </div>
               {currentUser?.role && (
                 <span className={`role-pill role-pill--${currentUser.role}`}>
                   {currentUser.role === 'super_admin' && <Crown size={10} aria-hidden="true" />}
@@ -418,33 +758,34 @@ export default function AdminDashboard({
         </div>
 
         <nav className="admin-nav">
-          {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
-            const badge =
-              id === 'users'
-                ? data?.users?.length
-                : id === 'projects'
-                  ? data?.projects?.length
-                  : id === 'activities'
-                    ? data?.activityLogs?.length
-                    : id === 'emails' && emailStats
-                      ? `${emailStats.sentToday}/${emailStats.dailyLimit}`
-                      : null;
+          {NAV_GROUPS.map((groupName) => {
+            const items = NAV_ITEMS.filter((item) => item.group === groupName);
             return (
-              <button
-                key={id}
-                type="button"
-                className={`admin-nav-item${activeNav === id ? ' is-active' : ''}`}
-                onClick={() => handleSelectNav(id)}
-                aria-current={activeNav === id ? 'page' : undefined}
-              >
-                <span className="admin-nav-item-left">
-                  <Icon size={16} aria-hidden="true" />
-                  <span>{label}</span>
-                </span>
-                {badge !== null && badge !== undefined && (
-                  <span className="admin-nav-count">{badge}</span>
-                )}
-              </button>
+              <div key={groupName} className="admin-nav-group">
+                <h2 className="sidebar-heading">{groupName}</h2>
+                <div className="admin-nav-list">
+                  {items.map(({ id, label, icon: Icon }) => {
+                    const badge = getNavBadge(id);
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`admin-nav-item${activeNav === id ? ' is-active' : ''}`}
+                        onClick={() => handleSelectNav(id)}
+                        aria-current={activeNav === id ? 'page' : undefined}
+                      >
+                        <span className="admin-nav-item-left">
+                          <Icon size={15} aria-hidden="true" />
+                          <span>{label}</span>
+                        </span>
+                        {badge !== null && badge !== undefined && (
+                          <span className="admin-nav-count">{badge}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </nav>
@@ -495,7 +836,7 @@ export default function AdminDashboard({
             >
               <Menu size={18} aria-hidden="true" />
             </button>
-            <div>
+            <div className="admin-topbar-titles">
               <h1 className="admin-page-title">{activeNavMeta.label}</h1>
               <p className="admin-page-sub">{activeNavMeta.sub}</p>
             </div>
@@ -504,41 +845,32 @@ export default function AdminDashboard({
           <button
             type="button"
             className="btn btn-ghost"
-            onClick={() => loadOverview(true)}
-            disabled={refreshing}
+            onClick={handleRefreshAll}
+            disabled={anyRefreshing}
           >
-            <RefreshCw size={15} className={refreshing ? 'auth-spinner' : ''} aria-hidden="true" />
-            <span>Refresh</span>
+            <RefreshCw size={15} className={anyRefreshing ? 'auth-spinner' : ''} aria-hidden="true" />
+            <span>{anyRefreshing ? 'Refreshing…' : 'Refresh'}</span>
           </button>
         </header>
 
         <main className="admin-main">
-          {loading ? (
-            <div className="admin-loading">
-              <Loader2 size={24} className="auth-spinner" aria-hidden="true" />
-              <span>Loading admin telemetry…</span>
-            </div>
-          ) : error ? (
-            <div className="admin-error-card" role="alert">
-              <AlertCircle size={20} aria-hidden="true" />
-              <div>
-                <strong>Could not load Admin Dashboard</strong>
-                <p>{error}</p>
-              </div>
-              <button type="button" className="btn btn-primary" onClick={() => loadOverview(false)}>
-                Retry
-              </button>
-            </div>
-          ) : (
-            <>
-              {/* VIEW 1: DASHBOARD OVERVIEW */}
-              {activeNav === 'dashboard' && (
-                <div className="admin-panel-stack">
-                  <section className="admin-kpi-grid" aria-label="Workspace metrics">
+          {/* VIEW 1: DASHBOARD OVERVIEW */}
+          {activeNav === 'dashboard' && (
+            <div className="admin-panel-stack">
+              <p className="visually-hidden" role="status">
+                {usersSlice.loading || emailsSlice.loading || storageSlice.loading
+                  ? 'Loading dashboard metrics…'
+                  : ''}
+              </p>
+
+              <section className="admin-kpi-grid" aria-label="Workspace metrics">
+                {/* Core 5 KPI Cards (usersSummary slice) */}
+                {usersSlice.data && summary ? (
+                  <>
                     <div className="admin-kpi-card">
                       <div className="admin-kpi-top">
                         <span className="admin-kpi-label">Total Users</span>
-                        <Users size={16} className="admin-kpi-icon admin-kpi-icon--blue" />
+                        <Users size={16} className="admin-kpi-icon admin-kpi-icon--blue" aria-hidden="true" />
                       </div>
                       <div className="admin-kpi-value">{summary.totalUsers}</div>
                       <div className="admin-kpi-meta">
@@ -549,7 +881,7 @@ export default function AdminDashboard({
                     <div className="admin-kpi-card">
                       <div className="admin-kpi-top">
                         <span className="admin-kpi-label">Projects</span>
-                        <Folder size={16} className="admin-kpi-icon admin-kpi-icon--purple" />
+                        <Folder size={16} className="admin-kpi-icon admin-kpi-icon--purple" aria-hidden="true" />
                       </div>
                       <div className="admin-kpi-value">{summary.totalProjects}</div>
                       <div className="admin-kpi-meta">
@@ -561,7 +893,7 @@ export default function AdminDashboard({
                     <div className="admin-kpi-card">
                       <div className="admin-kpi-top">
                         <span className="admin-kpi-label">Total Tasks</span>
-                        <Layers size={16} className="admin-kpi-icon admin-kpi-icon--blue" />
+                        <Layers size={16} className="admin-kpi-icon admin-kpi-icon--blue" aria-hidden="true" />
                       </div>
                       <div className="admin-kpi-value">{summary.totalTasks}</div>
                       <div className="admin-kpi-meta">
@@ -572,7 +904,7 @@ export default function AdminDashboard({
                     <div className="admin-kpi-card">
                       <div className="admin-kpi-top">
                         <span className="admin-kpi-label">Completed</span>
-                        <CheckCircle2 size={16} className="admin-kpi-icon admin-kpi-icon--green" />
+                        <CheckCircle2 size={16} className="admin-kpi-icon admin-kpi-icon--green" aria-hidden="true" />
                       </div>
                       <div className="admin-kpi-value">{summary.doneTasks}</div>
                       <div className="admin-kpi-meta">{completionPct}% completion rate</div>
@@ -583,50 +915,149 @@ export default function AdminDashboard({
                     >
                       <div className="admin-kpi-top">
                         <span className="admin-kpi-label">Overdue</span>
-                        <AlertCircle size={16} className="admin-kpi-icon admin-kpi-icon--red" />
+                        <AlertCircle size={16} className="admin-kpi-icon admin-kpi-icon--red" aria-hidden="true" />
                       </div>
                       <div className="admin-kpi-value">{summary.overdueTasks}</div>
                       <div className="admin-kpi-meta">Across all projects</div>
                     </div>
+                  </>
+                ) : usersSlice.error ? (
+                  <div className="admin-kpi-error-span">
+                    <SectionErrorCard
+                      compact
+                      title="Workspace metrics unavailable"
+                      message={usersSlice.error}
+                      onRetry={() => loadSlice('usersSummary', { force: true })}
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <KpiSkeletonCard />
+                    <KpiSkeletonCard />
+                    <KpiSkeletonCard />
+                    <KpiSkeletonCard />
+                    <KpiSkeletonCard />
+                  </>
+                )}
 
-                    <button
-                      type="button"
-                      className={`admin-kpi-card admin-kpi-card--clickable${
-                        emailQuotaTone === 'danger'
-                          ? ' admin-kpi-card--danger'
-                          : emailQuotaTone === 'warn'
-                            ? ' admin-kpi-card--warn'
-                            : ''
-                      }`}
-                      onClick={() => handleSelectNav('emails')}
-                    >
-                      <div className="admin-kpi-top">
-                        <span className="admin-kpi-label">Brevo Quota Today</span>
-                        <Mail
-                          size={16}
-                          className={`admin-kpi-icon ${
-                            emailQuotaTone === 'danger'
-                              ? 'admin-kpi-icon--red'
-                              : emailQuotaTone === 'warn'
-                                ? 'admin-kpi-icon--amber'
-                                : 'admin-kpi-icon--green'
-                          }`}
-                        />
-                      </div>
-                      <div className="admin-kpi-value">
-                        {emailStats ? `${emailStats.sentToday} / ${emailStats.dailyLimit}` : '—'}
-                      </div>
-                      <div className="admin-kpi-meta">
-                        {emailStats
-                          ? `${emailStats.remainingToday} remaining · Resets ${emailStats.resetsAt}`
-                          : 'Loading quota…'}
-                      </div>
-                    </button>
-                  </section>
+                {/* KPI 6: Brevo Quota Today (emails slice) */}
+                {emailsSlice.data && emailStats ? (
+                  <button
+                    type="button"
+                    className={`admin-kpi-card admin-kpi-card--clickable${
+                      emailQuotaTone === 'danger'
+                        ? ' admin-kpi-card--danger'
+                        : emailQuotaTone === 'warn'
+                          ? ' admin-kpi-card--warn'
+                          : ''
+                    }`}
+                    onClick={() => handleSelectNav('emails')}
+                  >
+                    <div className="admin-kpi-top">
+                      <span className="admin-kpi-label">Brevo Quota Today</span>
+                      <Mail
+                        size={16}
+                        aria-hidden="true"
+                        className={`admin-kpi-icon ${
+                          emailQuotaTone === 'danger'
+                            ? 'admin-kpi-icon--red'
+                            : emailQuotaTone === 'warn'
+                              ? 'admin-kpi-icon--amber'
+                              : 'admin-kpi-icon--green'
+                        }`}
+                      />
+                    </div>
+                    <div className="admin-kpi-value">
+                      {emailStats.sentToday} / {emailStats.dailyLimit}
+                    </div>
+                    <div className="admin-kpi-meta">
+                      {emailStats.remainingToday} remaining · Resets {emailStats.resetsAt}
+                    </div>
+                  </button>
+                ) : emailsSlice.error ? (
+                  <div className="admin-kpi-card admin-kpi-card--error">
+                    <div className="admin-kpi-top">
+                      <span className="admin-kpi-label">Brevo Quota Today</span>
+                      <AlertCircle size={16} className="admin-kpi-icon admin-kpi-icon--red" aria-hidden="true" />
+                    </div>
+                    <div className="admin-kpi-meta">{emailsSlice.error}</div>
+                    <div className="admin-kpi-retry-row">
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => loadSlice('emails', { force: true })}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <KpiSkeletonCard />
+                )}
 
-                  <div className="admin-insights-grid">
-                    <section className="admin-card">
-                      <h2 className="admin-card-title">Task Status Distribution</h2>
+                {/* KPI 7: Bucket Storage (storage slice) */}
+                {storageSlice.data && storageStats ? (
+                  <button
+                    type="button"
+                    className={`admin-kpi-card admin-kpi-card--clickable${
+                      storageQuotaTone === 'danger'
+                        ? ' admin-kpi-card--danger'
+                        : storageQuotaTone === 'warn'
+                          ? ' admin-kpi-card--warn'
+                          : ''
+                    }`}
+                    onClick={() => handleSelectNav('storage')}
+                  >
+                    <div className="admin-kpi-top">
+                      <span className="admin-kpi-label">Bucket Storage</span>
+                      <HardDrive
+                        size={16}
+                        aria-hidden="true"
+                        className={`admin-kpi-icon ${
+                          storageQuotaTone === 'danger'
+                            ? 'admin-kpi-icon--red'
+                            : storageQuotaTone === 'warn'
+                              ? 'admin-kpi-icon--amber'
+                              : 'admin-kpi-icon--green'
+                        }`}
+                      />
+                    </div>
+                    <div className="admin-kpi-value">
+                      {formatStorageSize(storageStats.usedBytes)}
+                    </div>
+                    <div className="admin-kpi-meta">
+                      {formatStorageSize(storageStats.remainingBytes)} remaining of 1,024 MB ·{' '}
+                      {storageStats.totalBuckets} bucket{storageStats.totalBuckets === 1 ? '' : 's'}
+                    </div>
+                  </button>
+                ) : storageSlice.error ? (
+                  <div className="admin-kpi-card admin-kpi-card--error">
+                    <div className="admin-kpi-top">
+                      <span className="admin-kpi-label">Bucket Storage</span>
+                      <AlertCircle size={16} className="admin-kpi-icon admin-kpi-icon--red" aria-hidden="true" />
+                    </div>
+                    <div className="admin-kpi-meta">{storageSlice.error}</div>
+                    <div className="admin-kpi-retry-row">
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => loadSlice('storage', { force: true })}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <KpiSkeletonCard />
+                )}
+              </section>
+
+              <div className="admin-insights-grid">
+                {/* Task Status Distribution */}
+                <section className="admin-card">
+                  <h2 className="admin-card-title">Task Status Distribution</h2>
+                  {usersSlice.data && summary ? (
+                    <>
                       <p className="admin-card-sub">
                         Live breakdown across {summary.totalTasks} tasks.
                       </p>
@@ -661,11 +1092,31 @@ export default function AdminDashboard({
                           <i className="dot dot--done" /> Done ({summary.doneTasks})
                         </span>
                       </div>
-                    </section>
+                    </>
+                  ) : usersSlice.error ? (
+                    <SectionErrorCard
+                      compact
+                      title="Could not load task distribution"
+                      message={usersSlice.error}
+                      onRetry={() => loadSlice('usersSummary', { force: true })}
+                    />
+                  ) : (
+                    <div className="admin-skeleton-stack" aria-busy="true" aria-hidden="true" inert="">
+                      <span className="admin-skel-bar admin-skel-bar--md" />
+                      <span className="admin-skel-bar admin-skel-bar--full" />
+                      <span className="admin-skel-bar admin-skel-bar--lg" />
+                    </div>
+                  )}
+                </section>
 
-                    <section className="admin-card">
-                      <h2 className="admin-card-title">Top Active Users</h2>
-                      <p className="admin-card-sub">Ranked by owned + assigned workload.</p>
+                {/* Top Active Users */}
+                <section className="admin-card">
+                  <h2 className="admin-card-title">Top Active Users</h2>
+                  <p className="admin-card-sub">Ranked by owned + assigned workload.</p>
+                  {usersSlice.data ? (
+                    topUsers.length === 0 ? (
+                      <p className="admin-empty-state">No users found.</p>
+                    ) : (
                       <ul className="admin-leaderboard">
                         {topUsers.map((u) => {
                           const total = u.tasksOwned + u.tasksAssigned;
@@ -691,256 +1142,291 @@ export default function AdminDashboard({
                           );
                         })}
                       </ul>
-                    </section>
+                    )
+                  ) : usersSlice.error ? (
+                    <SectionErrorCard
+                      compact
+                      title="Could not load user leaderboard"
+                      message={usersSlice.error}
+                      onRetry={() => loadSlice('usersSummary', { force: true })}
+                    />
+                  ) : (
+                    <TableSkeleton rows={4} />
+                  )}
+                </section>
 
-                    <section className="admin-card admin-card--span2">
-                      <div className="admin-card-header admin-card-header--split">
-                        <div>
-                          <h2 className="admin-card-title">Recent Activity</h2>
-                          <p className="admin-card-sub">Latest actions across your workspace.</p>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => handleSelectNav('activities')}
-                        >
-                          View All Activity
-                        </button>
-                      </div>
-                      {(data?.activityLogs || []).length === 0 ? (
-                        <p className="admin-empty-state">No activity recorded yet.</p>
-                      ) : (
-                        <ul className="admin-activity-list">
-                          {(data?.activityLogs || []).slice(0, 6).map((log) => {
-                            const meta = ACTION_META[log.action] || {
-                              label: log.action,
-                              tone: 'neutral',
-                            };
-                            return (
-                              <li key={log.id} className="admin-activity-row">
-                                <span className={`activity-badge activity-badge--${meta.tone}`}>
-                                  {meta.label}
-                                </span>
-                                <div className="admin-activity-body">
-                                  <span className="admin-activity-desc">{describeActivity(log)}</span>
-                                  <span className="admin-activity-actor">
-                                    by <strong>{log.actor_email || 'system'}</strong>
-                                    <span className={`role-pill role-pill--${log.actor_role || 'user'}`}>
-                                      {(log.actor_role || 'user').replace('_', ' ')}
-                                    </span>
+                {/* Recent Activity (activities slice) */}
+                <section className="admin-card admin-card--span2">
+                  <div className="admin-card-header admin-card-header--split">
+                    <div>
+                      <h2 className="admin-card-title">Recent Activity</h2>
+                      <p className="admin-card-sub">Latest actions across your workspace.</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => handleSelectNav('activities')}
+                    >
+                      View All Activity
+                    </button>
+                  </div>
+
+                  {activitiesSlice.data ? (
+                    activityLogs.length === 0 ? (
+                      <p className="admin-empty-state">No activity recorded yet.</p>
+                    ) : (
+                      <ul className="admin-activity-list">
+                        {activityLogs.slice(0, 6).map((log) => {
+                          const meta = ACTION_META[log.action] || {
+                            label: log.action,
+                            tone: 'neutral',
+                          };
+                          return (
+                            <li key={log.id} className="admin-activity-row">
+                              <span className={`activity-badge activity-badge--${meta.tone}`}>
+                                {meta.label}
+                              </span>
+                              <div className="admin-activity-body">
+                                <span className="admin-activity-desc">{describeActivity(log)}</span>
+                                <span className="admin-activity-actor">
+                                  by <strong>{log.actor_email || 'system'}</strong>
+                                  <span className={`role-pill role-pill--${log.actor_role || 'user'}`}>
+                                    {(log.actor_role || 'user').replace('_', ' ')}
                                   </span>
-                                </div>
-                                <time className="admin-activity-time" dateTime={log.created_at}>
-                                  {formatDateTime(log.created_at)}
-                                </time>
-                              </li>
-                            );
-                          })}
-                        </ul>
+                                </span>
+                              </div>
+                              <time className="admin-activity-time" dateTime={log.created_at}>
+                                {formatDateTime(log.created_at)}
+                              </time>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )
+                  ) : activitiesSlice.error ? (
+                    <SectionErrorCard
+                      compact
+                      title="Could not load recent activity"
+                      message={activitiesSlice.error}
+                      onRetry={() => loadSlice('activities', { force: true })}
+                    />
+                  ) : (
+                    <TableSkeleton rows={4} />
+                  )}
+                </section>
+              </div>
+            </div>
+          )}
+
+          {/* VIEW 2: USERS & ROLES */}
+          {activeNav === 'users' && (
+            <div className="admin-panel-stack">
+              <p className="visually-hidden" role="status">
+                {usersSlice.loading ? 'Loading users directory…' : ''}
+              </p>
+
+              <section className="admin-card" aria-label="Create new user">
+                <div className="admin-card-header">
+                  <h2 className="admin-card-title">
+                    <UserPlus size={16} aria-hidden="true" />
+                    <span>Create New User</span>
+                  </h2>
+                  <p className="admin-card-sub">
+                    Create accounts inline with auto-confirmation — bypasses email rate limits.
+                  </p>
+                </div>
+
+                <form className="admin-create-form" onSubmit={handleCreateUser}>
+                  <div className="field">
+                    <label className="field-label" htmlFor="admin-new-email">
+                      Email
+                    </label>
+                    <input
+                      id="admin-new-email"
+                      type="email"
+                      className="field-input"
+                      placeholder="teammate@example.com"
+                      value={newEmail}
+                      onChange={(e) => setNewEmail(e.target.value)}
+                      required
+                      disabled={creating}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label" htmlFor="admin-new-password">
+                      Password
+                    </label>
+                    <div className="password-input-wrap">
+                      <input
+                        id="admin-new-password"
+                        type={showNewPassword ? 'text' : 'password'}
+                        className="field-input password-field-input"
+                        placeholder="Min 6 characters"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        minLength={6}
+                        required
+                        disabled={creating}
+                      />
+                      <button
+                        type="button"
+                        className="password-eye-btn"
+                        onClick={() => setShowNewPassword((v) => !v)}
+                        aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showNewPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label className="field-label" htmlFor="admin-new-role">
+                      Role
+                    </label>
+                    <div className="admin-select-wrap">
+                      <select
+                        id="admin-new-role"
+                        className="field-select admin-select"
+                        value={newRole}
+                        onChange={(e) => setNewRole(e.target.value)}
+                        disabled={creating}
+                      >
+                        <option value="user">User</option>
+                        {isSuperAdmin && <option value="admin">Admin</option>}
+                        {isSuperAdmin && <option value="super_admin">Super Admin</option>}
+                      </select>
+                      <ChevronDown size={14} className="admin-select-caret" aria-hidden="true" />
+                    </div>
+                  </div>
+
+                  <div className="admin-create-submit-col">
+                    <button type="submit" className="btn btn-primary" disabled={creating}>
+                      {creating ? (
+                        <Loader2 size={15} className="auth-spinner" />
+                      ) : (
+                        <UserPlus size={15} />
                       )}
-                    </section>
+                      <span>{creating ? 'Creating…' : 'Create User'}</span>
+                    </button>
+                  </div>
+                </form>
+
+                <label className="auto-reset-toggle admin-autoconfirm-toggle">
+                  <input
+                    type="checkbox"
+                    checked={autoConfirm}
+                    onChange={(e) => setAutoConfirm(e.target.checked)}
+                  />
+                  <span>Auto-confirm email so the user can sign in immediately</span>
+                </label>
+              </section>
+
+              <section className="admin-card" aria-label="User directory">
+                <div className="admin-card-header admin-card-header--split">
+                  <div>
+                    <h2 className="admin-card-title">
+                      All Users ({usersSlice.data ? filteredUsers.length : '—'})
+                    </h2>
+                    <p className="admin-card-sub">
+                      Assign roles, set passwords, inspect workload, or remove accounts.
+                    </p>
+                  </div>
+                  <div className="admin-search-box">
+                    <Search size={14} aria-hidden="true" />
+                    <input
+                      type="search"
+                      placeholder="Search by email or role…"
+                      value={userSearch}
+                      onChange={(e) => setUserSearch(e.target.value)}
+                    />
                   </div>
                 </div>
-              )}
 
-              {/* VIEW 2: USERS & ROLES (inline Create New User — no pop-up modal) */}
-              {activeNav === 'users' && (
-                <div className="admin-panel-stack">
-                  <section className="admin-card" aria-label="Create new user">
-                    <div className="admin-card-header">
-                      <h2 className="admin-card-title">
-                        <UserPlus size={16} aria-hidden="true" />
-                        <span>Create New User</span>
-                      </h2>
-                      <p className="admin-card-sub">
-                        Create accounts inline with auto-confirmation — bypasses email rate limits.
-                      </p>
-                    </div>
-
-                    <form className="admin-create-form" onSubmit={handleCreateUser}>
-                      <div className="field">
-                        <label className="field-label" htmlFor="admin-new-email">
-                          Email
-                        </label>
-                        <input
-                          id="admin-new-email"
-                          type="email"
-                          className="field-input"
-                          placeholder="teammate@example.com"
-                          value={newEmail}
-                          onChange={(e) => setNewEmail(e.target.value)}
-                          required
-                          disabled={creating}
-                        />
-                      </div>
-
-                      <div className="field">
-                        <label className="field-label" htmlFor="admin-new-password">
-                          Password
-                        </label>
-                        <div className="password-input-wrap">
-                          <input
-                            id="admin-new-password"
-                            type={showNewPassword ? 'text' : 'password'}
-                            className="field-input password-field-input"
-                            placeholder="Min 6 characters"
-                            value={newPassword}
-                            onChange={(e) => setNewPassword(e.target.value)}
-                            minLength={6}
-                            required
-                            disabled={creating}
-                          />
-                          <button
-                            type="button"
-                            className="password-eye-btn"
-                            onClick={() => setShowNewPassword((v) => !v)}
-                            aria-label={showNewPassword ? 'Hide password' : 'Show password'}
-                          >
-                            {showNewPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="field">
-                        <label className="field-label" htmlFor="admin-new-role">
-                          Role
-                        </label>
-                        <select
-                          id="admin-new-role"
-                          className="field-select"
-                          value={newRole}
-                          onChange={(e) => setNewRole(e.target.value)}
-                          disabled={creating}
-                        >
-                          <option value="user">User</option>
-                          {isSuperAdmin && <option value="admin">Admin</option>}
-                          {isSuperAdmin && <option value="super_admin">Super Admin</option>}
-                        </select>
-                      </div>
-
-                      <div className="admin-create-submit-col">
-                        <button type="submit" className="btn btn-primary" disabled={creating}>
-                          {creating ? (
-                            <Loader2 size={15} className="auth-spinner" />
-                          ) : (
-                            <UserPlus size={15} />
-                          )}
-                          <span>{creating ? 'Creating…' : 'Create User'}</span>
-                        </button>
-                      </div>
-                    </form>
-
-                    <label className="auto-reset-toggle admin-autoconfirm-toggle">
+                {resetTargetUser && (
+                  <form className="admin-reset-pwd-bar" onSubmit={handleResetPasswordSubmit}>
+                    <span>
+                      Set new password for <strong>{resetTargetUser.email}</strong>:
+                    </span>
+                    <div className="password-input-wrap admin-reset-pwd-input">
                       <input
-                        type="checkbox"
-                        checked={autoConfirm}
-                        onChange={(e) => setAutoConfirm(e.target.checked)}
+                        type={showResetPassword ? 'text' : 'password'}
+                        className="field-input password-field-input"
+                        placeholder="New password (min 6 chars)"
+                        value={resetPasswordVal}
+                        onChange={(e) => setResetPasswordVal(e.target.value)}
+                        minLength={6}
+                        required
+                        autoFocus
                       />
-                      <span>Auto-confirm email so the user can sign in immediately</span>
-                    </label>
-                  </section>
-
-                  <section className="admin-card" aria-label="User directory">
-                    <div className="admin-card-header admin-card-header--split">
-                      <div>
-                        <h2 className="admin-card-title">All Users ({filteredUsers.length})</h2>
-                        <p className="admin-card-sub">
-                          Assign roles, set passwords, inspect workload, or remove accounts.
-                        </p>
-                      </div>
-                      <div className="admin-search-box">
-                        <Search size={14} aria-hidden="true" />
-                        <input
-                          type="search"
-                          placeholder="Search by email or role…"
-                          value={userSearch}
-                          onChange={(e) => setUserSearch(e.target.value)}
-                        />
-                      </div>
+                      <button
+                        type="button"
+                        className="password-eye-btn"
+                        onClick={() => setShowResetPassword((v) => !v)}
+                        aria-label={showResetPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showResetPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
                     </div>
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-sm"
+                      disabled={busyUserId === resetTargetUser.id}
+                    >
+                      Save Password
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setResetTargetUser(null);
+                        setResetPasswordVal('');
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
 
-                    {resetTargetUser && (
-                      <form className="admin-reset-pwd-bar" onSubmit={handleResetPasswordSubmit}>
-                        <span>
-                          Set new password for <strong>{resetTargetUser.email}</strong>:
-                        </span>
-                        <div className="password-input-wrap admin-reset-pwd-input">
-                          <input
-                            type={showResetPassword ? 'text' : 'password'}
-                            className="field-input password-field-input"
-                            placeholder="New password (min 6 chars)"
-                            value={resetPasswordVal}
-                            onChange={(e) => setResetPasswordVal(e.target.value)}
-                            minLength={6}
-                            required
-                            autoFocus
-                          />
-                          <button
-                            type="button"
-                            className="password-eye-btn"
-                            onClick={() => setShowResetPassword((v) => !v)}
-                            aria-label={showResetPassword ? 'Hide password' : 'Show password'}
-                          >
-                            {showResetPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                          </button>
-                        </div>
-                        <button
-                          type="submit"
-                          className="btn btn-primary btn-sm"
-                          disabled={busyUserId === resetTargetUser.id}
-                        >
-                          Save Password
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => {
-                            setResetTargetUser(null);
-                            setResetPasswordVal('');
-                          }}
-                        >
-                          Cancel
-                        </button>
-                      </form>
-                    )}
+                {usersSlice.data ? (
+                  <div className="admin-table-wrap" tabIndex={0} role="region" aria-label="Users table">
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th>User</th>
+                          <th>Role</th>
+                          <th>Projects</th>
+                          <th>Tasks</th>
+                          <th>Last Sign In</th>
+                          <th className="admin-th-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredUsers.map((u) => {
+                          const isSelf = u.id === currentUser?.id;
+                          const canChangeRole = isSuperAdmin && !isSelf;
+                          const canResetPwd = !isSelf && (isSuperAdmin || u.role === 'user');
+                          const canDelete = !isSelf && (isSuperAdmin || u.role === 'user');
 
-                    <div className="admin-table-wrap">
-                      <table className="admin-table">
-                        <thead>
-                          <tr>
-                            <th>User</th>
-                            <th>Role</th>
-                            <th>Projects</th>
-                            <th>Tasks</th>
-                            <th>Last Sign In</th>
-                            <th className="admin-th-right">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {filteredUsers.map((u) => {
-                            const isSelf = u.id === currentUser?.id;
-                            const canChangeRole = isSuperAdmin && !isSelf;
-                            const canResetPwd = !isSelf && (isSuperAdmin || u.role === 'user');
-                            const canDelete = !isSelf && (isSuperAdmin || u.role === 'user');
-
-                            return (
-                              <tr key={u.id}>
-                                <td>
-                                  <div className="admin-user-cell">
-                                    <span className="admin-user-email">
-                                      {u.email}
-                                      {isSelf && <span className="admin-you-tag">YOU</span>}
-                                    </span>
-                                    <span className="admin-user-meta">
-                                      {u.emailConfirmed ? 'Verified' : 'Unconfirmed'} · Joined{' '}
-                                      {formatDateTime(u.createdAt)}
-                                    </span>
-                                  </div>
-                                </td>
-                                <td>
-                                  {canChangeRole ? (
+                          return (
+                            <tr key={u.id}>
+                              <td>
+                                <div className="admin-user-cell">
+                                  <span className="admin-user-email">
+                                    {u.email}
+                                    {isSelf && <span className="admin-you-tag">YOU</span>}
+                                  </span>
+                                  <span className="admin-user-meta">
+                                    {u.emailConfirmed ? 'Verified' : 'Unconfirmed'} · Joined{' '}
+                                    {formatDateTime(u.createdAt)}
+                                  </span>
+                                </div>
+                              </td>
+                              <td>
+                                {canChangeRole ? (
+                                  <div className="admin-select-wrap admin-select-wrap--compact">
                                     <select
-                                      className="admin-role-select"
+                                      className="admin-role-select admin-select"
                                       value={u.role}
                                       disabled={busyUserId === u.id}
                                       onChange={(e) => handleRoleChange(u, e.target.value)}
@@ -952,222 +1438,265 @@ export default function AdminDashboard({
                                         <option value="super_admin">Super Admin</option>
                                       )}
                                     </select>
-                                  ) : (
-                                    <span className={`role-pill role-pill--${u.role}`}>
-                                      {u.role === 'super_admin' && <Crown size={11} />}
-                                      <span>{u.role.replace('_', ' ')}</span>
-                                    </span>
-                                  )}
-                                </td>
-                                <td>
-                                  <span className="admin-num-pill">{u.projectsCount} / 3</span>
-                                </td>
-                                <td>
-                                  <div className="admin-task-metrics">
-                                    <span>{u.tasksOwned} owned</span>
-                                    <span>·</span>
-                                    <span>{u.tasksAssigned} assigned</span>
-                                    <span>·</span>
-                                    <span className="is-done">{u.tasksDone} done</span>
-                                    {u.tasksOverdue > 0 && (
-                                      <>
-                                        <span>·</span>
-                                        <span className="is-overdue">{u.tasksOverdue} overdue</span>
-                                      </>
-                                    )}
+                                    <ChevronDown size={13} className="admin-select-caret" aria-hidden="true" />
                                   </div>
-                                </td>
-                                <td className="admin-muted-cell">
-                                  {formatDateTime(u.lastSignInAt)}
-                                </td>
-                                <td className="admin-actions-cell">
-                                  {canResetPwd && (
-                                    <button
-                                      type="button"
-                                      className="card-icon-btn"
-                                      onClick={() => {
-                                        setResetTargetUser(u);
-                                        setResetPasswordVal('');
-                                      }}
-                                      title={`Set password for ${u.email}`}
-                                      aria-label={`Set password for ${u.email}`}
-                                    >
-                                      <KeyRound size={14} />
-                                    </button>
-                                  )}
-                                  {canDelete && (
-                                    <button
-                                      type="button"
-                                      className="card-icon-btn card-icon-btn--danger"
-                                      onClick={() => setPendingDeleteUser(u)}
-                                      disabled={busyUserId === u.id}
-                                      title={`Delete ${u.email}`}
-                                      aria-label={`Delete ${u.email}`}
-                                    >
-                                      <Trash2 size={14} />
-                                    </button>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </section>
-                </div>
-              )}
-
-              {/* VIEW 3: PROJECTS */}
-              {activeNav === 'projects' && (
-                <section className="admin-card" aria-label="All workspace projects">
-                  <div className="admin-card-header admin-card-header--split">
-                    <div>
-                      <h2 className="admin-card-title">
-                        All Projects ({filteredProjects.length})
-                      </h2>
-                      <p className="admin-card-sub">
-                        Every user can own up to 3 projects and collaborate on others.
-                      </p>
-                    </div>
-                    <div className="admin-search-box">
-                      <Search size={14} aria-hidden="true" />
-                      <input
-                        type="search"
-                        placeholder="Search project or owner…"
-                        value={projectSearch}
-                        onChange={(e) => setProjectSearch(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="admin-table-wrap">
-                    <table className="admin-table">
-                      <thead>
-                        <tr>
-                          <th>Project</th>
-                          <th>Owner</th>
-                          <th>Tasks</th>
-                          <th>Progress</th>
-                          <th>Created</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredProjects.map((p) => {
-                          const pct =
-                            p.tasksCount > 0 ? Math.round((p.doneCount / p.tasksCount) * 100) : 0;
-                          return (
-                            <tr key={p.id}>
-                              <td>
-                                <span className="admin-user-email">
-                                  <Folder size={14} className="admin-kpi-icon--blue" />
-                                  {p.name}
-                                </span>
+                                ) : (
+                                  <span className={`role-pill role-pill--${u.role}`}>
+                                    {u.role === 'super_admin' && <Crown size={11} />}
+                                    <span>{u.role.replace('_', ' ')}</span>
+                                  </span>
+                                )}
                               </td>
-                              <td className="admin-muted-cell">{p.ownerEmail || '—'}</td>
+                              <td>
+                                <span className="admin-num-pill">{u.projectsCount} / 3</span>
+                              </td>
                               <td>
                                 <div className="admin-task-metrics">
-                                  <span>{p.tasksCount} total</span>
+                                  <span>{u.tasksOwned} owned</span>
                                   <span>·</span>
-                                  <span className="is-done">{p.doneCount} done</span>
-                                  {p.overdueCount > 0 && (
+                                  <span>{u.tasksAssigned} assigned</span>
+                                  <span>·</span>
+                                  <span className="is-done">{u.tasksDone} done</span>
+                                  {u.tasksOverdue > 0 && (
                                     <>
                                       <span>·</span>
-                                      <span className="is-overdue">{p.overdueCount} overdue</span>
+                                      <span className="is-overdue">{u.tasksOverdue} overdue</span>
                                     </>
                                   )}
                                 </div>
                               </td>
-                              <td>
-                                <div className="admin-leader-bar-wrap">
-                                  <div className="admin-leader-bar">
-                                    <div className="admin-leader-fill" style={{ width: `${pct}%` }} />
-                                  </div>
-                                  <span className="admin-leader-stat">{pct}%</span>
-                                </div>
+                              <td className="admin-muted-cell">
+                                {formatDateTime(u.lastSignInAt)}
                               </td>
-                              <td className="admin-muted-cell">{formatDateTime(p.createdAt)}</td>
+                              <td className="admin-actions-cell">
+                                {canResetPwd && (
+                                  <button
+                                    type="button"
+                                    className="card-icon-btn"
+                                    onClick={() => {
+                                      setResetTargetUser(u);
+                                      setResetPasswordVal('');
+                                    }}
+                                    title={`Set password for ${u.email}`}
+                                    aria-label={`Set password for ${u.email}`}
+                                  >
+                                    <KeyRound size={14} />
+                                  </button>
+                                )}
+                                {canDelete && (
+                                  <button
+                                    type="button"
+                                    className="card-icon-btn card-icon-btn--danger"
+                                    onClick={() => setPendingDeleteUser(u)}
+                                    disabled={busyUserId === u.id}
+                                    title={`Delete ${u.email}`}
+                                    aria-label={`Delete ${u.email}`}
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </td>
                             </tr>
                           );
                         })}
                       </tbody>
                     </table>
                   </div>
-                </section>
-              )}
+                ) : usersSlice.error ? (
+                  <SectionErrorCard
+                    title="Could not load users directory"
+                    message={usersSlice.error}
+                    onRetry={() => loadSlice('usersSummary', { force: true })}
+                  />
+                ) : (
+                  <TableSkeleton rows={6} />
+                )}
+              </section>
+            </div>
+          )}
 
-              {/* VIEW 4: ACTIVITIES */}
-              {activeNav === 'activities' && (
-                <section className="admin-card" aria-label="Activity audit log">
-                  <div className="admin-card-header admin-card-header--split">
-                    <div className="admin-filter-pills" role="group" aria-label="Filter activity">
-                      {[
-                        { id: 'all', label: 'All Activity' },
-                        { id: 'my', label: 'My Activity' },
-                        { id: 'super_admin', label: 'Super Admin Activity' },
-                        { id: 'users', label: 'Users Activity' },
-                      ].map((pill) => (
-                        <button
-                          key={pill.id}
-                          type="button"
-                          className={`admin-filter-pill${activityFilter === pill.id ? ' is-active' : ''}`}
-                          onClick={() => setActivityFilter(pill.id)}
-                        >
-                          {pill.label}
-                        </button>
-                      ))}
-                    </div>
+          {/* VIEW 3: PROJECTS */}
+          {activeNav === 'projects' && (
+            <section className="admin-card" aria-label="All workspace projects">
+              <p className="visually-hidden" role="status">
+                {projectsSlice.loading ? 'Loading workspace projects…' : ''}
+              </p>
+              <div className="admin-card-header admin-card-header--split">
+                <div>
+                  <h2 className="admin-card-title">
+                    All Projects ({projectsSlice.data ? filteredProjects.length : '—'})
+                  </h2>
+                  <p className="admin-card-sub">
+                    Every user can own up to 3 projects and collaborate on others.
+                  </p>
+                </div>
+                <div className="admin-search-box">
+                  <Search size={14} aria-hidden="true" />
+                  <input
+                    type="search"
+                    placeholder="Search project or owner…"
+                    value={projectSearch}
+                    onChange={(e) => setProjectSearch(e.target.value)}
+                  />
+                </div>
+              </div>
 
-                    <div className="admin-search-box">
-                      <Search size={14} aria-hidden="true" />
-                      <input
-                        type="search"
-                        placeholder="Filter by email or action…"
-                        value={activitySearch}
-                        onChange={(e) => setActivitySearch(e.target.value)}
-                      />
-                    </div>
-                  </div>
-
-                  {filteredLogs.length === 0 ? (
-                    <p className="admin-empty-state">
-                      No activity recorded for this filter yet.
-                    </p>
-                  ) : (
-                    <ul className="admin-activity-list">
-                      {filteredLogs.map((log) => {
-                        const meta = ACTION_META[log.action] || {
-                          label: log.action,
-                          tone: 'neutral',
-                        };
+              {projectsSlice.data ? (
+                <div className="admin-table-wrap" tabIndex={0} role="region" aria-label="Projects table">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Project</th>
+                        <th>Owner</th>
+                        <th>Tasks</th>
+                        <th>Progress</th>
+                        <th>Created</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredProjects.map((p) => {
+                        const pct =
+                          p.tasksCount > 0 ? Math.round((p.doneCount / p.tasksCount) * 100) : 0;
                         return (
-                          <li key={log.id} className="admin-activity-row">
-                            <span className={`activity-badge activity-badge--${meta.tone}`}>
-                              {meta.label}
-                            </span>
-                            <div className="admin-activity-body">
-                              <span className="admin-activity-desc">{describeActivity(log)}</span>
-                              <span className="admin-activity-actor">
-                                by <strong>{log.actor_email || 'system'}</strong>
-                                <span className={`role-pill role-pill--${log.actor_role || 'user'}`}>
-                                  {(log.actor_role || 'user').replace('_', ' ')}
-                                </span>
+                          <tr key={p.id}>
+                            <td>
+                              <span className="admin-user-email">
+                                <Folder size={14} className="admin-kpi-icon--blue" aria-hidden="true" />
+                                {p.name}
                               </span>
-                            </div>
-                            <time className="admin-activity-time" dateTime={log.created_at}>
-                              {formatDateTime(log.created_at)}
-                            </time>
-                          </li>
+                            </td>
+                            <td className="admin-muted-cell">{p.ownerEmail || '—'}</td>
+                            <td>
+                              <div className="admin-task-metrics">
+                                <span>{p.tasksCount} total</span>
+                                <span>·</span>
+                                <span className="is-done">{p.doneCount} done</span>
+                                {p.overdueCount > 0 && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="is-overdue">{p.overdueCount} overdue</span>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                            <td>
+                              <div className="admin-leader-bar-wrap">
+                                <div className="admin-leader-bar">
+                                  <div className="admin-leader-fill" style={{ width: `${pct}%` }} />
+                                </div>
+                                <span className="admin-leader-stat">{pct}%</span>
+                              </div>
+                            </td>
+                            <td className="admin-muted-cell">{formatDateTime(p.createdAt)}</td>
+                          </tr>
                         );
                       })}
-                    </ul>
-                  )}
-                </section>
+                    </tbody>
+                  </table>
+                </div>
+              ) : projectsSlice.error ? (
+                <SectionErrorCard
+                  title="Could not load projects"
+                  message={projectsSlice.error}
+                  onRetry={() => loadSlice('projects', { force: true })}
+                />
+              ) : (
+                <TableSkeleton rows={6} />
               )}
+            </section>
+          )}
 
-              {/* VIEW 5: EMAILS (BREVO DAILY QUOTA & LOGS) */}
-              {activeNav === 'emails' && (
-                <div className="admin-panel-stack">
+          {/* VIEW 4: ACTIVITIES */}
+          {activeNav === 'activities' && (
+            <section className="admin-card" aria-label="Activity audit log">
+              <p className="visually-hidden" role="status">
+                {activitiesSlice.loading ? 'Loading activity logs…' : ''}
+              </p>
+              <div className="admin-card-header admin-card-header--split">
+                <div className="admin-filter-pills" role="group" aria-label="Filter activity">
+                  {[
+                    { id: 'all', label: 'All Activity' },
+                    { id: 'my', label: 'My Activity' },
+                    { id: 'super_admin', label: 'Super Admin Activity' },
+                    { id: 'users', label: 'Users Activity' },
+                  ].map((pill) => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      className={`admin-filter-pill${activityFilter === pill.id ? ' is-active' : ''}`}
+                      onClick={() => setActivityFilter(pill.id)}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="admin-search-box">
+                  <Search size={14} aria-hidden="true" />
+                  <input
+                    type="search"
+                    placeholder="Filter by email or action…"
+                    value={activitySearch}
+                    onChange={(e) => setActivitySearch(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {activitiesSlice.data ? (
+                filteredLogs.length === 0 ? (
+                  <p className="admin-empty-state">
+                    No activity recorded for this filter yet.
+                  </p>
+                ) : (
+                  <ul className="admin-activity-list">
+                    {filteredLogs.map((log) => {
+                      const meta = ACTION_META[log.action] || {
+                        label: log.action,
+                        tone: 'neutral',
+                      };
+                      return (
+                        <li key={log.id} className="admin-activity-row">
+                          <span className={`activity-badge activity-badge--${meta.tone}`}>
+                            {meta.label}
+                          </span>
+                          <div className="admin-activity-body">
+                            <span className="admin-activity-desc">{describeActivity(log)}</span>
+                            <span className="admin-activity-actor">
+                              by <strong>{log.actor_email || 'system'}</strong>
+                              <span className={`role-pill role-pill--${log.actor_role || 'user'}`}>
+                                {(log.actor_role || 'user').replace('_', ' ')}
+                              </span>
+                            </span>
+                          </div>
+                          <time className="admin-activity-time" dateTime={log.created_at}>
+                            {formatDateTime(log.created_at)}
+                          </time>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )
+              ) : activitiesSlice.error ? (
+                <SectionErrorCard
+                  title="Could not load activity audit log"
+                  message={activitiesSlice.error}
+                  onRetry={() => loadSlice('activities', { force: true })}
+                />
+              ) : (
+                <TableSkeleton rows={6} />
+              )}
+            </section>
+          )}
+
+          {/* VIEW 5: EMAILS (BREVO DAILY QUOTA & LOGS) */}
+          {activeNav === 'emails' && (
+            <div className="admin-panel-stack">
+              <p className="visually-hidden" role="status">
+                {emailsSlice.loading ? 'Loading Brevo email quota and logs…' : ''}
+              </p>
+
+              {emailsSlice.data ? (
+                <>
                   <section className="admin-card" aria-label="Brevo daily email quota">
                     <div className="admin-card-header admin-card-header--split">
                       <div>
@@ -1234,7 +1763,14 @@ export default function AdminDashboard({
                     </div>
 
                     <div className="admin-quota-bar-wrap">
-                      <div className="admin-quota-bar" role="progressbar" aria-valuenow={emailUsagePct} aria-valuemin={0} aria-valuemax={100}>
+                      <div
+                        className="admin-quota-bar"
+                        role="progressbar"
+                        aria-label="Brevo daily free-tier email quota used"
+                        aria-valuenow={emailUsagePct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
                         <div
                           className={`admin-quota-fill admin-quota-fill--${emailQuotaTone}`}
                           style={{ width: `${emailUsagePct}%` }}
@@ -1275,7 +1811,7 @@ export default function AdminDashboard({
                         No email deliveries logged yet. New Task Assigned, Task Completed, and Daily Digest emails will appear here automatically.
                       </p>
                     ) : (
-                      <div className="admin-table-wrap">
+                      <div className="admin-table-wrap" tabIndex={0} role="region" aria-label="Email delivery logs">
                         <table className="admin-table">
                           <thead>
                             <tr>
@@ -1329,82 +1865,285 @@ export default function AdminDashboard({
                       </div>
                     )}
                   </section>
-                </div>
-              )}
-
-              {/* VIEW 6: SECURITY */}
-              {activeNav === 'security' && (
-                <div className="admin-insights-grid">
+                </>
+              ) : emailsSlice.error ? (
+                <SectionErrorCard
+                  title="Could not load Brevo email telemetry"
+                  message={emailsSlice.error}
+                  onRetry={() => loadSlice('emails', { force: true })}
+                />
+              ) : (
+                <>
+                  <QuotaSkeletonCard />
                   <section className="admin-card">
-                    <h2 className="admin-card-title">Change My Password</h2>
-                    <p className="admin-card-sub">
-                      Signed in as <strong>{currentUser?.email}</strong>. Update your password
-                      anytime.
-                    </p>
-                    <form className="admin-own-pwd-form" onSubmit={handleOwnPasswordSubmit}>
-                      <div className="password-input-wrap">
-                        <input
-                          type={showOwnPassword ? 'text' : 'password'}
-                          className="field-input password-field-input"
-                          placeholder="Enter new password (min 6 chars)"
-                          value={ownPassword}
-                          onChange={(e) => setOwnPassword(e.target.value)}
-                          minLength={6}
-                          required
-                          disabled={updatingOwnPwd}
-                        />
-                        <button
-                          type="button"
-                          className="password-eye-btn"
-                          onClick={() => setShowOwnPassword((v) => !v)}
-                          aria-label={showOwnPassword ? 'Hide password' : 'Show password'}
-                        >
-                          {showOwnPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                        </button>
+                    <TableSkeleton rows={5} />
+                  </section>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* VIEW 6: BUCKET STORAGE (SUPABASE FREE-TIER QUOTA & BREAKDOWN) */}
+          {activeNav === 'storage' && (
+            <div className="admin-panel-stack">
+              <p className="visually-hidden" role="status">
+                {storageSlice.loading ? 'Loading Supabase bucket storage usage…' : ''}
+              </p>
+
+              {storageSlice.data && storageStats ? (
+                <>
+                  <section className="admin-card" aria-label="Supabase free-tier storage quota">
+                    <div className="admin-card-header admin-card-header--split">
+                      <div>
+                        <h2 className="admin-card-title">
+                          <HardDrive size={16} aria-hidden="true" />
+                          <span>Supabase Free-Tier Storage Quota</span>
+                        </h2>
+                        <p className="admin-card-sub">
+                          Tracked against Supabase&apos;s 1 GB (1,024 MB) free-tier object storage limit across all buckets.
+                          {storageStats.truncated ? ' (Scan cap reached — partial object count shown.)' : ''}
+                        </p>
                       </div>
-                      <button
-                        type="submit"
-                        className="btn btn-primary"
-                        disabled={updatingOwnPwd || ownPassword.length < 6}
+                      <span className="admin-email-source-pill is-live">
+                        <span className="admin-email-source-dot" aria-hidden="true" />
+                        Live from Supabase
+                      </span>
+                    </div>
+
+                    <div className="admin-email-quota-grid">
+                      <div className="admin-quota-stat">
+                        <span className="admin-kpi-label">Used Storage</span>
+                        <strong className="admin-quota-stat-val">
+                          {formatStorageSize(storageStats.usedBytes)}
+                        </strong>
+                        <span className="admin-kpi-meta">
+                          {storageUsagePct}% of 1,024 MB
+                        </span>
+                      </div>
+                      <div className="admin-quota-stat">
+                        <span className="admin-kpi-label">Remaining Capacity</span>
+                        <strong
+                          className={`admin-quota-stat-val admin-quota-stat-val--${storageQuotaTone}`}
+                        >
+                          {formatStorageSize(storageStats.remainingBytes)}
+                        </strong>
+                        <span className="admin-kpi-meta">
+                          of 1,024 MB free tier
+                        </span>
+                      </div>
+                      <div className="admin-quota-stat">
+                        <span className="admin-kpi-label">Free-Tier Limit</span>
+                        <strong className="admin-quota-stat-val">1,024 MB</strong>
+                        <span className="admin-kpi-meta">1 GB Supabase Storage</span>
+                      </div>
+                      <div className="admin-quota-stat">
+                        <span className="admin-kpi-label">Total Objects</span>
+                        <strong className="admin-quota-stat-val">
+                          {storageStats.totalFiles}
+                        </strong>
+                        <span className="admin-kpi-meta">
+                          Across {storageStats.totalBuckets} bucket{storageStats.totalBuckets === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="admin-quota-bar-wrap">
+                      <div
+                        className="admin-quota-bar"
+                        role="progressbar"
+                        aria-label="Supabase free-tier storage capacity used"
+                        aria-valuenow={storageUsagePct}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
                       >
-                        {updatingOwnPwd ? 'Updating…' : 'Update My Password'}
-                      </button>
-                    </form>
+                        <div
+                          className={`admin-quota-fill admin-quota-fill--${storageQuotaTone}`}
+                          style={{ width: `${storageUsagePct}%` }}
+                        />
+                      </div>
+                      <div className="admin-quota-bar-caption">
+                        <span>{storageUsagePct}% of 1 GB (1,024 MB) free-tier storage used</span>
+                        <span>
+                          {formatStorageMbValue(storageStats.usedBytes)} / 1,024 MB
+                        </span>
+                      </div>
+                    </div>
                   </section>
 
-                  <section className="admin-card">
-                    <h2 className="admin-card-title">Role Boundaries</h2>
-                    <p className="admin-card-sub">
-                      How permissions work across Slate.
-                    </p>
-                    <ul className="admin-role-guide">
-                      <li>
-                        <span className="role-pill role-pill--user">User</span>
-                        <span>
-                          Full control over their own projects (max 3), tasks, and collaborators.
-                          Restricted to Status + Collaborator Notes only on others&apos; shared
-                          projects. No access to <code>/admin</code>.
-                        </span>
-                      </li>
-                      <li>
-                        <span className="role-pill role-pill--admin">Admin</span>
-                        <span>
-                          Full workspace controls plus <code>/admin</code> access to create users,
-                          reset user passwords, and view analytics &amp; activity logs.
-                        </span>
-                      </li>
-                      <li>
-                        <span className="role-pill role-pill--super_admin">Super Admin</span>
-                        <span>
-                          Ultimate control — can promote/demote Admins &amp; Super Admins and delete
-                          any account.
-                        </span>
-                      </li>
-                    </ul>
+                  <section className="admin-card" aria-label="Per-bucket storage breakdown">
+                    <div className="admin-card-header admin-card-header--split">
+                      <div>
+                        <h2 className="admin-card-title">
+                          Per-Bucket Storage Breakdown ({filteredBuckets.length})
+                        </h2>
+                        <p className="admin-card-sub">
+                          Object counts, used capacity, visibility, and per-file upload limits per bucket.
+                        </p>
+                      </div>
+                      <div className="admin-search-box">
+                        <Search size={14} aria-hidden="true" />
+                        <input
+                          type="search"
+                          placeholder="Search bucket name or visibility…"
+                          value={bucketSearch}
+                          onChange={(e) => setBucketSearch(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    {filteredBuckets.length === 0 ? (
+                      <p className="admin-empty-state">
+                        No storage buckets matched your search.
+                      </p>
+                    ) : (
+                      <div className="admin-table-wrap" tabIndex={0} role="region" aria-label="Bucket storage breakdown">
+                        <table className="admin-table">
+                          <thead>
+                            <tr>
+                              <th>Bucket</th>
+                              <th>Visibility</th>
+                              <th>Objects</th>
+                              <th>Used Space</th>
+                              <th>Share of 1 GB Limit</th>
+                              <th>Max File Limit</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredBuckets.map((b) => (
+                              <tr key={b.id}>
+                                <td>
+                                  <span className="admin-user-email">
+                                    <HardDrive size={14} className="admin-kpi-icon--blue" aria-hidden="true" />
+                                    {b.name}
+                                  </span>
+                                </td>
+                                <td>
+                                  <span
+                                    className={`activity-badge ${
+                                      b.public ? 'activity-badge--accent' : 'activity-badge--neutral'
+                                    }`}
+                                  >
+                                    {b.public ? 'Public' : 'Private'}
+                                  </span>
+                                </td>
+                                <td>
+                                  <span className="admin-num-pill">{b.fileCount}</span>
+                                </td>
+                                <td className="admin-storage-size-cell">
+                                  {formatStorageSize(b.usedBytes)}
+                                </td>
+                                <td>
+                                  <div className="admin-leader-bar-wrap">
+                                    <div className="admin-leader-bar">
+                                      <div
+                                        className="admin-leader-fill admin-leader-fill--accent"
+                                        style={{ width: `${Math.min(100, b.pctOfLimit || 0)}%` }}
+                                      />
+                                    </div>
+                                    <span className="admin-leader-stat">{b.pctOfLimit}%</span>
+                                  </div>
+                                </td>
+                                <td className="admin-muted-cell">
+                                  {b.fileSizeLimitBytes
+                                    ? formatStorageSize(b.fileSizeLimitBytes)
+                                    : 'No limit'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </section>
-                </div>
+                </>
+              ) : storageSlice.error ? (
+                <SectionErrorCard
+                  title="Could not load Supabase bucket storage"
+                  message={storageSlice.error}
+                  onRetry={() => loadSlice('storage', { force: true })}
+                />
+              ) : (
+                <>
+                  <QuotaSkeletonCard />
+                  <section className="admin-card">
+                    <TableSkeleton rows={4} />
+                  </section>
+                </>
               )}
-            </>
+            </div>
+          )}
+
+          {/* VIEW 7: SECURITY */}
+          {activeNav === 'security' && (
+            <div className="admin-insights-grid">
+              <section className="admin-card">
+                <h2 className="admin-card-title">Change My Password</h2>
+                <p className="admin-card-sub">
+                  Signed in as <strong>{currentUser?.email || 'your admin account'}</strong>. Update
+                  your password anytime.
+                </p>
+                <form className="admin-own-pwd-form" onSubmit={handleOwnPasswordSubmit}>
+                  <div className="password-input-wrap">
+                    <input
+                      type={showOwnPassword ? 'text' : 'password'}
+                      className="field-input password-field-input"
+                      placeholder="Enter new password (min 6 chars)"
+                      value={ownPassword}
+                      onChange={(e) => setOwnPassword(e.target.value)}
+                      minLength={6}
+                      required
+                      disabled={updatingOwnPwd}
+                    />
+                    <button
+                      type="button"
+                      className="password-eye-btn"
+                      onClick={() => setShowOwnPassword((v) => !v)}
+                      aria-label={showOwnPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showOwnPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={updatingOwnPwd || ownPassword.length < 6}
+                  >
+                    {updatingOwnPwd ? 'Updating…' : 'Update My Password'}
+                  </button>
+                </form>
+              </section>
+
+              <section className="admin-card">
+                <h2 className="admin-card-title">Role Boundaries</h2>
+                <p className="admin-card-sub">
+                  How permissions work across Slate.
+                </p>
+                <ul className="admin-role-guide">
+                  <li>
+                    <span className="role-pill role-pill--user">User</span>
+                    <span>
+                      Full control over their own projects (max 3), tasks, and collaborators.
+                      Restricted to Status + Collaborator Notes only on others&apos; shared
+                      projects. No access to <code>/admin</code>.
+                    </span>
+                  </li>
+                  <li>
+                    <span className="role-pill role-pill--admin">Admin</span>
+                    <span>
+                      Full workspace controls plus <code>/admin</code> access to create users,
+                      reset user passwords, and view analytics &amp; activity logs.
+                    </span>
+                  </li>
+                  <li>
+                    <span className="role-pill role-pill--super_admin">Super Admin</span>
+                    <span>
+                      Ultimate control — can promote/demote Admins &amp; Super Admins and delete
+                      any account.
+                    </span>
+                  </li>
+                </ul>
+              </section>
+            </div>
           )}
         </main>
       </div>
