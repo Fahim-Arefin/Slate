@@ -3,15 +3,18 @@ import {
   AlertTriangle,
   Ban,
   CheckSquare,
+  ChevronRight,
   Download,
   ExternalLink,
   FileText,
   GripVertical,
   Image as ImageIcon,
   Link2,
+  List,
   Lock,
   Mail,
   MessageSquare,
+  Pencil,
   Plus,
   Repeat,
   RotateCcw,
@@ -52,6 +55,59 @@ const PRESET_TAGS = ['bug', 'feature', 'urgent', 'design', 'backend', 'docs'];
 const MAX_TAGS = 8;
 const MAX_LINKS = 5;
 const MAX_IMAGES = 3;
+const MAX_BULLET_POINTS = 30;
+
+function createBulletId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `bp-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function normalizeBulletPoints(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((item) => item && typeof item === 'object')
+    .map((item, idx) => ({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `bp-legacy-${idx}`,
+      title: String(item.title || ''),
+      details: String(item.details || ''),
+    }));
+}
+
+function appendTagIfValid(tags, rawTag) {
+  const clean = String(rawTag || '').trim().replace(/^#/, '').slice(0, 32);
+  if (!clean) return tags;
+  if (tags.length >= MAX_TAGS) return tags;
+  if (tags.some((t) => t.toLowerCase() === clean.toLowerCase())) return tags;
+  return [...tags, clean];
+}
+
+function validateAndBuildLink(rawTitle, rawUrl, currentCount) {
+  if (currentCount >= MAX_LINKS) {
+    return { error: `Maximum ${MAX_LINKS} links per task.` };
+  }
+  let cleanUrl = String(rawUrl || '').trim();
+  if (!cleanUrl) {
+    return { error: 'Please enter a valid http:// or https:// URL.' };
+  }
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    cleanUrl = `https://${cleanUrl}`;
+  }
+  try {
+    const parsed = new URL(cleanUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Invalid protocol');
+    }
+  } catch {
+    return { error: 'Please enter a valid http:// or https:// URL.' };
+  }
+  const cleanTitle =
+    String(rawTitle || '').trim().slice(0, 80) || cleanUrl.replace(/^https?:\/\//i, '').slice(0, 50);
+
+  return {
+    link: { title: cleanTitle, url: cleanUrl.slice(0, 500) },
+  };
+}
 
 function serializeSubtasksSnapshot(list) {
   return JSON.stringify(
@@ -113,6 +169,7 @@ function createInitialForm(editingTask, defaultStatus, defaultProjectId, templat
       blockedReason: editingTask.blockedReason || '',
       recurrenceRule: editingTask.recurrenceRule || '',
       links: Array.isArray(editingTask.links) ? editingTask.links.map((l) => ({ ...l })) : [],
+      bulletPoints: normalizeBulletPoints(editingTask.bulletPoints),
       images: Array.isArray(editingTask.images)
         ? editingTask.images.map((img) =>
             typeof img === 'string' ? { path: img, name: 'image', size: 0 } : { ...img },
@@ -136,6 +193,7 @@ function createInitialForm(editingTask, defaultStatus, defaultProjectId, templat
     blockedReason: '',
     recurrenceRule: '',
     links: [],
+    bulletPoints: [],
     images: [],
   };
 }
@@ -157,6 +215,11 @@ function serializeFormSnapshot(form) {
     blockedReason: form.blockedReason,
     recurrenceRule: form.recurrenceRule,
     links: form.links,
+    bulletPoints: normalizeBulletPoints(form.bulletPoints).map((b) => ({
+      id: b.id,
+      title: b.title.trim(),
+      details: b.details.trim(),
+    })),
     images: form.images,
   });
 }
@@ -242,6 +305,21 @@ export default function TaskModal({
   const [linkError, setLinkError] = useState('');
   const linkUrlInputRef = useRef(null);
 
+  // Bullet Points input & collapsible state (all collapsed by default)
+  const [bulletTitleDraft, setBulletTitleDraft] = useState('');
+  const [bulletDetailsDraft, setBulletDetailsDraft] = useState('');
+  const [bulletError, setBulletError] = useState('');
+  const bulletTitleInputRef = useRef(null);
+  const bulletDetailsInputRef = useRef(null);
+  const [editingBulletId, setEditingBulletId] = useState(null);
+  const [editingBulletTitle, setEditingBulletTitle] = useState('');
+  const [editingBulletDetails, setEditingBulletDetails] = useState('');
+  const editingBulletCardRef = useRef(null);
+  const commitEditBulletRef = useRef(null);
+  const [expandedBulletIds, setExpandedBulletIds] = useState(() => new Set());
+  const [draggedBulletIdx, setDraggedBulletIdx] = useState(null);
+  const [dragOverBulletIdx, setDragOverBulletIdx] = useState(null);
+
   // Unified Checklist (drafted & saved together with Save Changes / Create Task)
   const [draftSubtasks, setDraftSubtasks] = useState([]);
   const [initialSubtasksSnapshot, setInitialSubtasksSnapshot] = useState('[]');
@@ -257,6 +335,7 @@ export default function TaskModal({
   const [showDiscardPrompt, setShowDiscardPrompt] = useState(false);
   const bypassCloseGuardRef = useRef(false);
   const keepDraftOnCloseRef = useRef(false);
+  const isDirtyRef = useRef(false);
 
   // Images + lightbox (queue removals until Save so Cancel never breaks saved images)
   const [imageUrls, setImageUrls] = useState({});
@@ -314,17 +393,65 @@ export default function TaskModal({
       setInitialSubtasksSnapshot(baseSubSnap);
 
       const savedDraft = readModalDraft(draftKey);
+      let restoredInputs = null;
       if (savedDraft?.form && !templateDraft) {
-        const mergedForm = { ...baseForm, ...savedDraft.form };
+        const mergedForm = {
+          ...baseForm,
+          ...savedDraft.form,
+          bulletPoints: Array.isArray(savedDraft.form.bulletPoints)
+            ? normalizeBulletPoints(savedDraft.form.bulletPoints)
+            : baseForm.bulletPoints,
+        };
         const restoredSubs = Array.isArray(savedDraft.draftSubtasks)
           ? savedDraft.draftSubtasks
           : baseSubtasks;
+        const savedInputs =
+          savedDraft.inputDrafts && typeof savedDraft.inputDrafts === 'object'
+            ? savedDraft.inputDrafts
+            : null;
+        const hasPendingInputDraft = Boolean(
+          savedInputs &&
+            ((typeof savedInputs.tagDraft === 'string' && savedInputs.tagDraft.trim()) ||
+              (typeof savedInputs.subtaskDraft === 'string' && savedInputs.subtaskDraft.trim()) ||
+              (savedInputs.editingSubtaskKey &&
+                (() => {
+                  const orig = restoredSubs.find(
+                    (s) => (s.id || s.tempId) === savedInputs.editingSubtaskKey,
+                  );
+                  return (
+                    orig &&
+                    String(savedInputs.editingSubtaskText || '').trim() !==
+                      String(orig.title || '').trim()
+                  );
+                })()) ||
+              (typeof savedInputs.linkTitle === 'string' && savedInputs.linkTitle.trim()) ||
+              (typeof savedInputs.linkUrl === 'string' && savedInputs.linkUrl.trim()) ||
+              (typeof savedInputs.bulletTitleDraft === 'string' &&
+                savedInputs.bulletTitleDraft.trim()) ||
+              (typeof savedInputs.bulletDetailsDraft === 'string' &&
+                savedInputs.bulletDetailsDraft.trim()) ||
+              (savedInputs.editingBulletId &&
+                (() => {
+                  const orig = mergedForm.bulletPoints.find(
+                    (b) => b.id === savedInputs.editingBulletId,
+                  );
+                  return (
+                    orig &&
+                    (String(savedInputs.editingBulletTitle || '').trim() !==
+                      String(orig.title || '').trim() ||
+                      String(savedInputs.editingBulletDetails || '').trim() !==
+                        String(orig.details || '').trim())
+                  );
+                })())),
+        );
         const hasActualDiff =
           serializeFormSnapshot(mergedForm) !== baseFormSnap ||
-          serializeSubtasksSnapshot(restoredSubs) !== baseSubSnap;
+          serializeSubtasksSnapshot(restoredSubs) !== baseSubSnap ||
+          hasPendingInputDraft;
         if (hasActualDiff) {
           setForm(mergedForm);
           setDraftSubtasks(restoredSubs);
+          restoredInputs = savedInputs;
           setRestoredFromDraft(true);
         } else {
           clearModalDraft(draftKey);
@@ -345,15 +472,44 @@ export default function TaskModal({
       bypassCloseGuardRef.current = false;
       keepDraftOnCloseRef.current = false;
       setError('');
-      setTagDraft('');
+      setTagDraft(typeof restoredInputs?.tagDraft === 'string' ? restoredInputs.tagDraft : '');
       setDraggedTagIdx(null);
       setDragOverTagIdx(null);
-      setLinkTitle('');
-      setLinkUrl('');
+      setLinkTitle(typeof restoredInputs?.linkTitle === 'string' ? restoredInputs.linkTitle : '');
+      setLinkUrl(typeof restoredInputs?.linkUrl === 'string' ? restoredInputs.linkUrl : '');
       setLinkError('');
-      setSubtaskDraft('');
-      setEditingSubtaskKey(null);
-      setEditingSubtaskText('');
+      setBulletTitleDraft(
+        typeof restoredInputs?.bulletTitleDraft === 'string' ? restoredInputs.bulletTitleDraft : '',
+      );
+      setBulletDetailsDraft(
+        typeof restoredInputs?.bulletDetailsDraft === 'string'
+          ? restoredInputs.bulletDetailsDraft
+          : '',
+      );
+      setBulletError('');
+      setEditingBulletId(restoredInputs?.editingBulletId || null);
+      setEditingBulletTitle(
+        typeof restoredInputs?.editingBulletTitle === 'string'
+          ? restoredInputs.editingBulletTitle
+          : '',
+      );
+      setEditingBulletDetails(
+        typeof restoredInputs?.editingBulletDetails === 'string'
+          ? restoredInputs.editingBulletDetails
+          : '',
+      );
+      setExpandedBulletIds(new Set());
+      setDraggedBulletIdx(null);
+      setDragOverBulletIdx(null);
+      setSubtaskDraft(
+        typeof restoredInputs?.subtaskDraft === 'string' ? restoredInputs.subtaskDraft : '',
+      );
+      setEditingSubtaskKey(restoredInputs?.editingSubtaskKey || null);
+      setEditingSubtaskText(
+        typeof restoredInputs?.editingSubtaskText === 'string'
+          ? restoredInputs.editingSubtaskText
+          : '',
+      );
       setDraggedSubtaskIdx(null);
       setDragOverSubtaskIdx(null);
       setImageError('');
@@ -513,6 +669,20 @@ export default function TaskModal({
     setDraftSubtasks(baseSubs);
     setInitialSnapshot(serializeFormSnapshot(baseForm));
     setInitialSubtasksSnapshot(serializeSubtasksSnapshot(baseSubs));
+    setTagDraft('');
+    setLinkTitle('');
+    setLinkUrl('');
+    setLinkError('');
+    setSubtaskDraft('');
+    setEditingSubtaskKey(null);
+    setEditingSubtaskText('');
+    setBulletTitleDraft('');
+    setBulletDetailsDraft('');
+    setBulletError('');
+    setEditingBulletId(null);
+    setEditingBulletTitle('');
+    setEditingBulletDetails('');
+    setExpandedBulletIds(new Set());
     setRemovedImagePaths([]);
     setRestoredFromDraft(false);
     setShowDiscardPrompt(false);
@@ -569,12 +739,9 @@ export default function TaskModal({
   // ---------- Tags ----------
   const handleAddTag = (rawTag) => {
     if (!isOwner) return;
-    const clean = String(rawTag || '').trim().replace(/^#/, '').slice(0, 32);
-    if (!clean) return;
     setForm((prev) => {
-      if (prev.tags.length >= MAX_TAGS) return prev;
-      if (prev.tags.some((t) => t.toLowerCase() === clean.toLowerCase())) return prev;
-      return { ...prev, tags: [...prev.tags, clean] };
+      const next = appendTagIfValid(prev.tags, rawTag);
+      return next === prev.tags ? prev : { ...prev, tags: next };
     });
     setTagDraft('');
   };
@@ -602,35 +769,18 @@ export default function TaskModal({
   const handleAddLink = () => {
     if (!isOwner) return;
     setLinkError('');
-    if (form.links.length >= MAX_LINKS) {
-      setLinkError(`Maximum ${MAX_LINKS} links per task.`);
-      return;
-    }
-    let cleanUrl = linkUrl.trim();
-    if (!cleanUrl) {
-      setLinkError('Please enter a valid http:// or https:// URL.');
-      linkUrlInputRef.current?.focus();
-      return;
-    }
-    if (!/^https?:\/\//i.test(cleanUrl)) {
-      cleanUrl = `https://${cleanUrl}`;
-    }
-    try {
-      const parsed = new URL(cleanUrl);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        throw new Error('Invalid protocol');
+    const result = validateAndBuildLink(linkTitle, linkUrl, form.links.length);
+    if (result.error) {
+      setLinkError(result.error);
+      if (form.links.length < MAX_LINKS) {
+        linkUrlInputRef.current?.focus();
       }
-    } catch {
-      setLinkError('Please enter a valid http:// or https:// URL.');
-      linkUrlInputRef.current?.focus();
       return;
     }
-    const cleanTitle =
-      linkTitle.trim().slice(0, 80) || cleanUrl.replace(/^https?:\/\//i, '').slice(0, 50);
 
     setForm((prev) => ({
       ...prev,
-      links: [...prev.links, { title: cleanTitle, url: cleanUrl.slice(0, 500) }],
+      links: [...prev.links, result.link],
     }));
     setLinkTitle('');
     setLinkUrl('');
@@ -642,6 +792,137 @@ export default function TaskModal({
       ...prev,
       links: prev.links.filter((_, idx) => idx !== index),
     }));
+  };
+
+  // ---------- Bullet Points (collapsible details, collapsed by default) ----------
+  const handleToggleBulletExpand = (bulletId) => {
+    setExpandedBulletIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(bulletId)) {
+        next.delete(bulletId);
+      } else {
+        next.add(bulletId);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleExpandAllBullets = () => {
+    setExpandedBulletIds((prev) => {
+      const allIds = form.bulletPoints.map((b) => b.id);
+      const allOpen = allIds.length > 0 && allIds.every((id) => prev.has(id));
+      return allOpen ? new Set() : new Set(allIds);
+    });
+  };
+
+  const handleAddBullet = () => {
+    if (!isOwner) return;
+    setBulletError('');
+    if (form.bulletPoints.length >= MAX_BULLET_POINTS) {
+      setBulletError(`Maximum ${MAX_BULLET_POINTS} bullet points per task.`);
+      return;
+    }
+    const cleanTitle = bulletTitleDraft.trim().slice(0, 200);
+    if (!cleanTitle) {
+      setBulletError('Please enter a bullet point title.');
+      bulletTitleInputRef.current?.focus();
+      return;
+    }
+    const cleanDetails = bulletDetailsDraft.trim().slice(0, 2000);
+    const newPoint = { id: createBulletId(), title: cleanTitle, details: cleanDetails };
+    setForm((prev) => ({
+      ...prev,
+      bulletPoints: [...prev.bulletPoints, newPoint],
+    }));
+    setBulletTitleDraft('');
+    setBulletDetailsDraft('');
+    bulletTitleInputRef.current?.focus();
+  };
+
+  const handleStartEditBullet = (bullet) => {
+    if (!isOwner) return;
+    setBulletError('');
+    setEditingBulletId(bullet.id);
+    setEditingBulletTitle(bullet.title || '');
+    setEditingBulletDetails(bullet.details || '');
+  };
+
+  const handleCancelEditBullet = () => {
+    setEditingBulletId(null);
+    setEditingBulletTitle('');
+    setEditingBulletDetails('');
+    setBulletError('');
+  };
+
+  const handleCommitEditBullet = (allowRestoreOnEmpty = false) => {
+    if (!editingBulletId) return;
+    const cleanTitle = editingBulletTitle.trim().slice(0, 200);
+    if (!cleanTitle) {
+      if (allowRestoreOnEmpty) {
+        setEditingBulletId(null);
+        setEditingBulletTitle('');
+        setEditingBulletDetails('');
+        setBulletError('');
+        return;
+      }
+      setBulletError('Bullet point title cannot be empty.');
+      return;
+    }
+    const cleanDetails = editingBulletDetails.trim().slice(0, 2000);
+    setForm((prev) => ({
+      ...prev,
+      bulletPoints: prev.bulletPoints.map((b) =>
+        b.id === editingBulletId ? { ...b, title: cleanTitle, details: cleanDetails } : b,
+      ),
+    }));
+    setEditingBulletId(null);
+    setEditingBulletTitle('');
+    setEditingBulletDetails('');
+    setBulletError('');
+  };
+  commitEditBulletRef.current = handleCommitEditBullet;
+
+  // Outside click commits edited bullet data and exits editing mode
+  useEffect(() => {
+    if (!isOpen || !editingBulletId) return undefined;
+    const handlePointerDown = (event) => {
+      if (
+        editingBulletCardRef.current &&
+        !editingBulletCardRef.current.contains(event.target)
+      ) {
+        commitEditBulletRef.current?.(true);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [isOpen, editingBulletId]);
+
+  const handleDeleteBullet = (bulletId) => {
+    if (!isOwner) return;
+    setForm((prev) => ({
+      ...prev,
+      bulletPoints: prev.bulletPoints.filter((b) => b.id !== bulletId),
+    }));
+    setExpandedBulletIds((prev) => {
+      if (!prev.has(bulletId)) return prev;
+      const next = new Set(prev);
+      next.delete(bulletId);
+      return next;
+    });
+    if (editingBulletId === bulletId) {
+      handleCancelEditBullet();
+    }
+  };
+
+  const handleReorderBullets = (fromIdx, toIdx) => {
+    if (!isOwner || fromIdx === null || toIdx === null || fromIdx === toIdx) return;
+    setForm((prev) => {
+      const next = [...prev.bulletPoints];
+      if (fromIdx < 0 || fromIdx >= next.length || toIdx < 0 || toIdx >= next.length) return prev;
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return { ...prev, bulletPoints: next };
+    });
   };
 
   // ---------- Unified Checklist (drafted until Save Changes / Create Task) ----------
@@ -860,10 +1141,48 @@ export default function TaskModal({
     }
   };
 
+  const hasPendingTagDraft = Boolean(isOwner && tagDraft.trim());
+  const hasPendingSubtaskAdd = Boolean(isOwner && subtaskDraft.trim());
+  const hasPendingSubtaskEdit = Boolean(
+    isOwner &&
+      editingSubtaskKey &&
+      (() => {
+        const orig = draftSubtasks.find((s) => (s.id || s.tempId) === editingSubtaskKey);
+        return orig && editingSubtaskText.trim() !== String(orig.title || '').trim();
+      })(),
+  );
+  const hasPendingLinkDraft = Boolean(isOwner && (linkTitle.trim() || linkUrl.trim()));
+  const hasPendingBulletAdd = Boolean(
+    isOwner && (bulletTitleDraft.trim() || bulletDetailsDraft.trim()),
+  );
+  const hasPendingBulletEdit = Boolean(
+    isOwner &&
+      editingBulletId &&
+      (() => {
+        const orig = form.bulletPoints.find((b) => b.id === editingBulletId);
+        return (
+          orig &&
+          (editingBulletTitle.trim() !== String(orig.title || '').trim() ||
+            editingBulletDetails.trim() !== String(orig.details || '').trim())
+        );
+      })(),
+  );
+
   const isDirty = useMemo(() => {
     const formChanged = serializeFormSnapshot(form) !== initialSnapshot;
     const subtasksChanged = serializeSubtasksSnapshot(draftSubtasks) !== initialSubtasksSnapshot;
-    return formChanged || subtasksChanged || pendingImages.length > 0 || removedImagePaths.length > 0;
+    return (
+      formChanged ||
+      subtasksChanged ||
+      pendingImages.length > 0 ||
+      removedImagePaths.length > 0 ||
+      hasPendingTagDraft ||
+      hasPendingSubtaskAdd ||
+      hasPendingSubtaskEdit ||
+      hasPendingLinkDraft ||
+      hasPendingBulletAdd ||
+      hasPendingBulletEdit
+    );
   }, [
     form,
     initialSnapshot,
@@ -871,7 +1190,43 @@ export default function TaskModal({
     initialSubtasksSnapshot,
     pendingImages.length,
     removedImagePaths.length,
+    hasPendingTagDraft,
+    hasPendingSubtaskAdd,
+    hasPendingSubtaskEdit,
+    hasPendingLinkDraft,
+    hasPendingBulletAdd,
+    hasPendingBulletEdit,
   ]);
+  isDirtyRef.current = isDirty;
+
+  const inputDraftsPayload = useMemo(
+    () => ({
+      tagDraft,
+      subtaskDraft,
+      editingSubtaskKey,
+      editingSubtaskText,
+      linkTitle,
+      linkUrl,
+      bulletTitleDraft,
+      bulletDetailsDraft,
+      editingBulletId,
+      editingBulletTitle,
+      editingBulletDetails,
+    }),
+    [
+      tagDraft,
+      subtaskDraft,
+      editingSubtaskKey,
+      editingSubtaskText,
+      linkTitle,
+      linkUrl,
+      bulletTitleDraft,
+      bulletDetailsDraft,
+      editingBulletId,
+      editingBulletTitle,
+      editingBulletDetails,
+    ],
+  );
 
   // Auto-save unsaved draft to localStorage while modal is open and dirty
   useEffect(() => {
@@ -886,18 +1241,19 @@ export default function TaskModal({
       writeModalDraft(draftKey, {
         form,
         draftSubtasks,
+        inputDrafts: inputDraftsPayload,
         savedAt: Date.now(),
       });
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [isOpen, isDirty, restoredFromDraft, draftKey, form, draftSubtasks]);
+  }, [isOpen, isDirty, restoredFromDraft, draftKey, form, draftSubtasks, inputDraftsPayload]);
 
   const requestCloseModal = () => {
     if (bypassCloseGuardRef.current) {
       dialogRef.current?.close();
       return;
     }
-    if (isDirty) {
+    if (isDirtyRef.current) {
       setShowDiscardPrompt(true);
       return;
     }
@@ -945,6 +1301,7 @@ export default function TaskModal({
     writeModalDraft(draftKey, {
       form,
       draftSubtasks,
+      inputDrafts: inputDraftsPayload,
       savedAt: Date.now(),
     });
     keepDraftOnCloseRef.current = true;
@@ -1000,11 +1357,11 @@ export default function TaskModal({
     return opts;
   }, [collaborators, form.assigneeEmail, editingTask, profilesByEmail]);
 
-  const syncEditedSubtasks = async () => {
+  const syncEditedSubtasks = async (effectiveSubtasks = draftSubtasks) => {
     if (!editingTaskId) return;
     const originalList = Array.isArray(subtasks) ? subtasks : [];
     const originalById = new Map(originalList.map((s) => [s.id, s]));
-    const draftIds = new Set(draftSubtasks.map((s) => s.id).filter(Boolean));
+    const draftIds = new Set(effectiveSubtasks.map((s) => s.id).filter(Boolean));
 
     if (isOwner) {
       const toDelete = originalList.filter((s) => !draftIds.has(s.id));
@@ -1012,8 +1369,8 @@ export default function TaskModal({
     }
 
     const finalList = [];
-    for (let idx = 0; idx < draftSubtasks.length; idx += 1) {
-      const item = draftSubtasks[idx];
+    for (let idx = 0; idx < effectiveSubtasks.length; idx += 1) {
+      const item = effectiveSubtasks[idx];
       const targetPos = (idx + 1) * 1000;
       if (!item.id) {
         if (!isOwner) continue;
@@ -1057,7 +1414,7 @@ export default function TaskModal({
       setSubtaskBusy(true);
       try {
         if (serializeSubtasksSnapshot(draftSubtasks) !== initialSubtasksSnapshot) {
-          await syncEditedSubtasks();
+          await syncEditedSubtasks(draftSubtasks);
         }
         clearModalDraft(draftKey);
         bypassCloseGuardRef.current = true;
@@ -1089,10 +1446,88 @@ export default function TaskModal({
       return;
     }
 
-    if (editingTaskId && serializeSubtasksSnapshot(draftSubtasks) !== initialSubtasksSnapshot) {
+    // 0. Resolve pending custom tag draft
+    const nextTags =
+      isOwner && tagDraft.trim() ? appendTagIfValid(form.tags, tagDraft) : form.tags;
+
+    // 1. Resolve pending checklist inline edit & add draft
+    let nextSubtasks = draftSubtasks;
+    if (isOwner && editingSubtaskKey) {
+      const trimmedEdit = editingSubtaskText.trim().slice(0, 200);
+      if (trimmedEdit) {
+        nextSubtasks = nextSubtasks.map((s) =>
+          (s.id || s.tempId) === editingSubtaskKey ? { ...s, title: trimmedEdit } : s,
+        );
+      }
+    }
+    if (isOwner && subtaskDraft.trim()) {
+      const trimmedNewSub = subtaskDraft.trim().slice(0, 200);
+      if (trimmedNewSub) {
+        nextSubtasks = [
+          ...nextSubtasks,
+          {
+            tempId: `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            title: trimmedNewSub,
+            isCompleted: false,
+          },
+        ];
+      }
+    }
+
+    // 2. Resolve pending Reference Link draft (abort save if invalid)
+    let nextLinks = form.links;
+    if (isOwner && (linkTitle.trim() || linkUrl.trim())) {
+      const result = validateAndBuildLink(linkTitle, linkUrl, nextLinks.length);
+      if (result.error) {
+        setActiveTab('media');
+        setLinkError(result.error);
+        window.requestAnimationFrame(() => linkUrlInputRef.current?.focus());
+        return;
+      }
+      nextLinks = [...nextLinks, result.link];
+    }
+
+    // 3. Resolve pending Bullet Point inline edit & add draft
+    let nextBulletPoints = form.bulletPoints;
+    if (isOwner && editingBulletId) {
+      const cleanEditTitle = editingBulletTitle.trim().slice(0, 200);
+      if (!cleanEditTitle) {
+        setActiveTab('bullets');
+        setBulletError('Bullet point title cannot be empty.');
+        return;
+      }
+      const cleanEditDetails = editingBulletDetails.trim().slice(0, 2000);
+      nextBulletPoints = nextBulletPoints.map((b) =>
+        b.id === editingBulletId ? { ...b, title: cleanEditTitle, details: cleanEditDetails } : b,
+      );
+    }
+    if (isOwner && (bulletTitleDraft.trim() || bulletDetailsDraft.trim())) {
+      const cleanNewBulletTitle = bulletTitleDraft.trim().slice(0, 200);
+      if (!cleanNewBulletTitle) {
+        setActiveTab('bullets');
+        setBulletError('Please enter a bullet point title.');
+        window.requestAnimationFrame(() => bulletTitleInputRef.current?.focus());
+        return;
+      }
+      if (nextBulletPoints.length >= MAX_BULLET_POINTS) {
+        setActiveTab('bullets');
+        setBulletError(`Maximum ${MAX_BULLET_POINTS} bullet points per task.`);
+        return;
+      }
+      nextBulletPoints = [
+        ...nextBulletPoints,
+        {
+          id: createBulletId(),
+          title: cleanNewBulletTitle,
+          details: bulletDetailsDraft.trim().slice(0, 2000),
+        },
+      ];
+    }
+
+    if (editingTaskId && serializeSubtasksSnapshot(nextSubtasks) !== initialSubtasksSnapshot) {
       setSubtaskBusy(true);
       try {
-        await syncEditedSubtasks();
+        await syncEditedSubtasks(nextSubtasks);
       } catch (err) {
         setError(err?.message || 'Failed to save checklist changes.');
         setSubtaskBusy(false);
@@ -1128,13 +1563,14 @@ export default function TaskModal({
       assigneeName,
       assigneeEmail,
       sendEmail: Boolean(form.sendEmail),
-      tags: form.tags,
+      tags: nextTags,
       isBlocked: Boolean(form.isBlocked),
       blockedReason: form.isBlocked ? form.blockedReason.trim() : '',
       recurrenceRule: form.recurrenceRule || '',
-      links: form.links,
+      links: nextLinks,
       images: form.images,
-      initialSubtasks: !editingTask ? draftSubtasks.map((s) => s.title).filter(Boolean) : undefined,
+      bulletPoints: nextBulletPoints,
+      initialSubtasks: !editingTask ? nextSubtasks.map((s) => s.title).filter(Boolean) : undefined,
       pendingImageFiles: !editingTask ? pendingImages.map((p) => p.file) : undefined,
     });
   };
@@ -1145,6 +1581,9 @@ export default function TaskModal({
     checklistTotal > 0 ? Math.round((completedSubtaskCount / checklistTotal) * 100) : 0;
 
   const mediaTotalCount = totalImagesCount + form.links.length;
+  const allBulletsExpanded =
+    form.bulletPoints.length > 0 &&
+    form.bulletPoints.every((b) => expandedBulletIds.has(b.id));
   const effectiveTab = activeTab === 'comments' ? 'overview' : activeTab;
   const activeCropFile = cropQueue[0] || null;
   const cropQueueIndex = cropTotal > 0 ? Math.max(1, cropTotal - cropQueue.length + 1) : 1;
@@ -1261,6 +1700,18 @@ export default function TaskModal({
           <button
             type="button"
             role="tab"
+            aria-selected={effectiveTab === 'bullets'}
+            className={`v2-modal-tab${effectiveTab === 'bullets' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('bullets')}
+          >
+            <List size={14} aria-hidden="true" />
+            <span>Bullet Points</span>
+            <span className="v2-tab-count">{form.bulletPoints.length}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
             aria-selected={effectiveTab === 'checklist'}
             className={`v2-modal-tab${effectiveTab === 'checklist' ? ' is-active' : ''}`}
             onClick={() => setActiveTab('checklist')}
@@ -1285,11 +1736,13 @@ export default function TaskModal({
           </button>
         </nav>
 
-        {/* UNIFIED 4-TAB FORM: Overview, People & Plan, Checklist, Media & Links */}
+        {/* UNIFIED 5-TAB FORM: Overview, People & Plan, Bullet Points, Checklist, Media & Links */}
         <form className="v2-modal-details-form" onSubmit={handleSubmit} noValidate>
             <div
               className={`modal-body v2-modal-body${
-                effectiveTab === 'checklist' ? ' v2-modal-body--checklist' : ''
+                effectiveTab === 'checklist' || effectiveTab === 'bullets'
+                  ? ' v2-modal-body--checklist'
+                  : ''
               }`}
             >
               {/* TAB 1: OVERVIEW */}
@@ -1945,7 +2398,283 @@ export default function TaskModal({
                 </>
               )}
 
-              {/* TAB 3: CHECKLIST (dynamic full-height expansion before scrolling) */}
+              {/* TAB 3: BULLET POINTS (collapsible details, collapsed by default) */}
+              {effectiveTab === 'bullets' && (
+                <div className="v2-bullets-tab-container">
+                  <div className="v2-bullets-toolbar">
+                    <span className="v2-bullets-count-label">
+                      <List size={13} aria-hidden="true" />
+                      <span>
+                        {isOwner
+                          ? `${form.bulletPoints.length}/${MAX_BULLET_POINTS} points`
+                          : `${form.bulletPoints.length} ${
+                              form.bulletPoints.length === 1 ? 'point' : 'points'
+                            }`}
+                      </span>
+                    </span>
+                    {form.bulletPoints.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm v2-bullets-toggle-all"
+                        aria-expanded={allBulletsExpanded}
+                        onClick={handleToggleExpandAllBullets}
+                      >
+                        {allBulletsExpanded ? 'Collapse all' : 'Expand all'}
+                      </button>
+                    )}
+                  </div>
+
+                  {form.bulletPoints.length > 0 ? (
+                    <ul className="v2-bullet-list" aria-label="Bullet points">
+                      {form.bulletPoints.map((bullet, idx) => {
+                        const isExpanded = expandedBulletIds.has(bullet.id);
+                        const isEditingThis = editingBulletId === bullet.id;
+                        const canDrag =
+                          isOwner && form.bulletPoints.length > 1 && !isEditingThis;
+                        return (
+                          <li
+                            key={bullet.id}
+                            className={`v2-bullet-item${isEditingThis ? ' is-editing' : ''}${
+                              draggedBulletIdx === idx ? ' is-dragging' : ''
+                            }${
+                              dragOverBulletIdx === idx &&
+                              draggedBulletIdx !== null &&
+                              draggedBulletIdx !== idx
+                                ? ' is-drag-over'
+                                : ''
+                            }`}
+                            draggable={canDrag}
+                            onDragStart={(e) => {
+                              if (!canDrag) return;
+                              setDraggedBulletIdx(idx);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', String(idx));
+                            }}
+                            onDragOver={(e) => {
+                              if (draggedBulletIdx === null || draggedBulletIdx === idx) return;
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (dragOverBulletIdx !== idx) setDragOverBulletIdx(idx);
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverBulletIdx === idx) setDragOverBulletIdx(null);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              handleReorderBullets(draggedBulletIdx, idx);
+                              setDraggedBulletIdx(null);
+                              setDragOverBulletIdx(null);
+                            }}
+                            onDragEnd={() => {
+                              setDraggedBulletIdx(null);
+                              setDragOverBulletIdx(null);
+                            }}
+                          >
+                            {isEditingThis ? (
+                              <div ref={editingBulletCardRef} className="v2-bullet-edit-card">
+                                <input
+                                  type="text"
+                                  className="field-input"
+                                  placeholder="Bullet point title…"
+                                  maxLength={200}
+                                  autoFocus
+                                  value={editingBulletTitle}
+                                  onChange={(e) => {
+                                    setEditingBulletTitle(e.target.value);
+                                    if (bulletError) setBulletError('');
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                      e.stopPropagation();
+                                      handleCancelEditBullet();
+                                    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                                      e.preventDefault();
+                                      handleCommitEditBullet();
+                                    }
+                                  }}
+                                  aria-label="Edit bullet point title"
+                                />
+                                <textarea
+                                  className="field-textarea v2-bullet-details-textarea"
+                                  rows={3}
+                                  placeholder="Detailed explanation (optional)…"
+                                  maxLength={2000}
+                                  value={editingBulletDetails}
+                                  onChange={(e) => {
+                                    setEditingBulletDetails(e.target.value);
+                                    if (bulletError) setBulletError('');
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                      e.stopPropagation();
+                                      handleCancelEditBullet();
+                                    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                                      e.preventDefault();
+                                      handleCommitEditBullet();
+                                    }
+                                  }}
+                                  aria-label="Edit bullet point details"
+                                />
+                                <div className="v2-bullet-edit-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    onClick={handleCancelEditBullet}
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={handleCommitEditBullet}
+                                    disabled={!editingBulletTitle.trim()}
+                                  >
+                                    Done
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className={`v2-bullet-row-wrap${isOwner ? ' is-owner' : ''}`}>
+                                {isOwner && (
+                                  <span
+                                    className="v2-bullet-grip"
+                                    aria-hidden="true"
+                                    title={
+                                      form.bulletPoints.length > 1 ? 'Drag to reorder' : undefined
+                                    }
+                                  >
+                                    <GripVertical size={13} />
+                                  </span>
+                                )}
+                                <details className="v2-bullet-details" open={isExpanded}>
+                                  <summary
+                                    className="v2-bullet-summary"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      handleToggleBulletExpand(bullet.id);
+                                    }}
+                                  >
+                                    <ChevronRight
+                                      size={14}
+                                      className="v2-bullet-chevron"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="v2-bullet-dot" aria-hidden="true" />
+                                    <span className="v2-bullet-title">{bullet.title}</span>
+                                  </summary>
+                                  <div className="v2-bullet-body">
+                                    {bullet.details && bullet.details.trim() ? (
+                                      <p className="v2-bullet-explanation">{bullet.details}</p>
+                                    ) : (
+                                      <p className="v2-bullet-explanation is-empty">
+                                        No detailed explanation added.
+                                      </p>
+                                    )}
+                                  </div>
+                                </details>
+                                {isOwner && (
+                                  <div className="v2-bullet-actions">
+                                    <button
+                                      type="button"
+                                      className="card-icon-btn"
+                                      onClick={() => handleStartEditBullet(bullet)}
+                                      aria-label={`Edit bullet point "${bullet.title}"`}
+                                      title="Edit bullet point"
+                                    >
+                                      <Pencil size={12} aria-hidden="true" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="card-icon-btn card-icon-btn--danger"
+                                      onClick={() => handleDeleteBullet(bullet.id)}
+                                      aria-label={`Delete bullet point "${bullet.title}"`}
+                                      title="Delete bullet point"
+                                    >
+                                      <Trash2 size={12} aria-hidden="true" />
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="v2-comments-empty">
+                      No bullet points yet.
+                      {isOwner
+                        ? ' Add key points with optional expandable details below.'
+                        : ''}
+                    </p>
+                  )}
+
+                  {isOwner && form.bulletPoints.length < MAX_BULLET_POINTS && (
+                    <div className="v2-bullet-composer">
+                      <div className="v2-inline-add">
+                        <input
+                          ref={bulletTitleInputRef}
+                          type="text"
+                          className="field-input"
+                          placeholder="Add a bullet point… (Enter)"
+                          maxLength={200}
+                          value={bulletTitleDraft}
+                          onChange={(e) => {
+                            setBulletTitleDraft(e.target.value);
+                            if (bulletError) setBulletError('');
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              if (!bulletDetailsDraft.trim()) {
+                                handleAddBullet();
+                              } else {
+                                bulletDetailsInputRef.current?.focus();
+                              }
+                            }
+                          }}
+                          aria-label="New bullet point title"
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={handleAddBullet}
+                          disabled={!bulletTitleDraft.trim()}
+                        >
+                          <Plus size={14} aria-hidden="true" />
+                          <span>Add</span>
+                        </button>
+                      </div>
+                      <textarea
+                        ref={bulletDetailsInputRef}
+                        className="field-textarea v2-bullet-details-textarea"
+                        rows={2}
+                        placeholder="Detailed explanation (optional)… (Ctrl+Enter)"
+                        maxLength={2000}
+                        value={bulletDetailsDraft}
+                        onChange={(e) => {
+                          setBulletDetailsDraft(e.target.value);
+                          if (bulletError) setBulletError('');
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                            e.preventDefault();
+                            handleAddBullet();
+                          }
+                        }}
+                        aria-label="New bullet point details"
+                      />
+                      {bulletError && <p className="form-error v2-bullet-error">{bulletError}</p>}
+                    </div>
+                  )}
+                  {bulletError &&
+                    !(isOwner && form.bulletPoints.length < MAX_BULLET_POINTS) && (
+                      <p className="form-error">{bulletError}</p>
+                    )}
+                </div>
+              )}
+
+              {/* TAB 4: CHECKLIST (dynamic full-height expansion before scrolling) */}
               {effectiveTab === 'checklist' && (
                 <div className="v2-checklist-tab-container">
                   <div className="v2-checklist-progress">

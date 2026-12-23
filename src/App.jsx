@@ -986,7 +986,14 @@ export default function App() {
         const inTags = Array.isArray(task.tags)
           ? task.tags.some((t) => t.toLowerCase().includes(normalizedQuery.replace(/^#/, '')))
           : false;
-        if (!inTitle && !inNotes && !inCollabNote && !inTags) {
+        const inBullets = Array.isArray(task.bulletPoints)
+          ? task.bulletPoints.some(
+              (b) =>
+                String(b?.title || '').toLowerCase().includes(normalizedQuery) ||
+                String(b?.details || '').toLowerCase().includes(normalizedQuery),
+            )
+          : false;
+        if (!inTitle && !inNotes && !inCollabNote && !inTags && !inBullets) {
           return false;
         }
       }
@@ -1413,6 +1420,9 @@ export default function App() {
           recurrenceRule: payload.recurrenceRule || '',
           links: Array.isArray(payload.links) ? payload.links : previousTask.links || [],
           images: Array.isArray(payload.images) ? payload.images : previousTask.images || [],
+          bulletPoints: Array.isArray(payload.bulletPoints)
+            ? payload.bulletPoints
+            : previousTask.bulletPoints || [],
           updatedAt: now,
         };
 
@@ -1492,6 +1502,7 @@ export default function App() {
           recurrenceRule: payload.recurrenceRule || '',
           links: Array.isArray(payload.links) ? payload.links : [],
           images: Array.isArray(payload.images) ? payload.images : [],
+          bulletPoints: Array.isArray(payload.bulletPoints) ? payload.bulletPoints : [],
           createdAt: now,
           updatedAt: now,
         };
@@ -2384,6 +2395,9 @@ export default function App() {
           <main className="board-container" aria-label="My Focus">
             <MyFocusView
               allTasks={tasks}
+              ownedProjects={ownedProjects}
+              collabProjects={collabProjects}
+              defaultOwnedProjectId={defaultOwnedProjectId}
               projectsById={projectsById}
               subtasksByTaskId={subtasksByTaskId}
               profilesByEmail={profilesByEmail}

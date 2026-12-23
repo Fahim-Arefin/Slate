@@ -77,6 +77,22 @@ function sanitizeImages(images) {
   return out;
 }
 
+function sanitizeBulletPoints(bulletPoints) {
+  if (!Array.isArray(bulletPoints)) return [];
+  const out = [];
+  for (const item of bulletPoints) {
+    if (!item || typeof item !== 'object') continue;
+    const title = String(item.title || '').trim().slice(0, 200);
+    if (!title) continue;
+    const details = String(item.details || '').trim().slice(0, 2000);
+    const rawId = typeof item.id === 'string' ? item.id.trim() : '';
+    const id = rawId ? rawId.slice(0, 64) : generateUuid();
+    out.push({ id, title, details });
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
 const VALID_RECURRENCE_RULES = new Set(['daily', 'weekdays', 'weekly', 'monthly']);
 
 function sanitizeRecurrenceRule(rule) {
@@ -105,6 +121,7 @@ export function mapTaskRow(row) {
     blockedReason: row.blocked_reason ?? '',
     links: Array.isArray(row.links) ? row.links : [],
     images: Array.isArray(row.images) ? row.images : [],
+    bulletPoints: Array.isArray(row.bullet_points) ? row.bullet_points : [],
     recurrenceRule: row.recurrence_rule ?? '',
     recurrenceSpawnedAt: row.recurrence_spawned_at ?? null,
     createdAt: row.created_at,
@@ -148,6 +165,7 @@ function toInsertRow(userId, task) {
         : '',
     links: sanitizeLinks(task.links),
     images: sanitizeImages(task.images),
+    bullet_points: sanitizeBulletPoints(task.bulletPoints),
     recurrence_rule: sanitizeRecurrenceRule(task.recurrenceRule),
     created_at: createdAt,
     updated_at: updatedAt,
@@ -216,6 +234,9 @@ function toUpdatePatch(patch) {
   }
   if ('images' in patch) {
     updates.images = sanitizeImages(patch.images);
+  }
+  if ('bulletPoints' in patch) {
+    updates.bullet_points = sanitizeBulletPoints(patch.bulletPoints);
   }
   if ('recurrenceRule' in patch) {
     updates.recurrence_rule = sanitizeRecurrenceRule(patch.recurrenceRule);
@@ -505,6 +526,7 @@ export async function spawnRecurringTask(userId, task, existingTasks = []) {
     tags: Array.isArray(task.tags) ? task.tags : [],
     links: Array.isArray(task.links) ? task.links : [],
     images: [],
+    bulletPoints: Array.isArray(task.bulletPoints) ? task.bulletPoints : [],
     isBlocked: false,
     blockedReason: '',
     recurrenceRule: rule,

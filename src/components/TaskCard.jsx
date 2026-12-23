@@ -10,6 +10,7 @@ import {
   FileText,
   Image as ImageIcon,
   Link2,
+  List,
   MessageSquare,
   Pencil,
   Repeat,
@@ -66,6 +67,7 @@ export default function TaskCard({
   const visibleTags = tags.slice(0, 3);
   const extraTagCount = Math.max(0, tags.length - visibleTags.length);
   const completedSubtasks = subtasks.filter((s) => s.isCompleted).length;
+  const bulletCount = Array.isArray(task.bulletPoints) ? task.bulletPoints.length : 0;
   const imageCount = Array.isArray(task.images) ? task.images.length : 0;
   const linkCount = Array.isArray(task.links) ? task.links.length : 0;
   const recurrenceLabel = RECURRENCE_LABELS[task.recurrenceRule] || '';
@@ -266,6 +268,17 @@ export default function TaskCard({
               <span>
                 {completedSubtasks}/{subtasks.length}
               </span>
+            </span>
+          )}
+
+          {bulletCount > 0 && (
+            <span
+              className="note-indicator v2-meta-chip"
+              title={`${bulletCount} bullet ${bulletCount === 1 ? 'point' : 'points'}`}
+              aria-label={`${bulletCount} bullet points`}
+            >
+              <List size={12} aria-hidden="true" />
+              <span>{bulletCount}</span>
             </span>
           )}
 

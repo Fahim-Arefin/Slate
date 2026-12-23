@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Ban,
@@ -13,6 +13,20 @@ import {
   Users,
 } from 'lucide-react';
 import { formatShortDate, getTodayISO } from '../utils/dates';
+import CustomSelect from './CustomSelect';
+
+const FOCUS_PROJECT_FILTER_KEY = 'slate-focus-project-filter';
+const GENERAL_PROJECT_KEY = '__general__';
+
+function readStoredFocusProjectFilter() {
+  if (typeof window === 'undefined') return 'all';
+  try {
+    const val = window.localStorage.getItem(FOCUS_PROJECT_FILTER_KEY);
+    return val && val.trim() ? val.trim() : 'all';
+  } catch {
+    return 'all';
+  }
+}
 
 const PRIORITY_LABELS = {
   high: 'High',
@@ -38,6 +52,9 @@ function sortFocusTasks(list) {
 
 export default function MyFocusView({
   allTasks = [],
+  ownedProjects = [],
+  collabProjects = [],
+  defaultOwnedProjectId = null,
   projectsById = {},
   subtasksByTaskId = {},
   currentUserId,
@@ -48,37 +65,142 @@ export default function MyFocusView({
 }) {
   const todayISO = todayISOProp || getTodayISO();
   const normalizedEmail = (currentUserEmail || '').trim().toLowerCase();
+  const [selectedProjectId, setSelectedProjectId] = useState(readStoredFocusProjectFilter);
 
-  const sections = useMemo(() => {
-    const relevant = allTasks.filter((task) => {
-      if (!task || task.status === 'done') return false;
+  const resolveTaskProjectId = (task) => {
+    if (task?.projectId) return task.projectId;
+    if (currentUserId && task?.userId === currentUserId && defaultOwnedProjectId) {
+      return defaultOwnedProjectId;
+    }
+    return GENERAL_PROJECT_KEY;
+  };
+
+  const allFocusItems = useMemo(() => {
+    const items = [];
+    for (const task of allTasks) {
+      if (!task || task.status === 'done') continue;
       const isMine = currentUserId && task.userId === currentUserId;
       const isAssignedToMe =
         normalizedEmail &&
         typeof task.assigneeEmail === 'string' &&
         task.assigneeEmail.trim().toLowerCase() === normalizedEmail;
-      return Boolean(isMine || isAssignedToMe);
-    });
+      if (!isMine && !isAssignedToMe) continue;
 
+      const isOverdue = Boolean(task.endDate && task.endDate < todayISO);
+      const isDueOrStartingToday =
+        !isOverdue && (task.endDate === todayISO || task.startDate === todayISO);
+
+      let bucket = null;
+      if (task.isBlocked) {
+        bucket = 'blocked';
+      } else if (isOverdue) {
+        bucket = 'overdue';
+      } else if (isDueOrStartingToday) {
+        bucket = 'today';
+      } else if (task.status === 'in_progress') {
+        bucket = 'in_progress';
+      }
+
+      if (bucket) {
+        items.push({ task, bucket });
+      }
+    }
+    return items;
+  }, [allTasks, currentUserId, normalizedEmail, todayISO]);
+
+  const projectOptions = useMemo(() => {
+    const countByProject = {};
+    for (const { task } of allFocusItems) {
+      const pid = resolveTaskProjectId(task);
+      countByProject[pid] = (countByProject[pid] || 0) + 1;
+    }
+
+    const formatCount = (n) => `${n} ${n === 1 ? 'task' : 'tasks'}`;
+    const options = [
+      {
+        value: 'all',
+        label: 'All Projects',
+        meta: formatCount(allFocusItems.length),
+      },
+    ];
+    const seen = new Set(['all']);
+
+    for (const p of ownedProjects) {
+      if (!p?.id || seen.has(p.id)) continue;
+      seen.add(p.id);
+      options.push({
+        value: p.id,
+        label: p.name,
+        meta: formatCount(countByProject[p.id] || 0),
+      });
+    }
+
+    for (const p of collabProjects) {
+      if (!p?.id || seen.has(p.id)) continue;
+      seen.add(p.id);
+      options.push({
+        value: p.id,
+        label: p.name,
+        meta: `Shared · ${formatCount(countByProject[p.id] || 0)}`,
+      });
+    }
+
+    for (const [pid, count] of Object.entries(countByProject)) {
+      if (seen.has(pid)) continue;
+      seen.add(pid);
+      const label =
+        pid === GENERAL_PROJECT_KEY ? 'General' : projectsById[pid]?.name || 'Other Project';
+      options.push({
+        value: pid,
+        label,
+        meta: formatCount(count),
+      });
+    }
+
+    return options;
+  }, [allFocusItems, ownedProjects, collabProjects, projectsById, currentUserId, defaultOwnedProjectId]);
+
+  const hasLoadedProjects = ownedProjects.length > 0 || collabProjects.length > 0;
+
+  useEffect(() => {
+    if (
+      selectedProjectId !== 'all' &&
+      hasLoadedProjects &&
+      !projectOptions.some((opt) => opt.value === selectedProjectId)
+    ) {
+      setSelectedProjectId('all');
+    }
+  }, [selectedProjectId, hasLoadedProjects, projectOptions]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(FOCUS_PROJECT_FILTER_KEY, selectedProjectId);
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [selectedProjectId]);
+
+  const activeFilterValue = projectOptions.some((opt) => opt.value === selectedProjectId)
+    ? selectedProjectId
+    : 'all';
+  const selectedProjectLabel =
+    projectOptions.find((opt) => opt.value === activeFilterValue)?.label || 'All Projects';
+
+  const sections = useMemo(() => {
     const blocked = [];
     const overdue = [];
     const today = [];
     const inProgress = [];
 
-    for (const task of relevant) {
-      const isOverdue = Boolean(task.endDate && task.endDate < todayISO);
-      const isDueOrStartingToday =
-        !isOverdue && (task.endDate === todayISO || task.startDate === todayISO);
-
-      if (task.isBlocked) {
-        blocked.push(task);
-      } else if (isOverdue) {
-        overdue.push(task);
-      } else if (isDueOrStartingToday) {
-        today.push(task);
-      } else if (task.status === 'in_progress') {
-        inProgress.push(task);
+    for (const { task, bucket } of allFocusItems) {
+      if (activeFilterValue !== 'all' && resolveTaskProjectId(task) !== activeFilterValue) {
+        continue;
       }
+      if (bucket === 'blocked') blocked.push(task);
+      else if (bucket === 'overdue') overdue.push(task);
+      else if (bucket === 'today') today.push(task);
+      else if (bucket === 'in_progress') inProgress.push(task);
     }
 
     return [
@@ -111,13 +233,17 @@ export default function MyFocusView({
         items: sortFocusTasks(inProgress),
       },
     ];
-  }, [allTasks, currentUserId, normalizedEmail, todayISO]);
+  }, [allFocusItems, activeFilterValue, currentUserId, defaultOwnedProjectId]);
 
   const totalCount = sections.reduce((sum, s) => sum + s.items.length, 0);
 
   return (
     <section className="v2-focus-view" aria-label="My Focus view">
-      <div className="project-context-bar" role="region" aria-label="My Focus summary">
+      <div
+        className="project-context-bar v2-focus-context-bar"
+        role="region"
+        aria-label="My Focus summary"
+      >
         <div className="project-context-title">
           <Target size={16} aria-hidden="true" />
           <h1 className="project-context-name">My Focus</h1>
@@ -125,19 +251,52 @@ export default function MyFocusView({
             {totalCount} {totalCount === 1 ? 'task' : 'tasks'}
           </span>
         </div>
-        <span className="project-context-owner">
-          Actionable tasks across your projects and collaborations
-        </span>
+
+        <div className="v2-focus-header-right">
+          <span className="project-context-owner">
+            {activeFilterValue === 'all'
+              ? 'Actionable tasks across your projects and collaborations'
+              : `Filtered to ${selectedProjectLabel}`}
+          </span>
+          <div className="v2-focus-filter-wrap">
+            <Folder size={14} className="v2-focus-filter-icon" aria-hidden="true" />
+            <CustomSelect
+              value={activeFilterValue}
+              options={projectOptions}
+              onChange={setSelectedProjectId}
+              ariaLabel="Filter My Focus by project"
+              className="v2-focus-project-select"
+            />
+          </div>
+        </div>
       </div>
 
       <div className="v2-unified-panel">
         {totalCount === 0 ? (
           <div className="v2-empty-state">
             <CheckCircle2 size={28} className="v2-empty-icon" aria-hidden="true" />
-            <p className="v2-empty-title">You&apos;re all caught up!</p>
-            <p className="v2-empty-desc">
-              No overdue, due today, in-progress, or blocked tasks right now.
-            </p>
+            {activeFilterValue !== 'all' ? (
+              <>
+                <p className="v2-empty-title">No focus tasks in &ldquo;{selectedProjectLabel}&rdquo;</p>
+                <p className="v2-empty-desc">
+                  No overdue, due today, in-progress, or blocked tasks in this project right now.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm v2-focus-reset-btn"
+                  onClick={() => setSelectedProjectId('all')}
+                >
+                  Show All Projects
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="v2-empty-title">You&apos;re all caught up!</p>
+                <p className="v2-empty-desc">
+                  No overdue, due today, in-progress, or blocked tasks right now.
+                </p>
+              </>
+            )}
           </div>
         ) : (
           <div className="v2-focus-sections">
