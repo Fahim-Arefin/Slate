@@ -1263,7 +1263,7 @@ export default function TaskModal({
             <CheckSquare size={14} aria-hidden="true" />
             <span>Checklist</span>
             <span className="v2-tab-count">
-              {editingTaskId ? `${completedSubtaskCount}/${localSubtasks.length}` : checklistTotal}
+              {editingTaskId ? `${completedSubtaskCount}/${draftSubtasks.length}` : checklistTotal}
             </span>
           </button>
 
