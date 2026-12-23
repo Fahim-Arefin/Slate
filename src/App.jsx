@@ -25,9 +25,12 @@ import {
 import {
   createProject,
   deleteProject,
+  fetchEffectiveProjectLimit,
   fetchProjects,
   mapProjectRow,
+  MAX_OWNED_PROJECTS,
   renameProject,
+  reorderProjects,
 } from './services/projectsApi';
 import {
   clearDoneTasks,
@@ -205,6 +208,7 @@ export default function App() {
   const [templateDraft, setTemplateDraft] = useState(null);
   const [profilesByEmail, setProfilesByEmail] = useState({});
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [projectLimit, setProjectLimit] = useState(MAX_OWNED_PROJECTS);
 
   const [viewFilter, setViewFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
@@ -579,6 +583,14 @@ export default function App() {
       })
       .catch(() => {});
 
+    fetchEffectiveProjectLimit(userId)
+      .then((limit) => {
+        if (!cancelled && Number.isInteger(limit) && limit >= 1) {
+          setProjectLimit(limit);
+        }
+      })
+      .catch(() => {});
+
     return () => {
       cancelled = true;
     };
@@ -790,7 +802,10 @@ export default function App() {
   }, [pendingDeepLinkTaskId, userId, tasksLoadedOnce, tasks]);
 
   const ownedProjects = useMemo(
-    () => projects.filter((p) => p.ownerId === userId),
+    () =>
+      projects
+        .filter((p) => p.ownerId === userId)
+        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0)),
     [projects, userId],
   );
 
@@ -1122,6 +1137,25 @@ export default function App() {
       }
     },
     [runSync, showToast],
+  );
+
+  const handleReorderProjects = useCallback(
+    (orderedIds) => {
+      if (!Array.isArray(orderedIds) || orderedIds.length === 0) return;
+      const posById = new Map(orderedIds.map((id, idx) => [id, idx]));
+      const prevProjects = projects;
+      setProjects((prev) =>
+        prev.map((p) => (posById.has(p.id) ? { ...p, position: posById.get(p.id) } : p)),
+      );
+      runSync(() => reorderProjects(orderedIds)).catch((err) => {
+        setProjects(prevProjects);
+        showToast({
+          message: err?.message || 'Could not reorder projects.',
+          variant: 'error',
+        });
+      });
+    },
+    [projects, runSync, showToast],
   );
 
   const handleDeleteProject = useCallback(
@@ -1661,7 +1695,15 @@ export default function App() {
 
       if (needBulkReindex) {
         reorderedColumn.forEach((item, idx) => {
-          positionUpdates.set(item.id, (idx + 1) * 1000);
+          const nextPos = (idx + 1) * 1000;
+          const canEditItem =
+            item.id === taskId ||
+            !item.userId ||
+            item.userId === userId ||
+            (item.assigneeEmail && item.assigneeEmail.trim().toLowerCase() === userEmail);
+          if (canEditItem && (item.id === taskId || item.position !== nextPos)) {
+            positionUpdates.set(item.id, nextPos);
+          }
         });
       }
 
@@ -2269,12 +2311,14 @@ export default function App() {
           onOpenTemplates={() => setIsTemplatesOpen(true)}
           ownedProjects={ownedProjects}
           collabProjects={collabProjects}
+          projectLimit={projectLimit}
           activeProjectId={effectiveProjectId}
           isViewingCollabProject={isViewingCollabProject}
           projectOpenCounts={projectOpenCounts}
           onSelectProject={handleSelectProject}
           onCreateProject={handleCreateProject}
           onRenameProject={handleRenameProject}
+          onReorderProjects={handleReorderProjects}
           onRequestDeleteProject={handleRequestDeleteProject}
           stats={stats}
           viewFilter={viewFilter}

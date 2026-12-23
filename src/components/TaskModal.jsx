@@ -5,6 +5,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  GripVertical,
   Image as ImageIcon,
   Link2,
   Lock,
@@ -12,6 +13,7 @@ import {
   MessageSquare,
   Plus,
   Repeat,
+  RotateCcw,
   Send,
   Tag,
   Trash2,
@@ -28,7 +30,9 @@ import {
   deleteTaskImages,
   fetchComments,
   getTaskImageUrls,
+  reorderSubtasks,
   toggleSubtask,
+  updateSubtaskTitle,
   uploadTaskImage,
 } from '../services/v2Api';
 import { addDaysISO, getTodayISO } from '../utils/dates';
@@ -41,6 +45,53 @@ const PRESET_TAGS = ['bug', 'feature', 'urgent', 'design', 'backend', 'docs'];
 const MAX_TAGS = 8;
 const MAX_LINKS = 5;
 const MAX_IMAGES = 3;
+
+function getDraftStorageKey(editingTaskId, projectId) {
+  return editingTaskId
+    ? `slate-draft-edit-${editingTaskId}`
+    : `slate-draft-new-${projectId || 'default'}`;
+}
+
+function readModalDraft(key) {
+  if (!key) return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !parsed.form) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeModalDraft(key, payload) {
+  if (!key) return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+function clearModalDraft(key) {
+  if (!key) return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function serializeSubtasksSnapshot(list) {
+  return JSON.stringify(
+    (Array.isArray(list) ? list : []).map((s, idx) => ({
+      id: s.id || s.tempId || String(idx),
+      title: String(s.title || '').trim(),
+      isCompleted: Boolean(s.isCompleted),
+    })),
+  );
+}
 
 const STATUS_LABELS = {
   todo: 'To Do',
@@ -209,19 +260,31 @@ export default function TaskModal({
   const [activeTab, setActiveTab] = useState('overview');
   const [error, setError] = useState('');
 
-  // Tags input
+  // Tags input + drag reorder
   const [tagDraft, setTagDraft] = useState('');
+  const [draggedTagIdx, setDraggedTagIdx] = useState(null);
+  const [dragOverTagIdx, setDragOverTagIdx] = useState(null);
 
   // Links input
   const [linkTitle, setLinkTitle] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [linkError, setLinkError] = useState('');
 
-  // Subtasks
-  const [localSubtasks, setLocalSubtasks] = useState([]);
-  const [pendingSubtasks, setPendingSubtasks] = useState([]);
+  // Unified Checklist (drafted & saved together with Save Changes / Create Task)
+  const [draftSubtasks, setDraftSubtasks] = useState([]);
+  const [initialSubtasksSnapshot, setInitialSubtasksSnapshot] = useState('[]');
   const [subtaskDraft, setSubtaskDraft] = useState('');
   const [subtaskBusy, setSubtaskBusy] = useState(false);
+  const [editingSubtaskKey, setEditingSubtaskKey] = useState(null);
+  const [editingSubtaskText, setEditingSubtaskText] = useState('');
+  const [draggedSubtaskIdx, setDraggedSubtaskIdx] = useState(null);
+  const [dragOverSubtaskIdx, setDragOverSubtaskIdx] = useState(null);
+
+  // Draft restore & accidental cancel guard
+  const [restoredFromDraft, setRestoredFromDraft] = useState(false);
+  const [showDiscardPrompt, setShowDiscardPrompt] = useState(false);
+  const bypassCloseGuardRef = useRef(false);
+  const keepDraftOnCloseRef = useRef(false);
 
   // Images + lightbox (queue removals until Save so Cancel never breaks saved images)
   const [imageUrls, setImageUrls] = useState({});
@@ -246,40 +309,85 @@ export default function TaskModal({
   const [commentBusy, setCommentBusy] = useState(false);
 
   const editingTaskId = editingTask?.id || null;
+  const draftKey = getDraftStorageKey(editingTaskId, defaultProjectId);
 
-  // Sync dialog open/close and reset draft state
+  // Sync dialog open/close and reset/restore draft state
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     if (isOpen) {
-      const nextForm = createInitialForm(
+      const baseForm = createInitialForm(
         editingTask,
         defaultStatus,
         defaultProjectId,
         templateDraft,
       );
-      setForm(nextForm);
-      setInitialSnapshot(serializeFormSnapshot(nextForm));
+      const baseSubtasks = editingTaskId
+        ? (Array.isArray(subtasks) ? subtasks : []).map((s) => ({ ...s }))
+        : Array.isArray(templateDraft?.checklist)
+          ? templateDraft.checklist
+              .map((item, idx) => ({
+                tempId: `tpl-${idx}-${Date.now()}`,
+                title: String(item || '').trim(),
+                isCompleted: false,
+              }))
+              .filter((s) => s.title)
+          : [];
+
+      const baseFormSnap = serializeFormSnapshot(baseForm);
+      const baseSubSnap = serializeSubtasksSnapshot(baseSubtasks);
+      setInitialSnapshot(baseFormSnap);
+      setInitialSubtasksSnapshot(baseSubSnap);
+
+      const savedDraft = readModalDraft(draftKey);
+      if (savedDraft?.form && !templateDraft) {
+        const mergedForm = { ...baseForm, ...savedDraft.form };
+        const restoredSubs = Array.isArray(savedDraft.draftSubtasks)
+          ? savedDraft.draftSubtasks
+          : baseSubtasks;
+        const hasActualDiff =
+          serializeFormSnapshot(mergedForm) !== baseFormSnap ||
+          serializeSubtasksSnapshot(restoredSubs) !== baseSubSnap;
+        if (hasActualDiff) {
+          setForm(mergedForm);
+          setDraftSubtasks(restoredSubs);
+          setRestoredFromDraft(true);
+        } else {
+          clearModalDraft(draftKey);
+          setForm(baseForm);
+          setDraftSubtasks(baseSubtasks);
+          setRestoredFromDraft(false);
+        }
+      } else {
+        setForm(baseForm);
+        setDraftSubtasks(baseSubtasks);
+        setRestoredFromDraft(false);
+      }
+
       setActiveTab('overview');
       setRemovedImagePaths([]);
       sessionUploadedPathsRef.current = [];
+      setShowDiscardPrompt(false);
+      bypassCloseGuardRef.current = false;
+      keepDraftOnCloseRef.current = false;
       setError('');
       setTagDraft('');
+      setDraggedTagIdx(null);
+      setDragOverTagIdx(null);
       setLinkTitle('');
       setLinkUrl('');
       setLinkError('');
       setSubtaskDraft('');
+      setEditingSubtaskKey(null);
+      setEditingSubtaskText('');
+      setDraggedSubtaskIdx(null);
+      setDragOverSubtaskIdx(null);
       setImageError('');
       setLightboxItem(null);
       setCropState({ queue: [], total: 0 });
       setCropBusy(false);
       setCommentDraft('');
-      setPendingSubtasks(
-        !editingTask && Array.isArray(templateDraft?.checklist)
-          ? templateDraft.checklist.map((item) => String(item || '').trim()).filter(Boolean)
-          : [],
-      );
       pendingImagesRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
       pendingImagesRef.current = [];
       setPendingImages([]);
@@ -287,9 +395,11 @@ export default function TaskModal({
         dialog.showModal();
       }
     } else if (dialog.open) {
+      bypassCloseGuardRef.current = true;
       dialog.close();
     }
-  }, [isOpen, editingTask, defaultStatus, defaultProjectId, templateDraft]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, editingTaskId, defaultStatus, defaultProjectId, templateDraft, draftKey]);
 
   // Revoke object URLs on unmount only
   useEffect(() => {
@@ -298,15 +408,6 @@ export default function TaskModal({
       pendingImagesRef.current = [];
     };
   }, []);
-
-  // Sync live subtasks prop when editing an existing task
-  useEffect(() => {
-    if (editingTaskId) {
-      setLocalSubtasks(subtasks);
-    } else {
-      setLocalSubtasks([]);
-    }
-  }, [editingTaskId, subtasks]);
 
   // Fetch signed URLs for saved images
   useEffect(() => {
@@ -425,7 +526,7 @@ export default function TaskModal({
     };
     const handlePointerUp = (event) => {
       if (cropQueue.length === 0 && pressedOutside && isOutside(event)) {
-        dialog.close();
+        requestCloseModal();
       }
       pressedOutside = false;
     };
@@ -445,17 +546,36 @@ export default function TaskModal({
     setLightboxItem(null);
     setCropState({ queue: [], total: 0 });
     setCropBusy(false);
-    if (sessionUploadedPathsRef.current.length > 0) {
+    setShowDiscardPrompt(false);
+    if (!keepDraftOnCloseRef.current && sessionUploadedPathsRef.current.length > 0) {
       const orphanedPaths = [...sessionUploadedPathsRef.current];
       sessionUploadedPathsRef.current = [];
       deleteTaskImages(orphanedPaths).catch(() => {
         // Non-blocking storage cleanup for unsaved uploads.
       });
     }
+    keepDraftOnCloseRef.current = false;
+    bypassCloseGuardRef.current = false;
     pendingImagesRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
     pendingImagesRef.current = [];
     setPendingImages([]);
     onClose();
+  };
+
+  const handleDiscardDraftBanner = () => {
+    clearModalDraft(draftKey);
+    const baseForm = createInitialForm(editingTask, defaultStatus, defaultProjectId, templateDraft);
+    const baseSubs = editingTaskId
+      ? (Array.isArray(subtasks) ? subtasks : []).map((s) => ({ ...s }))
+      : [];
+    setForm(baseForm);
+    setDraftSubtasks(baseSubs);
+    setInitialSnapshot(serializeFormSnapshot(baseForm));
+    setInitialSubtasksSnapshot(serializeSubtasksSnapshot(baseSubs));
+    setRemovedImagePaths([]);
+    setRestoredFromDraft(false);
+    setShowDiscardPrompt(false);
+    setError('');
   };
 
   const handleChange = (field) => (event) => {
@@ -526,6 +646,17 @@ export default function TaskModal({
     }));
   };
 
+  const handleReorderTags = (fromIdx, toIdx) => {
+    if (!isOwner || fromIdx === null || toIdx === null || fromIdx === toIdx) return;
+    setForm((prev) => {
+      const next = [...prev.tags];
+      if (fromIdx < 0 || fromIdx >= next.length || toIdx < 0 || toIdx >= next.length) return prev;
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return { ...prev, tags: next };
+    });
+  };
+
   // ---------- Reference Links ----------
   const handleAddLink = () => {
     if (!isOwner) return;
@@ -570,73 +701,64 @@ export default function TaskModal({
     }));
   };
 
-  // ---------- Subtasks ----------
-  const handleAddSubtask = async () => {
+  // ---------- Unified Checklist (drafted until Save Changes / Create Task) ----------
+  const handleAddSubtask = () => {
     if (!isOwner) return;
-    const trimmed = subtaskDraft.trim();
+    const trimmed = subtaskDraft.trim().slice(0, 200);
     if (!trimmed) return;
-
-    if (!editingTaskId) {
-      setPendingSubtasks((prev) => [...prev, trimmed.slice(0, 200)]);
-      setSubtaskDraft('');
-      return;
-    }
-
-    if (subtaskBusy) return;
-    setSubtaskBusy(true);
-    try {
-      const maxPos = localSubtasks.reduce(
-        (max, item) =>
-          typeof item.position === 'number' && item.position > max ? item.position : max,
-        0,
-      );
-      const created = await createSubtask(editingTaskId, trimmed, maxPos + 1000);
-      const next = [...localSubtasks, created];
-      setLocalSubtasks(next);
-      onSubtasksChanged?.(editingTaskId, next);
-      setSubtaskDraft('');
-    } catch (err) {
-      setError(err?.message || 'Could not add subtask.');
-    } finally {
-      setSubtaskBusy(false);
-    }
+    setDraftSubtasks((prev) => [
+      ...prev,
+      {
+        tempId: `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        title: trimmed,
+        isCompleted: false,
+      },
+    ]);
+    setSubtaskDraft('');
   };
 
-  const handleToggleSubtask = async (subtask) => {
-    if (!editingTaskId) return;
-    const nextCompleted = !subtask.isCompleted;
-    const optimistic = localSubtasks.map((s) =>
-      s.id === subtask.id ? { ...s, isCompleted: nextCompleted } : s,
+  const handleToggleSubtask = (subKey) => {
+    setDraftSubtasks((prev) =>
+      prev.map((s) => ((s.id || s.tempId) === subKey ? { ...s, isCompleted: !s.isCompleted } : s)),
     );
-    setLocalSubtasks(optimistic);
-    onSubtasksChanged?.(editingTaskId, optimistic);
+  };
 
-    try {
-      const saved = await toggleSubtask(subtask.id, nextCompleted);
-      const synced = optimistic.map((s) => (s.id === saved.id ? saved : s));
-      setLocalSubtasks(synced);
-      onSubtasksChanged?.(editingTaskId, synced);
-    } catch (err) {
-      setLocalSubtasks(localSubtasks);
-      onSubtasksChanged?.(editingTaskId, localSubtasks);
-      setError(err?.message || 'Could not update subtask.');
+  const handleStartEditSubtask = (sub) => {
+    if (!isOwner) return;
+    setEditingSubtaskKey(sub.id || sub.tempId);
+    setEditingSubtaskText(sub.title || '');
+  };
+
+  const handleCommitEditSubtask = () => {
+    if (!editingSubtaskKey) return;
+    const trimmed = editingSubtaskText.trim().slice(0, 200);
+    if (trimmed) {
+      setDraftSubtasks((prev) =>
+        prev.map((s) => ((s.id || s.tempId) === editingSubtaskKey ? { ...s, title: trimmed } : s)),
+      );
+    }
+    setEditingSubtaskKey(null);
+    setEditingSubtaskText('');
+  };
+
+  const handleDeleteSubtask = (subKey) => {
+    if (!isOwner) return;
+    setDraftSubtasks((prev) => prev.filter((s) => (s.id || s.tempId) !== subKey));
+    if (editingSubtaskKey === subKey) {
+      setEditingSubtaskKey(null);
+      setEditingSubtaskText('');
     }
   };
 
-  const handleDeleteSubtask = async (subtaskId) => {
-    if (!isOwner || !editingTaskId) return;
-    const prevList = localSubtasks;
-    const next = prevList.filter((s) => s.id !== subtaskId);
-    setLocalSubtasks(next);
-    onSubtasksChanged?.(editingTaskId, next);
-
-    try {
-      await deleteSubtask(subtaskId);
-    } catch (err) {
-      setLocalSubtasks(prevList);
-      onSubtasksChanged?.(editingTaskId, prevList);
-      setError(err?.message || 'Could not delete subtask.');
-    }
+  const handleReorderDraftSubtasks = (fromIdx, toIdx) => {
+    if (!isOwner || fromIdx === null || toIdx === null || fromIdx === toIdx) return;
+    setDraftSubtasks((prev) => {
+      const next = [...prev];
+      if (fromIdx < 0 || fromIdx >= next.length || toIdx < 0 || toIdx >= next.length) return prev;
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
   };
 
   // ---------- Images ----------
@@ -789,13 +911,68 @@ export default function TaskModal({
   };
 
   const isDirty = useMemo(() => {
-    if (!editingTask) return true;
-    return (
-      serializeFormSnapshot(form) !== initialSnapshot ||
-      pendingImages.length > 0 ||
-      removedImagePaths.length > 0
-    );
-  }, [editingTask, form, initialSnapshot, pendingImages.length, removedImagePaths.length]);
+    const formChanged = serializeFormSnapshot(form) !== initialSnapshot;
+    const subtasksChanged = serializeSubtasksSnapshot(draftSubtasks) !== initialSubtasksSnapshot;
+    return formChanged || subtasksChanged || pendingImages.length > 0 || removedImagePaths.length > 0;
+  }, [
+    form,
+    initialSnapshot,
+    draftSubtasks,
+    initialSubtasksSnapshot,
+    pendingImages.length,
+    removedImagePaths.length,
+  ]);
+
+  // Auto-save unsaved draft to localStorage while modal is open and dirty
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    if (!isDirty) {
+      if (!restoredFromDraft) {
+        clearModalDraft(draftKey);
+      }
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      writeModalDraft(draftKey, {
+        form,
+        draftSubtasks,
+        savedAt: Date.now(),
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, isDirty, restoredFromDraft, draftKey, form, draftSubtasks]);
+
+  const requestCloseModal = () => {
+    if (bypassCloseGuardRef.current) {
+      dialogRef.current?.close();
+      return;
+    }
+    if (isDirty) {
+      setShowDiscardPrompt(true);
+      return;
+    }
+    dialogRef.current?.close();
+  };
+
+  const handleCloseKeepingDraft = () => {
+    writeModalDraft(draftKey, {
+      form,
+      draftSubtasks,
+      savedAt: Date.now(),
+    });
+    keepDraftOnCloseRef.current = true;
+    bypassCloseGuardRef.current = true;
+    setShowDiscardPrompt(false);
+    dialogRef.current?.close();
+  };
+
+  const handleCloseDiscardingChanges = () => {
+    clearModalDraft(draftKey);
+    keepDraftOnCloseRef.current = false;
+    bypassCloseGuardRef.current = true;
+    setShowDiscardPrompt(false);
+    dialogRef.current?.close();
+  };
 
   const prevAssignee = (editingTask?.assigneeEmail || '').trim().toLowerCase();
   const nextAssignee = form.assigneeEmail.trim().toLowerCase();
@@ -836,18 +1013,80 @@ export default function TaskModal({
     return opts;
   }, [collaborators, form.assigneeEmail, editingTask, profilesByEmail]);
 
-  const handleSubmit = (event) => {
+  const syncEditedSubtasks = async () => {
+    if (!editingTaskId) return;
+    const originalList = Array.isArray(subtasks) ? subtasks : [];
+    const originalById = new Map(originalList.map((s) => [s.id, s]));
+    const draftIds = new Set(draftSubtasks.map((s) => s.id).filter(Boolean));
+
+    if (isOwner) {
+      const toDelete = originalList.filter((s) => !draftIds.has(s.id));
+      await Promise.all(toDelete.map((s) => deleteSubtask(s.id)));
+    }
+
+    const finalList = [];
+    for (let idx = 0; idx < draftSubtasks.length; idx += 1) {
+      const item = draftSubtasks[idx];
+      const targetPos = (idx + 1) * 1000;
+      if (!item.id) {
+        if (!isOwner) continue;
+        let created = await createSubtask(editingTaskId, item.title, targetPos);
+        if (item.isCompleted) {
+          created = await toggleSubtask(created.id, true);
+        }
+        finalList.push(created);
+      } else {
+        const orig = originalById.get(item.id);
+        let current = orig ? { ...orig } : { ...item };
+        if (isOwner && orig && orig.title !== item.title) {
+          current = await updateSubtaskTitle(item.id, item.title);
+        }
+        if (orig && Boolean(orig.isCompleted) !== Boolean(item.isCompleted)) {
+          current = await toggleSubtask(item.id, Boolean(item.isCompleted));
+        }
+        finalList.push({ ...current, position: targetPos });
+      }
+    }
+
+    if (isOwner && finalList.length > 0) {
+      const orderChanged = finalList.some((sub, idx) => {
+        const orig = originalById.get(sub.id);
+        return !orig || orig.position !== (idx + 1) * 1000;
+      });
+      if (orderChanged) {
+        const reordered = await reorderSubtasks(finalList);
+        onSubtasksChanged?.(editingTaskId, reordered);
+        return;
+      }
+    }
+    onSubtasksChanged?.(editingTaskId, finalList);
+  };
+
+  const handleSubmit = async (event) => {
     event.preventDefault();
+    if (editingTask && !isDirty) return;
 
     if (!isOwner && editingTask) {
-      onSave({
-        id: editingTask.id,
-        status: form.status,
-        collaboratorNote: form.collaboratorNote.trim(),
-        isBlocked: Boolean(form.isBlocked),
-        blockedReason: form.isBlocked ? form.blockedReason.trim() : '',
-        isCollaboratorUpdate: true,
-      });
+      setSubtaskBusy(true);
+      try {
+        if (serializeSubtasksSnapshot(draftSubtasks) !== initialSubtasksSnapshot) {
+          await syncEditedSubtasks();
+        }
+        clearModalDraft(draftKey);
+        bypassCloseGuardRef.current = true;
+        onSave({
+          id: editingTask.id,
+          status: form.status,
+          collaboratorNote: form.collaboratorNote.trim(),
+          isBlocked: Boolean(form.isBlocked),
+          blockedReason: form.isBlocked ? form.blockedReason.trim() : '',
+          isCollaboratorUpdate: true,
+        });
+      } catch (err) {
+        setError(err?.message || 'Failed to save progress.');
+      } finally {
+        setSubtaskBusy(false);
+      }
       return;
     }
 
@@ -863,6 +1102,19 @@ export default function TaskModal({
       return;
     }
 
+    if (editingTaskId && serializeSubtasksSnapshot(draftSubtasks) !== initialSubtasksSnapshot) {
+      setSubtaskBusy(true);
+      try {
+        await syncEditedSubtasks();
+      } catch (err) {
+        setError(err?.message || 'Failed to save checklist changes.');
+        setSubtaskBusy(false);
+        return;
+      } finally {
+        setSubtaskBusy(false);
+      }
+    }
+
     if (removedImagePaths.length > 0) {
       const pathsToDelete = [...removedImagePaths];
       setRemovedImagePaths([]);
@@ -871,6 +1123,8 @@ export default function TaskModal({
       });
     }
     sessionUploadedPathsRef.current = [];
+    clearModalDraft(draftKey);
+    bypassCloseGuardRef.current = true;
 
     const assigneeEmail = nextAssignee;
     const assigneeName = assigneeEmail ? selectedAssigneeLabel : '';
@@ -893,22 +1147,19 @@ export default function TaskModal({
       recurrenceRule: form.recurrenceRule || '',
       links: form.links,
       images: form.images,
-      initialSubtasks: !editingTask ? pendingSubtasks : undefined,
+      initialSubtasks: !editingTask ? draftSubtasks.map((s) => s.title).filter(Boolean) : undefined,
       pendingImageFiles: !editingTask ? pendingImages.map((p) => p.file) : undefined,
     });
   };
 
-  const completedSubtaskCount = localSubtasks.filter((s) => s.isCompleted).length;
-  const checklistTotal = editingTaskId ? localSubtasks.length : pendingSubtasks.length;
+  const completedSubtaskCount = draftSubtasks.filter((s) => s.isCompleted).length;
+  const checklistTotal = draftSubtasks.length;
   const checklistPct =
-    editingTaskId && localSubtasks.length > 0
-      ? Math.round((completedSubtaskCount / localSubtasks.length) * 100)
-      : 0;
+    checklistTotal > 0 ? Math.round((completedSubtaskCount / checklistTotal) * 100) : 0;
 
   const mediaTotalCount = totalImagesCount + form.links.length;
   const effectiveTab = !editingTaskId && activeTab === 'comments' ? 'overview' : activeTab;
-  const isFormTab =
-    effectiveTab === 'overview' || effectiveTab === 'plan' || effectiveTab === 'media';
+  const isFormTab = effectiveTab !== 'comments';
   const activeCropFile = cropQueue[0] || null;
   const cropQueueIndex = cropTotal > 0 ? Math.max(1, cropTotal - cropQueue.length + 1) : 1;
 
@@ -918,7 +1169,11 @@ export default function TaskModal({
         ref={dialogRef}
         className="task-modal v2-task-modal v2-task-modal--fixed"
         aria-labelledby={titleId}
-        closedby={cropQueue.length > 0 ? 'none' : 'any'}
+        closedby={cropQueue.length > 0 || isDirty ? 'none' : 'any'}
+        onCancel={(event) => {
+          event.preventDefault();
+          requestCloseModal();
+        }}
         onClose={handleDialogClose}
         onPaste={handleModalPaste}
       >
@@ -953,12 +1208,26 @@ export default function TaskModal({
           <button
             type="button"
             className="card-icon-btn"
-            onClick={() => dialogRef.current?.close()}
+            onClick={requestCloseModal}
             aria-label="Close modal"
           >
             <X size={18} aria-hidden="true" />
           </button>
         </header>
+
+        {restoredFromDraft && (
+          <div className="v2-draft-banner" role="status">
+            <span>Unsaved draft restored.</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={handleDiscardDraftBanner}
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              <span>Discard draft</span>
+            </button>
+          </div>
+        )}
 
         {/* 5 Clean, Breathable Tabs */}
         <nav className="v2-modal-tabs" role="tablist" aria-label="Task sections">
@@ -1297,9 +1566,48 @@ export default function TaskModal({
 
                       {form.tags.length > 0 && (
                         <div className="v2-tag-list">
-                          {form.tags.map((tag) => (
-                            <span key={tag} className="v2-tag-pill">
-                              #{tag}
+                          {form.tags.map((tag, tagIdx) => (
+                            <span
+                              key={tag}
+                              className={`v2-tag-pill${isOwner && form.tags.length > 1 ? ' is-draggable' : ''}${
+                                draggedTagIdx === tagIdx ? ' is-dragging' : ''
+                              }${
+                                dragOverTagIdx === tagIdx && draggedTagIdx !== null && draggedTagIdx !== tagIdx
+                                  ? ' is-drag-over'
+                                  : ''
+                              }`}
+                              draggable={isOwner && form.tags.length > 1}
+                              onDragStart={(e) => {
+                                if (!isOwner) return;
+                                setDraggedTagIdx(tagIdx);
+                                e.dataTransfer.effectAllowed = 'move';
+                                e.dataTransfer.setData('text/plain', String(tagIdx));
+                              }}
+                              onDragOver={(e) => {
+                                if (draggedTagIdx === null || draggedTagIdx === tagIdx) return;
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = 'move';
+                                if (dragOverTagIdx !== tagIdx) setDragOverTagIdx(tagIdx);
+                              }}
+                              onDragLeave={() => {
+                                if (dragOverTagIdx === tagIdx) setDragOverTagIdx(null);
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                handleReorderTags(draggedTagIdx, tagIdx);
+                                setDraggedTagIdx(null);
+                                setDragOverTagIdx(null);
+                              }}
+                              onDragEnd={() => {
+                                setDraggedTagIdx(null);
+                                setDragOverTagIdx(null);
+                              }}
+                              title={isOwner && form.tags.length > 1 ? 'Drag to reorder tag' : undefined}
+                            >
+                              {isOwner && form.tags.length > 1 && (
+                                <GripVertical size={11} className="v2-tag-grip" aria-hidden="true" />
+                              )}
+                              <span>#{tag}</span>
                               {isOwner && (
                                 <button
                                   type="button"
@@ -1633,6 +1941,171 @@ export default function TaskModal({
                 </>
               )}
 
+              {/* TAB 3: CHECKLIST (unified inside <form> — drag to reorder + click to edit inline) */}
+              {effectiveTab === 'checklist' && (
+                <>
+                  <div className="v2-checklist-progress">
+                    <div className="v2-checklist-progress-header">
+                      <span className="v2-checklist-progress-label">
+                        {`${completedSubtaskCount} of ${draftSubtasks.length} completed`}
+                      </span>
+                      {draftSubtasks.length > 0 && (
+                        <span className="v2-checklist-progress-pct">{checklistPct}%</span>
+                      )}
+                    </div>
+                    <div className="v2-checklist-progress-bar" aria-hidden="true">
+                      <div
+                        className="v2-checklist-progress-fill"
+                        style={{ width: `${checklistPct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {draftSubtasks.length > 0 ? (
+                    <ul className="v2-subtask-list">
+                      {draftSubtasks.map((sub, idx) => {
+                        const subKey = sub.id || sub.tempId;
+                        const isEditingThis = editingSubtaskKey === subKey;
+                        const canDragSub = isOwner && draftSubtasks.length > 1 && !isEditingThis;
+                        return (
+                          <li
+                            key={subKey}
+                            className={`v2-subtask-item${sub.isCompleted ? ' is-done' : ''}${
+                              draggedSubtaskIdx === idx ? ' is-dragging' : ''
+                            }${
+                              dragOverSubtaskIdx === idx &&
+                              draggedSubtaskIdx !== null &&
+                              draggedSubtaskIdx !== idx
+                                ? ' is-drag-over'
+                                : ''
+                            }`}
+                            draggable={canDragSub}
+                            onDragStart={(e) => {
+                              if (!canDragSub) return;
+                              setDraggedSubtaskIdx(idx);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', String(idx));
+                            }}
+                            onDragOver={(e) => {
+                              if (draggedSubtaskIdx === null || draggedSubtaskIdx === idx) return;
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (dragOverSubtaskIdx !== idx) setDragOverSubtaskIdx(idx);
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverSubtaskIdx === idx) setDragOverSubtaskIdx(null);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              handleReorderDraftSubtasks(draggedSubtaskIdx, idx);
+                              setDraggedSubtaskIdx(null);
+                              setDragOverSubtaskIdx(null);
+                            }}
+                            onDragEnd={() => {
+                              setDraggedSubtaskIdx(null);
+                              setDragOverSubtaskIdx(null);
+                            }}
+                          >
+                            {isOwner && (
+                              <span
+                                className="v2-subtask-grip"
+                                aria-hidden="true"
+                                title={draftSubtasks.length > 1 ? 'Drag to reorder' : undefined}
+                              >
+                                <GripVertical size={13} />
+                              </span>
+                            )}
+                            <input
+                              type="checkbox"
+                              checked={Boolean(sub.isCompleted)}
+                              onChange={() => handleToggleSubtask(subKey)}
+                              aria-label={`Toggle "${sub.title}"`}
+                            />
+                            {isEditingThis ? (
+                              <input
+                                type="text"
+                                className="v2-subtask-inline-input"
+                                value={editingSubtaskText}
+                                maxLength={200}
+                                autoFocus
+                                onChange={(e) => setEditingSubtaskText(e.target.value)}
+                                onBlur={handleCommitEditSubtask}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleCommitEditSubtask();
+                                  } else if (e.key === 'Escape') {
+                                    e.stopPropagation();
+                                    setEditingSubtaskKey(null);
+                                    setEditingSubtaskText('');
+                                  }
+                                }}
+                                aria-label="Edit checklist item"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                className={`v2-subtask-text-btn${isOwner ? ' is-editable' : ''}`}
+                                onClick={() => {
+                                  if (isOwner) handleStartEditSubtask(sub);
+                                }}
+                                title={isOwner ? 'Click to edit' : undefined}
+                              >
+                                {sub.title}
+                              </button>
+                            )}
+                            {isOwner && (
+                              <button
+                                type="button"
+                                className="card-icon-btn card-icon-btn--danger"
+                                onClick={() => handleDeleteSubtask(subKey)}
+                                aria-label={`Delete subtask "${sub.title}"`}
+                              >
+                                <Trash2 size={12} aria-hidden="true" />
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="v2-comments-empty">
+                      No checklist items yet.
+                      {isOwner ? ' Add one below to break down this task.' : ''}
+                    </p>
+                  )}
+
+                  {isOwner && (
+                    <div className="v2-inline-add">
+                      <input
+                        type="text"
+                        className="field-input"
+                        placeholder="Add a checklist item… (Enter)"
+                        maxLength={200}
+                        value={subtaskDraft}
+                        onChange={(e) => setSubtaskDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddSubtask();
+                          }
+                        }}
+                        disabled={subtaskBusy}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={handleAddSubtask}
+                        disabled={subtaskBusy || !subtaskDraft.trim()}
+                      >
+                        <Plus size={14} aria-hidden="true" />
+                        <span>Add</span>
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+
               {error && (
                 <p id={errorId} className="form-error" role="alert">
                   {error}
@@ -1640,169 +2113,62 @@ export default function TaskModal({
               )}
             </div>
 
+            {showDiscardPrompt && (
+              <div className="v2-discard-prompt" role="alertdialog" aria-label="Unsaved changes">
+                <span className="v2-discard-prompt-text">You have unsaved changes.</span>
+                <div className="v2-discard-prompt-actions">
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setShowDiscardPrompt(false)}
+                  >
+                    Keep Editing
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleCloseKeepingDraft}
+                  >
+                    Keep as Draft
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={handleCloseDiscardingChanges}
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="modal-footer">
               <button
                 type="button"
                 className="btn btn-ghost"
-                onClick={() => dialogRef.current?.close()}
+                onClick={requestCloseModal}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={imageBusy || (Boolean(editingTask) && !isDirty)}
+                disabled={
+                  imageBusy ||
+                  subtaskBusy ||
+                  (editingTask ? !isDirty : !form.title.trim())
+                }
               >
-                {!editingTask ? 'Create Task' : isOwner ? 'Save Changes' : 'Update Progress'}
+                {subtaskBusy
+                  ? 'Saving…'
+                  : !editingTask
+                    ? 'Create Task'
+                    : isOwner
+                      ? 'Save Changes'
+                      : 'Update Progress'}
               </button>
             </div>
           </form>
-        )}
-
-        {/* TAB 3: CHECKLIST (OUTSIDE <form> — instant save) */}
-        {effectiveTab === 'checklist' && (
-          <div
-            className="v2-modal-tab-panel v2-modal-tab-shell"
-            role="tabpanel"
-            aria-label="Checklist"
-          >
-            <div className="modal-body v2-modal-body">
-              <div className="v2-checklist-progress">
-                <div className="v2-checklist-progress-header">
-                  <span className="v2-checklist-progress-label">
-                    {editingTaskId
-                      ? `${completedSubtaskCount} of ${localSubtasks.length} completed`
-                      : `${pendingSubtasks.length} ${
-                          pendingSubtasks.length === 1 ? 'item' : 'items'
-                        } queued`}
-                  </span>
-                  {editingTaskId && localSubtasks.length > 0 && (
-                    <span className="v2-checklist-progress-pct">{checklistPct}%</span>
-                  )}
-                </div>
-                {editingTaskId && (
-                  <div className="v2-checklist-progress-bar" aria-hidden="true">
-                    <div
-                      className="v2-checklist-progress-fill"
-                      style={{ width: `${checklistPct}%` }}
-                    />
-                  </div>
-                )}
-              </div>
-
-              {editingTaskId ? (
-                localSubtasks.length > 0 ? (
-                  <ul className="v2-subtask-list">
-                    {localSubtasks.map((sub) => (
-                      <li
-                        key={sub.id}
-                        className={`v2-subtask-item${sub.isCompleted ? ' is-done' : ''}`}
-                      >
-                        <label className="v2-subtask-label">
-                          <input
-                            type="checkbox"
-                            checked={sub.isCompleted}
-                            onChange={() => handleToggleSubtask(sub)}
-                          />
-                          <span>{sub.title}</span>
-                        </label>
-                        {isOwner && (
-                          <button
-                            type="button"
-                            className="card-icon-btn card-icon-btn--danger"
-                            onClick={() => handleDeleteSubtask(sub.id)}
-                            aria-label={`Delete subtask "${sub.title}"`}
-                          >
-                            <Trash2 size={12} aria-hidden="true" />
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="v2-comments-empty">
-                    No checklist items yet.
-                    {isOwner ? ' Add one below to break down this task.' : ''}
-                  </p>
-                )
-              ) : pendingSubtasks.length > 0 ? (
-                <ul className="v2-subtask-list">
-                  {pendingSubtasks.map((item, idx) => (
-                    <li key={`${item}-${idx}`} className="v2-subtask-item">
-                      <span className="v2-subtask-label">{item}</span>
-                      <button
-                        type="button"
-                        className="card-icon-btn card-icon-btn--danger"
-                        onClick={() =>
-                          setPendingSubtasks((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        aria-label={`Remove "${item}"`}
-                      >
-                        <Trash2 size={12} aria-hidden="true" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="v2-comments-empty">
-                  Add checklist items to be created alongside this task.
-                </p>
-              )}
-
-              {isOwner && (
-                <div className="v2-inline-add">
-                  <input
-                    type="text"
-                    className="field-input"
-                    placeholder="Add a checklist item… (Enter)"
-                    maxLength={200}
-                    value={subtaskDraft}
-                    onChange={(e) => setSubtaskDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddSubtask();
-                      }
-                    }}
-                    disabled={subtaskBusy}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={handleAddSubtask}
-                    disabled={subtaskBusy || !subtaskDraft.trim()}
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                    <span>Add</span>
-                  </button>
-                </div>
-              )}
-
-              {error && (
-                <p className="form-error" role="alert">
-                  {error}
-                </p>
-              )}
-            </div>
-
-            <div className="v2-autosave-footer">
-              <span className="v2-autosave-status">
-                <span className="v2-autosave-dot" aria-hidden="true" />
-                <span>
-                  {editingTaskId
-                    ? 'Checklist saves automatically'
-                    : 'Items save when you create this task'}
-                </span>
-              </span>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => dialogRef.current?.close()}
-              >
-                Close
-              </button>
-            </div>
-          </div>
         )}
 
         {/* TAB 5: COMMENTS (OUTSIDE <form> — instant save, existing tasks only) */}

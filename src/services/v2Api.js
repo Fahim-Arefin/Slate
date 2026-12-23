@@ -97,6 +97,41 @@ export async function toggleSubtask(id, isCompleted) {
   return mapSubtaskRow(data);
 }
 
+export async function updateSubtaskTitle(id, title) {
+  const client = requireSupabase();
+  const trimmed = String(title || '').trim();
+  if (!trimmed) {
+    throw new Error('Subtask title cannot be empty.');
+  }
+  const { data, error } = await client
+    .from('task_subtasks')
+    .update({ title: trimmed.slice(0, 200) })
+    .eq('id', id)
+    .select('id, task_id, title, is_completed, position, created_at')
+    .single();
+
+  if (error) throw error;
+  return mapSubtaskRow(data);
+}
+
+export async function reorderSubtasks(orderedSubtasks) {
+  const client = requireSupabase();
+  if (!Array.isArray(orderedSubtasks) || orderedSubtasks.length === 0) return [];
+  const results = await Promise.all(
+    orderedSubtasks.map((sub, idx) =>
+      client
+        .from('task_subtasks')
+        .update({ position: (idx + 1) * 1000 })
+        .eq('id', sub.id)
+        .select('id, task_id, title, is_completed, position, created_at')
+        .single(),
+    ),
+  );
+  const firstErr = results.find((r) => r.error)?.error;
+  if (firstErr) throw firstErr;
+  return results.map((r) => mapSubtaskRow(r.data));
+}
+
 export async function deleteSubtask(id) {
   const client = requireSupabase();
   const { error } = await client.from('task_subtasks').delete().eq('id', id);

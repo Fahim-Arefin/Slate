@@ -15,6 +15,7 @@ export function mapProjectRow(row) {
     ownerId: row.owner_id,
     ownerEmail: (row.owner_email || '').trim().toLowerCase(),
     name: row.name,
+    position: typeof row.position === 'number' ? row.position : 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -24,11 +25,45 @@ export async function fetchProjects() {
   const client = requireClient();
   const { data, error } = await client
     .from('projects')
-    .select('id, owner_id, owner_email, name, created_at, updated_at')
+    .select('id, owner_id, owner_email, name, position, created_at, updated_at')
+    .order('position', { ascending: true })
     .order('created_at', { ascending: true });
 
   if (error) throw error;
   return (data || []).map(mapProjectRow);
+}
+
+export async function fetchEffectiveProjectLimit(userId) {
+  const client = requireClient();
+  const [{ data: roleRow }, { data: settingRow }] = await Promise.all([
+    userId
+      ? client.from('user_roles').select('project_limit').eq('user_id', userId).maybeSingle()
+      : Promise.resolve({ data: null }),
+    client.from('app_settings').select('value').eq('key', 'default_project_limit').maybeSingle(),
+  ]);
+
+  const userLimit = Number(roleRow?.project_limit);
+  if (Number.isInteger(userLimit) && userLimit >= 1) {
+    return userLimit;
+  }
+  const globalLimit = Number(settingRow?.value);
+  if (Number.isInteger(globalLimit) && globalLimit >= 1) {
+    return globalLimit;
+  }
+  return MAX_OWNED_PROJECTS;
+}
+
+export async function reorderProjects(orderedProjectIds) {
+  const client = requireClient();
+  if (!Array.isArray(orderedProjectIds) || orderedProjectIds.length === 0) return;
+  const now = new Date().toISOString();
+  const results = await Promise.all(
+    orderedProjectIds.map((id, idx) =>
+      client.from('projects').update({ position: idx, updated_at: now }).eq('id', id),
+    ),
+  );
+  const firstErr = results.find((r) => r.error)?.error;
+  if (firstErr) throw firstErr;
 }
 
 export async function createProject(ownerId, ownerEmail, name) {
@@ -45,12 +80,12 @@ export async function createProject(ownerId, ownerEmail, name) {
       owner_email: (ownerEmail || '').trim().toLowerCase(),
       name: cleanName,
     })
-    .select('id, owner_id, owner_email, name, created_at, updated_at')
+    .select('id, owner_id, owner_email, name, position, created_at, updated_at')
     .single();
 
   if (error) {
-    if (error.code === 'P0001' || /at most 3 projects/i.test(error.message || '')) {
-      throw new Error('You can create at most 3 projects.');
+    if (error.code === 'P0001' || /at most \d+ projects/i.test(error.message || '')) {
+      throw new Error(error.message || 'Project limit reached.');
     }
     throw error;
   }
@@ -71,7 +106,7 @@ export async function renameProject(projectId, name) {
       updated_at: new Date().toISOString(),
     })
     .eq('id', projectId)
-    .select('id, owner_id, owner_email, name, created_at, updated_at')
+    .select('id, owner_id, owner_email, name, position, created_at, updated_at')
     .single();
 
   if (error) throw error;

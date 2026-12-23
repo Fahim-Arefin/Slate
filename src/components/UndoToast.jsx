@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef } from 'react';
-import { Undo2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, Info, Undo2, X } from 'lucide-react';
 
 const TOAST_DURATION_MS = 5000;
 
@@ -7,6 +7,15 @@ function ToastItem({ toast, onUndo, onDismiss }) {
   const timerRef = useRef(null);
   const pausedRef = useRef(false);
   const settledRef = useRef(false);
+  const [isPaused, setIsPaused] = useState(false);
+
+  const durationMs = toast.durationMs || TOAST_DURATION_MS;
+  const tone =
+    toast.variant === 'error'
+      ? 'error'
+      : toast.onUndo
+        ? 'undo'
+        : 'success';
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -32,8 +41,8 @@ function ToastItem({ toast, onUndo, onDismiss }) {
     if (pausedRef.current || settledRef.current) return;
     timerRef.current = window.setTimeout(() => {
       expireAndDismiss();
-    }, toast.durationMs || TOAST_DURATION_MS);
-  }, [clearTimer, expireAndDismiss, toast.durationMs]);
+    }, durationMs);
+  }, [clearTimer, expireAndDismiss, durationMs]);
 
   useEffect(() => {
     startTimer();
@@ -42,6 +51,7 @@ function ToastItem({ toast, onUndo, onDismiss }) {
 
   const handlePause = () => {
     pausedRef.current = true;
+    setIsPaused(true);
     clearTimer();
   };
 
@@ -50,18 +60,25 @@ function ToastItem({ toast, onUndo, onDismiss }) {
       return;
     }
     pausedRef.current = false;
+    setIsPaused(false);
     startTimer();
   };
 
+  const StatusIcon = tone === 'error' ? AlertCircle : tone === 'undo' ? Info : CheckCircle2;
+
   return (
     <div
-      className={`toast-stack-item${toast.variant === 'error' ? ' toast--error' : ''}`}
+      className={`toast-stack-item toast--${tone}${isPaused ? ' is-paused' : ''}`}
+      style={{ '--toast-duration': `${durationMs}ms` }}
       role={toast.variant === 'error' ? 'alert' : 'status'}
       onPointerEnter={handlePause}
       onPointerLeave={handleResume}
       onFocus={handlePause}
       onBlur={handleResume}
     >
+      <span className={`toast-status-icon toast-status-icon--${tone}`} aria-hidden="true">
+        <StatusIcon size={16} />
+      </span>
       <span className="toast-message">{toast.message}</span>
       <div className="toast-actions">
         {toast.onUndo && (
@@ -87,6 +104,9 @@ function ToastItem({ toast, onUndo, onDismiss }) {
         >
           <X size={15} aria-hidden="true" />
         </button>
+      </div>
+      <div className="toast-countdown-track" aria-hidden="true">
+        <div className="toast-countdown-bar" />
       </div>
     </div>
   );

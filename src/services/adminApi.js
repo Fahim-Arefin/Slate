@@ -360,3 +360,15 @@ export async function adminUnbanUser(userId) {
   invalidateAdminCache(['users_summary', 'activities']);
   return res;
 }
+
+export async function adminUpdateGlobalProjectLimit(limit) {
+  const res = await invokeAdmin({ action: 'update_project_limit', scope: 'global', limit });
+  invalidateAdminCache(['users_summary', 'projects', 'activities']);
+  return res;
+}
+
+export async function adminUpdateUserProjectLimit(userId, limit) {
+  const res = await invokeAdmin({ action: 'update_project_limit', scope: 'user', userId, limit });
+  invalidateAdminCache(['users_summary', 'projects', 'activities']);
+  return res;
+}

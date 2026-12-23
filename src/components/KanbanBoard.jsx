@@ -60,6 +60,7 @@ export default function KanbanBoard({
   const [quickTitle, setQuickTitle] = useState('');
 
   const draggingIdRef = useRef(null);
+  const dropTargetRef = useRef(null);
   const columnBodyRefs = useRef({});
 
   const sortedByColumn = useMemo(() => {
@@ -96,6 +97,7 @@ export default function KanbanBoard({
 
   const resetDragState = () => {
     draggingIdRef.current = null;
+    dropTargetRef.current = null;
     setDraggingId(null);
     setDragOverColumn(null);
     setDropTarget(null);
@@ -166,6 +168,7 @@ export default function KanbanBoard({
 
     const activeDraggedId = draggingIdRef.current || draggingId;
     const { indicator } = computeDropSlot(columnId, event.clientY, activeDraggedId);
+    dropTargetRef.current = indicator;
 
     setDropTarget((prev) => {
       if (
@@ -190,7 +193,19 @@ export default function KanbanBoard({
     event.preventDefault();
     const taskId = event.dataTransfer.getData('text/plain') || draggingIdRef.current || draggingId;
     const columnTasks = sortedByColumn[columnId] || [];
-    const { insertIndex } = computeDropSlot(columnId, event.clientY, taskId);
+    const withoutDragged = columnTasks.filter((t) => t.id !== taskId);
+    let insertIndex;
+
+    const lockedTarget = dropTargetRef.current;
+    if (lockedTarget && lockedTarget.columnId === columnId && lockedTarget.targetTaskId) {
+      const targetIdx = withoutDragged.findIndex((t) => t.id === lockedTarget.targetTaskId);
+      if (targetIdx !== -1) {
+        insertIndex = lockedTarget.position === 'after' ? targetIdx + 1 : targetIdx;
+      }
+    }
+    if (insertIndex === undefined) {
+      insertIndex = computeDropSlot(columnId, event.clientY, taskId).insertIndex;
+    }
 
     // Clear drag chrome synchronously with the optimistic reorder so there is zero frame jump
     flushSync(() => {

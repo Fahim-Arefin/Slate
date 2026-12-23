@@ -1061,6 +1061,53 @@
   font-size: 0.82rem;
 }
 
+.admin-project-limit-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.admin-limit-select-slot {
+  width: 122px;
+}
+
+.admin-limit-select-slot .custom-select-trigger {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 0.55rem;
+  font-size: 0.78rem;
+}
+
+.admin-global-limit-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.admin-global-limit-label {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.admin-global-limit-input {
+  width: 58px;
+  height: 28px;
+  padding: 0 0.45rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-card);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .admin-filter-select {
   height: 36px;
   padding: 0 0.75rem;

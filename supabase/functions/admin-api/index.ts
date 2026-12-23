@@ -249,10 +249,11 @@ Deno.serve(async (req: Request) => {
       { data: tasksRows, error: tasksErr },
       { data: collabRows, error: collabErr },
       { data: profilesRows },
+      { data: defaultLimitRow },
     ] = await Promise.all([
       fetchAllAuthUsers(adminClient),
-      fetchAllRows<{ user_id: string; role: string; updated_at: string }>((from, to) =>
-        adminClient.from("user_roles").select("user_id, role, updated_at").range(from, to),
+      fetchAllRows<{ user_id: string; role: string; project_limit: number | null; updated_at: string }>((from, to) =>
+        adminClient.from("user_roles").select("user_id, role, project_limit, updated_at").range(from, to),
       ),
       fetchAllRows<{ id: string; owner_id: string }>((from, to) =>
         adminClient.from("projects").select("id, owner_id").range(from, to),
@@ -275,6 +276,11 @@ Deno.serve(async (req: Request) => {
       fetchAllRows<{ user_id: string; email: string | null; avatar_url: string | null }>((from, to) =>
         adminClient.from("user_profiles").select("user_id, email, avatar_url").range(from, to),
       ),
+      adminClient
+        .from("app_settings")
+        .select("value")
+        .eq("key", "default_project_limit")
+        .maybeSingle(),
     ]);
 
     if (usersErr) return jsonResponse({ error: usersErr.message }, 500);
@@ -284,9 +290,17 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: msg || "Failed to load users summary" }, 500);
     }
 
+    const parsedGlobalLimit = Number(defaultLimitRow?.value);
+    const defaultProjectLimit =
+      Number.isInteger(parsedGlobalLimit) && parsedGlobalLimit >= 1 ? parsedGlobalLimit : 3;
+
     const roleMap = new Map<string, string>();
+    const projectLimitMap = new Map<string, number>();
     for (const r of rolesRows || []) {
       roleMap.set(r.user_id, r.role);
+      if (typeof r.project_limit === "number" && r.project_limit >= 1) {
+        projectLimitMap.set(r.user_id, r.project_limit);
+      }
     }
 
     const avatarByUserId = new Map<string, string>();
@@ -361,6 +375,8 @@ Deno.serve(async (req: Request) => {
           createdAt: u.created_at,
           lastSignInAt: u.last_sign_in_at || null,
           projectsCount: projectsByOwner.get(u.id) || 0,
+          projectLimit: projectLimitMap.get(u.id) ?? null,
+          effectiveProjectLimit: projectLimitMap.get(u.id) ?? defaultProjectLimit,
           tasksOwned: ownedTasksCount.get(u.id) || 0,
           tasksAssigned: assignedTasksCount.get(email) || 0,
           tasksDone: doneTasksCount.get(u.id) || 0,
@@ -378,6 +394,7 @@ Deno.serve(async (req: Request) => {
         superAdmins: superAdminCount,
         admins: adminCount,
         totalProjects: (projectsRows || []).length,
+        defaultProjectLimit,
         totalTasks: (tasksRows || []).length,
         todoTasks: todoTotal,
         inProgressTasks: inProgressTotal,
@@ -849,6 +866,8 @@ Deno.serve(async (req: Request) => {
           createdAt: u.created_at,
           lastSignInAt: u.last_sign_in_at || null,
           projectsCount: projectsByOwner.get(u.id) || 0,
+          projectLimit: projectLimitMap.get(u.id) ?? null,
+          effectiveProjectLimit: projectLimitMap.get(u.id) ?? defaultProjectLimit,
           tasksOwned: ownedTasksCount.get(u.id) || 0,
           tasksAssigned: assignedTasksCount.get(email) || 0,
           tasksDone: doneTasksCount.get(u.id) || 0,
@@ -866,6 +885,7 @@ Deno.serve(async (req: Request) => {
         superAdmins: superAdminCount,
         admins: adminCount,
         totalProjects: (projectsRows || []).length,
+        defaultProjectLimit,
         totalTasks: (tasksRows || []).length,
         todoTasks: todoTotal,
         inProgressTasks: inProgressTotal,
@@ -1303,6 +1323,80 @@ Deno.serve(async (req: Request) => {
     });
 
     return jsonResponse({ ok: true, userId: targetUserId });
+  }
+
+  // 8. UPDATE PROJECT LIMIT (global default or per-user override)
+  if (action === "update_project_limit") {
+    const scope = typeof body.scope === "string" ? body.scope.trim() : "";
+    if (scope === "global") {
+      const limit = Number(body.limit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+        return jsonResponse({ error: "Project limit must be a whole number between 1 and 50." }, 400);
+      }
+      const { error: upsertErr } = await adminClient.from("app_settings").upsert(
+        {
+          key: "default_project_limit",
+          value: limit,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "key" },
+      );
+      if (upsertErr) {
+        return jsonResponse({ error: upsertErr.message }, 500);
+      }
+      await logAdminAction("admin_project_limit_updated", "setting", "default_project_limit", {
+        scope: "global",
+        limit,
+      });
+      return jsonResponse({ ok: true, defaultProjectLimit: limit });
+    }
+
+    if (scope === "user") {
+      const targetUserId = typeof body.userId === "string" ? body.userId.trim() : "";
+      const rawLimit = body.limit;
+      const limit = rawLimit === null || rawLimit === "" || rawLimit === undefined ? null : Number(rawLimit);
+      if (!targetUserId) {
+        return jsonResponse({ error: "userId is required." }, 400);
+      }
+      if (limit !== null && (!Number.isInteger(limit) || limit < 1 || limit > 50)) {
+        return jsonResponse({ error: "Project limit must be between 1 and 50 (or Default)." }, 400);
+      }
+
+      const { data: targetUserRes, error: targetErr } =
+        await adminClient.auth.admin.getUserById(targetUserId);
+      if (targetErr || !targetUserRes?.user) {
+        return jsonResponse({ error: "User not found." }, 404);
+      }
+      const targetEmail = (targetUserRes.user.email || "").trim().toLowerCase();
+
+      const { data: existingRoleRow } = await adminClient
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", targetUserId)
+        .maybeSingle();
+
+      const { error: upsertErr } = await adminClient.from("user_roles").upsert(
+        {
+          user_id: targetUserId,
+          email: targetEmail,
+          role: existingRoleRow?.role || "user",
+          project_limit: limit,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id" },
+      );
+      if (upsertErr) {
+        return jsonResponse({ error: upsertErr.message }, 500);
+      }
+      await logAdminAction("admin_project_limit_updated", "user", targetUserId, {
+        scope: "user",
+        target_email: targetEmail,
+        limit,
+      });
+      return jsonResponse({ ok: true, userId: targetUserId, projectLimit: limit });
+    }
+
+    return jsonResponse({ error: "Invalid scope. Expected 'global' or 'user'." }, 400);
   }
 
   return jsonResponse({ error: `Unknown action: ${action}` }, 400);

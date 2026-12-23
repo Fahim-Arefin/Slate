@@ -5,6 +5,7 @@ import {
   Clock,
   FileStack,
   Folder,
+  GripVertical,
   Layers,
   Pencil,
   Plus,
@@ -35,11 +36,13 @@ export default function Sidebar({
   onOpenTemplates,
   ownedProjects = [],
   collabProjects = [],
+  projectLimit = MAX_OWNED_PROJECTS,
   activeProjectId = null,
   projectOpenCounts = {},
   onSelectProject,
   onCreateProject,
   onRenameProject,
+  onReorderProjects,
   onRequestDeleteProject,
   stats = { total: 0, overdue: 0, dueToday: 0, done: 0 },
   viewFilter = 'all',
@@ -53,8 +56,11 @@ export default function Sidebar({
   const [renameValue, setRenameValue] = useState('');
 
   const [collabOwnerFilter, setCollabOwnerFilter] = useState('all');
+  const [draggedProjectId, setDraggedProjectId] = useState(null);
+  const [dragOverProjectId, setDragOverProjectId] = useState(null);
 
-  const atProjectLimit = ownedProjects.length >= MAX_OWNED_PROJECTS;
+  const effectiveLimit = Number.isInteger(projectLimit) && projectLimit >= 1 ? projectLimit : MAX_OWNED_PROJECTS;
+  const atProjectLimit = ownedProjects.length >= effectiveLimit;
 
   const distinctCollabOwners = Array.from(
     new Set(collabProjects.map((p) => p.ownerEmail).filter(Boolean)),
@@ -197,9 +203,9 @@ export default function Sidebar({
             <div className="sidebar-section-header-right">
               <span
                 className="project-limit-badge"
-                title={`Each account can create up to ${MAX_OWNED_PROJECTS} projects`}
+                title={`Your account can create up to ${effectiveLimit} projects`}
               >
-                {ownedProjects.length}/{MAX_OWNED_PROJECTS}
+                {ownedProjects.length}/{effectiveLimit}
               </span>
               <button
                 type="button"
@@ -209,7 +215,7 @@ export default function Sidebar({
                 aria-label="Create new project"
                 title={
                   atProjectLimit
-                    ? `Limit reached (${MAX_OWNED_PROJECTS}/${MAX_OWNED_PROJECTS} projects)`
+                    ? `Limit reached (${effectiveLimit}/${effectiveLimit} projects)`
                     : 'Create a new project'
                 }
               >
@@ -267,11 +273,56 @@ export default function Sidebar({
                 );
               }
 
+              const isDraggingProj = draggedProjectId === project.id;
+              const isDragOverProj = dragOverProjectId === project.id && draggedProjectId && draggedProjectId !== project.id;
+              const canDragProj = ownedProjects.length > 1 && Boolean(onReorderProjects);
+
               return (
                 <div
                   key={project.id}
-                  className={`project-row project-row--owned${isActive ? ' is-active' : ''}`}
+                  className={`project-row project-row--owned${isActive ? ' is-active' : ''}${
+                    isDraggingProj ? ' is-dragging' : ''
+                  }${isDragOverProj ? ' is-drag-over' : ''}`}
+                  draggable={canDragProj}
+                  onDragStart={(e) => {
+                    if (!canDragProj) return;
+                    setDraggedProjectId(project.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', project.id);
+                  }}
+                  onDragOver={(e) => {
+                    if (!draggedProjectId || draggedProjectId === project.id) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverProjectId !== project.id) setDragOverProjectId(project.id);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverProjectId === project.id) setDragOverProjectId(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const sourceId = draggedProjectId || e.dataTransfer.getData('text/plain');
+                    setDraggedProjectId(null);
+                    setDragOverProjectId(null);
+                    if (!sourceId || sourceId === project.id) return;
+                    const ids = ownedProjects.map((p) => p.id);
+                    const fromIdx = ids.indexOf(sourceId);
+                    const toIdx = ids.indexOf(project.id);
+                    if (fromIdx === -1 || toIdx === -1) return;
+                    ids.splice(fromIdx, 1);
+                    ids.splice(toIdx, 0, sourceId);
+                    onReorderProjects?.(ids);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedProjectId(null);
+                    setDragOverProjectId(null);
+                  }}
                 >
+                  {canDragProj && (
+                    <span className="project-drag-handle" aria-hidden="true" title="Drag to reorder">
+                      <GripVertical size={13} />
+                    </span>
+                  )}
                   <button
                     type="button"
                     className="project-item-btn"

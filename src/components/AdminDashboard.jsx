@@ -33,6 +33,8 @@ import {
   adminDeleteUser,
   adminResetUserPassword,
   adminUnbanUser,
+  adminUpdateGlobalProjectLimit,
+  adminUpdateUserProjectLimit,
   adminUpdateUserRole,
   fetchAdminActivities,
   fetchAdminEmails,
@@ -108,6 +110,7 @@ const ACTION_META = {
   admin_password_reset: { label: 'Password Reset', tone: 'warn' },
   admin_user_banned: { label: 'User Banned', tone: 'danger' },
   admin_user_unbanned: { label: 'User Unbanned', tone: 'success' },
+  admin_project_limit_updated: { label: 'Project Limit', tone: 'accent' },
   task_created: { label: 'Task Created', tone: 'accent' },
   task_completed: { label: 'Task Completed', tone: 'success' },
   task_status_changed: { label: 'Status Changed', tone: 'neutral' },
@@ -196,6 +199,10 @@ function describeActivity(log) {
       return `Banned ${d.target_email || 'user'}${d.reason ? ` (${d.reason})` : ''}`;
     case 'admin_user_unbanned':
       return `Unbanned ${d.target_email || 'user'}`;
+    case 'admin_project_limit_updated':
+      return d.scope === 'global'
+        ? `Set global default project limit to ${d.limit}`
+        : `Set project limit for ${d.target_email || 'user'} to ${d.limit ?? 'Default'}`;
     case 'task_created':
       return `Created "${d.title || 'task'}"${d.assignee_email ? ` (assigned to ${d.assignee_email})` : ''}`;
     case 'task_completed':
@@ -344,6 +351,8 @@ export default function AdminDashboard({
   const [banTargetUser, setBanTargetUser] = useState(null);
   const [banReasonVal, setBanReasonVal] = useState('');
   const [previewAvatar, setPreviewAvatar] = useState(null);
+  const [globalLimitDraft, setGlobalLimitDraft] = useState('');
+  const [savingGlobalLimit, setSavingGlobalLimit] = useState(false);
 
   // Activity, Email, & Storage filters
   const [activityFilter, setActivityFilter] = useState('all');
@@ -530,6 +539,7 @@ export default function AdminDashboard({
 
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const summary = usersSlice.data?.summary || null;
+  const defaultProjectLimit = summary?.defaultProjectLimit ?? 3;
   const usersList = usersSlice.data?.users || [];
   const projectsList = projectsSlice.data?.projects || [];
   const activityLogs = activitiesSlice.data?.activityLogs || [];
@@ -702,6 +712,45 @@ export default function AdminDashboard({
       ]);
     } catch (err) {
       showToast?.({ message: err?.message || 'Could not ban user.', variant: 'error' });
+    } finally {
+      setBusyUserId(null);
+    }
+  };
+
+  const handleSaveGlobalProjectLimit = async (event) => {
+    event.preventDefault();
+    const parsed = Number(globalLimitDraft === '' ? defaultProjectLimit : globalLimitDraft);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+      showToast?.({ message: 'Global project limit must be between 1 and 50.', variant: 'error' });
+      return;
+    }
+    setSavingGlobalLimit(true);
+    try {
+      await adminUpdateGlobalProjectLimit(parsed);
+      showToast?.({ message: `Global default project limit updated to ${parsed}.` });
+      setGlobalLimitDraft('');
+      await refreshMutationSlices();
+    } catch (err) {
+      showToast?.({ message: err?.message || 'Failed to update global project limit.', variant: 'error' });
+    } finally {
+      setSavingGlobalLimit(false);
+    }
+  };
+
+  const handleUserProjectLimitChange = async (targetUser, rawValue) => {
+    const nextLimit = rawValue === 'default' ? null : Number(rawValue);
+    setBusyUserId(targetUser.id);
+    try {
+      await adminUpdateUserProjectLimit(targetUser.id, nextLimit);
+      showToast?.({
+        message:
+          nextLimit === null
+            ? `Reset ${targetUser.email} to global default (${defaultProjectLimit} projects).`
+            : `Updated ${targetUser.email} project limit to ${nextLimit}.`,
+      });
+      await refreshMutationSlices();
+    } catch (err) {
+      showToast?.({ message: err?.message || 'Failed to update user project limit.', variant: 'error' });
     } finally {
       setBusyUserId(null);
     }
@@ -1717,7 +1766,34 @@ export default function AdminDashboard({
                                 )}
                               </td>
                               <td>
-                                <span className="admin-num-pill">{u.projectsCount} / 3</span>
+                                <div className="admin-project-limit-cell">
+                                  <span className="admin-num-pill">
+                                    {u.projectsCount} / {u.effectiveProjectLimit ?? defaultProjectLimit}
+                                  </span>
+                                  <div className="admin-limit-select-slot">
+                                    <CustomSelect
+                                      value={
+                                        u.projectLimit === null || u.projectLimit === undefined
+                                          ? 'default'
+                                          : String(u.projectLimit)
+                                      }
+                                      disabled={busyUserId === u.id}
+                                      onChange={(val) => handleUserProjectLimitChange(u, val)}
+                                      ariaLabel={`Project limit for ${u.email}`}
+                                      options={[
+                                        { value: 'default', label: `Default (${defaultProjectLimit})` },
+                                        { value: '1', label: '1 project' },
+                                        { value: '2', label: '2 projects' },
+                                        { value: '3', label: '3 projects' },
+                                        { value: '5', label: '5 projects' },
+                                        { value: '10', label: '10 projects' },
+                                        { value: '15', label: '15 projects' },
+                                        { value: '25', label: '25 projects' },
+                                        { value: '50', label: '50 projects' },
+                                      ]}
+                                    />
+                                  </div>
+                                </div>
                               </td>
                               <td>
                                 <div className="admin-task-metrics">
@@ -1824,10 +1900,36 @@ export default function AdminDashboard({
                     All Projects ({projectsSlice.data ? filteredProjects.length : '—'})
                   </h2>
                   <p className="admin-card-sub">
-                    Every user can own up to 3 projects and collaborate on others.
+                    Global default: <strong>{defaultProjectLimit}</strong> projects per user (override per user in Users &amp; Roles).
                   </p>
                 </div>
                 <div className="admin-filter-row">
+                  <form className="admin-global-limit-form" onSubmit={handleSaveGlobalProjectLimit}>
+                    <label htmlFor="admin-global-limit-input" className="admin-global-limit-label">
+                      Default limit:
+                    </label>
+                    <input
+                      id="admin-global-limit-input"
+                      type="number"
+                      min={1}
+                      max={50}
+                      className="admin-global-limit-input"
+                      value={globalLimitDraft === '' ? defaultProjectLimit : globalLimitDraft}
+                      onChange={(e) => setGlobalLimitDraft(e.target.value)}
+                      disabled={savingGlobalLimit}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-secondary btn-sm"
+                      disabled={
+                        savingGlobalLimit ||
+                        Number(globalLimitDraft === '' ? defaultProjectLimit : globalLimitDraft) ===
+                          defaultProjectLimit
+                      }
+                    >
+                      {savingGlobalLimit ? 'Saving…' : 'Save'}
+                    </button>
+                  </form>
                   <div className="admin-search-box">
                     <Search size={14} aria-hidden="true" />
                     <input
