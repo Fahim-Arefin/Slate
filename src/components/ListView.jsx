@@ -5,6 +5,8 @@ import {
   Check,
   CheckSquare,
   Clock,
+  FileEdit,
+  MessageSquare,
   Pencil,
   Trash2,
 } from 'lucide-react';
@@ -25,7 +27,9 @@ const STATUS_LABELS = {
 export default function ListView({
   tasks = [],
   subtasksByTaskId = {},
+  commentCountByTaskId = {},
   profilesByEmail = {},
+  draftTaskIds = null,
   todayISO: todayISOProp,
   onEditTask,
   onToggleDone,
@@ -132,6 +136,15 @@ export default function ListView({
                       >
                         {task.title}
                       </button>
+                      {draftTaskIds?.has(task.id) && (
+                        <span
+                          className="badge badge-draft"
+                          title="You have unsaved draft changes on this task"
+                        >
+                          <FileEdit size={11} aria-hidden="true" />
+                          Draft
+                        </span>
+                      )}
 
                       <div className="v2-list-inline-pills">
                         {task.isBlocked && !isDone && (
@@ -153,6 +166,19 @@ export default function ListView({
                           >
                             <CheckSquare size={11} aria-hidden="true" />
                             {completedSubtasks}/{subtasks.length}
+                          </span>
+                        )}
+
+                        {(commentCountByTaskId[task.id] || 0) > 0 && (
+                          <span
+                            className="note-indicator v2-meta-chip"
+                            title={`${commentCountByTaskId[task.id]} ${
+                              commentCountByTaskId[task.id] === 1 ? 'comment' : 'comments'
+                            }`}
+                            aria-label={`${commentCountByTaskId[task.id]} comments`}
+                          >
+                            <MessageSquare size={12} aria-hidden="true" />
+                            <span>{commentCountByTaskId[task.id]}</span>
                           </span>
                         )}
 

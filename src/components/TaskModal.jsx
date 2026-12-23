@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Ban,
   CheckSquare,
   Download,
@@ -37,6 +38,12 @@ import {
 } from '../services/v2Api';
 import { addDaysISO, getTodayISO } from '../utils/dates';
 import { formatFileSize } from '../utils/imageOptimize';
+import {
+  clearModalDraft,
+  getDraftStorageKey,
+  readModalDraft,
+  writeModalDraft,
+} from '../utils/taskDrafts';
 import CustomSelect from './CustomSelect';
 import DatePicker from './DatePicker';
 import ImageCropperModal from './ImageCropperModal';
@@ -45,43 +52,6 @@ const PRESET_TAGS = ['bug', 'feature', 'urgent', 'design', 'backend', 'docs'];
 const MAX_TAGS = 8;
 const MAX_LINKS = 5;
 const MAX_IMAGES = 3;
-
-function getDraftStorageKey(editingTaskId, projectId) {
-  return editingTaskId
-    ? `slate-draft-edit-${editingTaskId}`
-    : `slate-draft-new-${projectId || 'default'}`;
-}
-
-function readModalDraft(key) {
-  if (!key) return null;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || !parsed.form) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function writeModalDraft(key, payload) {
-  if (!key) return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify(payload));
-  } catch {
-    // Ignore storage quota errors.
-  }
-}
-
-function clearModalDraft(key) {
-  if (!key) return;
-  try {
-    window.localStorage.removeItem(key);
-  } catch {
-    // Ignore storage errors.
-  }
-}
 
 function serializeSubtasksSnapshot(list) {
   return JSON.stringify(
@@ -227,6 +197,7 @@ export default function TaskModal({
   currentUserId = null,
   subtasks = [],
   onSubtasksChanged,
+  onCommentCountChange,
   onClose,
   onSave,
 }) {
@@ -269,6 +240,7 @@ export default function TaskModal({
   const [linkTitle, setLinkTitle] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [linkError, setLinkError] = useState('');
+  const linkUrlInputRef = useRef(null);
 
   // Unified Checklist (drafted & saved together with Save Changes / Create Task)
   const [draftSubtasks, setDraftSubtasks] = useState([]);
@@ -302,7 +274,8 @@ export default function TaskModal({
   const cropTotal = cropState.total;
   const [cropBusy, setCropBusy] = useState(false);
 
-  // Comments
+  // Comments (separate modal triggered from header)
+  const [commentsModalOpen, setCommentsModalOpen] = useState(false);
   const [comments, setComments] = useState([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [commentDraft, setCommentDraft] = useState('');
@@ -388,6 +361,7 @@ export default function TaskModal({
       setCropState({ queue: [], total: 0 });
       setCropBusy(false);
       setCommentDraft('');
+      setCommentsModalOpen(false);
       pendingImagesRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
       pendingImagesRef.current = [];
       setPendingImages([]);
@@ -443,7 +417,10 @@ export default function TaskModal({
     setCommentsLoading(true);
     fetchComments(editingTaskId)
       .then((rows) => {
-        if (!cancelled) setComments(rows);
+        if (!cancelled) {
+          setComments(rows);
+          onCommentCountChange?.(editingTaskId, rows.length);
+        }
       })
       .catch(() => {
         if (!cancelled) setComments([]);
@@ -502,43 +479,6 @@ export default function TaskModal({
     };
   }, [isOpen, editingTaskId]);
 
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return undefined;
-
-    const isOutside = (event) => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const handlePointerDown = (event) => {
-      if (cropQueue.length > 0) {
-        pressedOutside = false;
-        return;
-      }
-      pressedOutside = isOutside(event);
-    };
-    const handlePointerUp = (event) => {
-      if (cropQueue.length === 0 && pressedOutside && isOutside(event)) {
-        requestCloseModal();
-      }
-      pressedOutside = false;
-    };
-
-    dialog.addEventListener('pointerdown', handlePointerDown);
-    dialog.addEventListener('pointerup', handlePointerUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', handlePointerDown);
-      dialog.removeEventListener('pointerup', handlePointerUp);
-    };
-  }, [cropQueue.length]);
-
   const handleDialogClose = () => {
     if (dialogRef.current) {
       dialogRef.current.returnValue = '';
@@ -546,6 +486,7 @@ export default function TaskModal({
     setLightboxItem(null);
     setCropState({ queue: [], total: 0 });
     setCropBusy(false);
+    setCommentsModalOpen(false);
     setShowDiscardPrompt(false);
     if (!keepDraftOnCloseRef.current && sessionUploadedPathsRef.current.length > 0) {
       const orphanedPaths = [...sessionUploadedPathsRef.current];
@@ -667,7 +608,8 @@ export default function TaskModal({
     }
     let cleanUrl = linkUrl.trim();
     if (!cleanUrl) {
-      setLinkError('Please enter a URL.');
+      setLinkError('Please enter a valid http:// or https:// URL.');
+      linkUrlInputRef.current?.focus();
       return;
     }
     if (!/^https?:\/\//i.test(cleanUrl)) {
@@ -680,6 +622,7 @@ export default function TaskModal({
       }
     } catch {
       setLinkError('Please enter a valid http:// or https:// URL.');
+      linkUrlInputRef.current?.focus();
       return;
     }
     const cleanTitle =
@@ -890,7 +833,11 @@ export default function TaskModal({
     setCommentBusy(true);
     try {
       const created = await addComment(editingTaskId, trimmed);
-      setComments((prev) => (prev.some((c) => c.id === created.id) ? prev : [...prev, created]));
+      setComments((prev) => {
+        const next = prev.some((c) => c.id === created.id) ? prev : [...prev, created];
+        onCommentCountChange?.(editingTaskId, next.length);
+        return next;
+      });
       setCommentDraft('');
     } catch (err) {
       setError(err?.message || 'Failed to post comment.');
@@ -901,11 +848,14 @@ export default function TaskModal({
 
   const handleDeleteComment = async (commentId) => {
     const prev = comments;
-    setComments((list) => list.filter((c) => c.id !== commentId));
+    const next = prev.filter((c) => c.id !== commentId);
+    setComments(next);
+    onCommentCountChange?.(editingTaskId, next.length);
     try {
       await deleteComment(commentId);
     } catch (err) {
       setComments(prev);
+      onCommentCountChange?.(editingTaskId, prev.length);
       setError(err?.message || 'Failed to delete comment.');
     }
   };
@@ -953,6 +903,43 @@ export default function TaskModal({
     }
     dialogRef.current?.close();
   };
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+
+    const isOutside = (event) => {
+      const rect = dialog.getBoundingClientRect();
+      return (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      );
+    };
+
+    let pressedOutside = false;
+    const handlePointerDown = (event) => {
+      if (cropQueue.length > 0 || commentsModalOpen) {
+        pressedOutside = false;
+        return;
+      }
+      pressedOutside = isOutside(event);
+    };
+    const handlePointerUp = (event) => {
+      if (cropQueue.length === 0 && !commentsModalOpen && pressedOutside && isOutside(event)) {
+        requestCloseModal();
+      }
+      pressedOutside = false;
+    };
+
+    dialog.addEventListener('pointerdown', handlePointerDown);
+    dialog.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', handlePointerDown);
+      dialog.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [cropQueue.length, commentsModalOpen, isDirty]);
 
   const handleCloseKeepingDraft = () => {
     writeModalDraft(draftKey, {
@@ -1158,8 +1145,7 @@ export default function TaskModal({
     checklistTotal > 0 ? Math.round((completedSubtaskCount / checklistTotal) * 100) : 0;
 
   const mediaTotalCount = totalImagesCount + form.links.length;
-  const effectiveTab = !editingTaskId && activeTab === 'comments' ? 'overview' : activeTab;
-  const isFormTab = effectiveTab !== 'comments';
+  const effectiveTab = activeTab === 'comments' ? 'overview' : activeTab;
   const activeCropFile = cropQueue[0] || null;
   const cropQueueIndex = cropTotal > 0 ? Math.max(1, cropTotal - cropQueue.length + 1) : 1;
 
@@ -1169,9 +1155,13 @@ export default function TaskModal({
         ref={dialogRef}
         className="task-modal v2-task-modal v2-task-modal--fixed"
         aria-labelledby={titleId}
-        closedby={cropQueue.length > 0 || isDirty ? 'none' : 'any'}
+        closedby="none"
         onCancel={(event) => {
           event.preventDefault();
+          if (commentsModalOpen) {
+            setCommentsModalOpen(false);
+            return;
+          }
           requestCloseModal();
         }}
         onClose={handleDialogClose}
@@ -1205,14 +1195,29 @@ export default function TaskModal({
               </div>
             )}
           </div>
-          <button
-            type="button"
-            className="card-icon-btn"
-            onClick={requestCloseModal}
-            aria-label="Close modal"
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
+          <div className="v2-modal-header-actions">
+            {editingTaskId && (
+              <button
+                type="button"
+                className={`btn btn-sm v2-header-comments-btn${comments.length > 0 ? ' has-comments' : ''}`}
+                onClick={() => setCommentsModalOpen(true)}
+                aria-label={`Open comments (${comments.length})`}
+                title="Open task comments"
+              >
+                <MessageSquare size={14} aria-hidden="true" />
+                <span>Comments</span>
+                <span className="v2-header-comments-count">{comments.length}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="card-icon-btn"
+              onClick={requestCloseModal}
+              aria-label="Close modal"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
         </header>
 
         {restoredFromDraft && (
@@ -1278,26 +1283,15 @@ export default function TaskModal({
             <span>Media &amp; Links</span>
             <span className="v2-tab-count">{mediaTotalCount}</span>
           </button>
-
-          {editingTaskId && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={effectiveTab === 'comments'}
-              className={`v2-modal-tab${effectiveTab === 'comments' ? ' is-active' : ''}`}
-              onClick={() => setActiveTab('comments')}
-            >
-              <MessageSquare size={14} aria-hidden="true" />
-              <span>Comments</span>
-              <span className="v2-tab-count">{comments.length}</span>
-            </button>
-          )}
         </nav>
 
-        {/* FORM TABS: Overview, People & Plan, Media & Links */}
-        {isFormTab && (
-          <form className="v2-modal-details-form" onSubmit={handleSubmit} noValidate>
-            <div className="modal-body v2-modal-body">
+        {/* UNIFIED 4-TAB FORM: Overview, People & Plan, Checklist, Media & Links */}
+        <form className="v2-modal-details-form" onSubmit={handleSubmit} noValidate>
+            <div
+              className={`modal-body v2-modal-body${
+                effectiveTab === 'checklist' ? ' v2-modal-body--checklist' : ''
+              }`}
+            >
               {/* TAB 1: OVERVIEW */}
               {effectiveTab === 'overview' && (
                 <>
@@ -1555,13 +1549,21 @@ export default function TaskModal({
 
                   {/* Tags */}
                   {(isOwner || form.tags.length > 0) && (
-                    <div className="field">
-                      <div className="field-label">
-                        <Tag size={13} aria-hidden="true" />
-                        <span>Tags</span>
-                        <span className="v2-badge-pill">
-                          {form.tags.length}/{MAX_TAGS}
-                        </span>
+                    <div className="field v2-tags-field">
+                      <div className="v2-tags-header-row">
+                        <div className="field-label">
+                          <Tag size={13} aria-hidden="true" />
+                          <span>Tags</span>
+                          <span className="v2-badge-pill">
+                            {form.tags.length}/{MAX_TAGS}
+                          </span>
+                        </div>
+                        {isOwner && form.tags.length > 1 && (
+                          <span className="v2-tags-reorder-hint">
+                            <GripVertical size={12} aria-hidden="true" />
+                            <span>Drag tags to reorder</span>
+                          </span>
+                        )}
                       </div>
 
                       {form.tags.length > 0 && (
@@ -1909,8 +1911,9 @@ export default function TaskModal({
                           onChange={(e) => setLinkTitle(e.target.value)}
                         />
                         <input
+                          ref={linkUrlInputRef}
                           type="url"
-                          className="field-input"
+                          className={`field-input${linkError ? ' is-invalid' : ''}`}
                           placeholder="https://…"
                           maxLength={500}
                           value={linkUrl}
@@ -1924,12 +1927,13 @@ export default function TaskModal({
                               handleAddLink();
                             }
                           }}
+                          aria-invalid={Boolean(linkError)}
                         />
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
                           onClick={handleAddLink}
-                          disabled={!linkUrl.trim()}
+                          disabled={!linkTitle.trim() && !linkUrl.trim()}
                         >
                           <Plus size={14} aria-hidden="true" />
                           <span>Add</span>
@@ -1941,9 +1945,9 @@ export default function TaskModal({
                 </>
               )}
 
-              {/* TAB 3: CHECKLIST (unified inside <form> — drag to reorder + click to edit inline) */}
+              {/* TAB 3: CHECKLIST (dynamic full-height expansion before scrolling) */}
               {effectiveTab === 'checklist' && (
-                <>
+                <div className="v2-checklist-tab-container">
                   <div className="v2-checklist-progress">
                     <div className="v2-checklist-progress-header">
                       <span className="v2-checklist-progress-label">
@@ -2103,7 +2107,7 @@ export default function TaskModal({
                       </button>
                     </div>
                   )}
-                </>
+                </div>
               )}
 
               {error && (
@@ -2115,7 +2119,12 @@ export default function TaskModal({
 
             {showDiscardPrompt && (
               <div className="v2-discard-prompt" role="alertdialog" aria-label="Unsaved changes">
-                <span className="v2-discard-prompt-text">You have unsaved changes.</span>
+                <div className="v2-discard-prompt-copy">
+                  <AlertTriangle size={15} className="v2-discard-prompt-icon" aria-hidden="true" />
+                  <span className="v2-discard-prompt-text">
+                    You have unsaved changes. Keep editing, save as a draft, or discard?
+                  </span>
+                </div>
                 <div className="v2-discard-prompt-actions">
                   <button
                     type="button"
@@ -2126,7 +2135,7 @@ export default function TaskModal({
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
+                    className="btn btn-sm v2-discard-draft-btn"
                     onClick={handleCloseKeepingDraft}
                   >
                     Keep as Draft
@@ -2169,127 +2178,129 @@ export default function TaskModal({
               </button>
             </div>
           </form>
-        )}
 
-        {/* TAB 5: COMMENTS (OUTSIDE <form> — instant save, existing tasks only) */}
-        {effectiveTab === 'comments' && editingTaskId && (
+        {/* DEDICATED COMMENTS MODAL OVERLAY (independent of task draft/save flow) */}
+        {commentsModalOpen && editingTaskId && (
           <div
-            className="v2-modal-tab-panel v2-modal-tab-shell"
-            role="tabpanel"
-            aria-label="Comments"
+            className="v2-comments-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Task comments"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setCommentsModalOpen(false);
+            }}
           >
-            <div className="modal-body v2-modal-body v2-comments-tab-body">
-              {editingTask?.collaboratorNote?.trim() && (
-                <div className="v2-comments-pinned" role="note">
-                  <div className="v2-comments-pinned-header">
-                    <MessageSquare size={13} aria-hidden="true" />
-                    <span>
-                      Pinned Collaborator Note
-                      {editingTask.assigneeName ? ` · ${editingTask.assigneeName}` : ''}
-                    </span>
-                  </div>
-                  <p className="v2-comments-pinned-body">{editingTask.collaboratorNote.trim()}</p>
+            <div className="v2-comments-dialog">
+              <header className="v2-comments-dialog-header">
+                <div className="v2-comments-dialog-title">
+                  <MessageSquare size={15} aria-hidden="true" />
+                  <span>Comments</span>
+                  <span className="v2-tab-count">{comments.length}</span>
                 </div>
-              )}
+                <button
+                  type="button"
+                  className="card-icon-btn"
+                  onClick={() => setCommentsModalOpen(false)}
+                  aria-label="Close comments"
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </header>
 
-              {commentsLoading ? (
-                <p className="v2-comments-empty">Loading comments…</p>
-              ) : comments.length === 0 ? (
-                <p className="v2-comments-empty">
-                  No comments yet. Start a discussion with your team below.
-                </p>
-              ) : (
-                <ul className="v2-comments-list">
-                  {comments.map((c) => {
-                    const isOwn = Boolean(currentUserId && c.authorId === currentUserId);
-                    const canDelete = isOwner || isOwn;
-                    const authorEmailKey = (c.authorEmail || '').trim().toLowerCase();
-                    const authorAvatarUrl = authorEmailKey
-                      ? profilesByEmail[authorEmailKey] || ''
-                      : '';
-                    return (
-                      <li key={c.id} className={`v2-comment-row${isOwn ? ' is-own' : ''}`}>
-                        <span className="v2-comment-avatar" aria-hidden="true">
-                          {authorAvatarUrl ? (
-                            <img src={authorAvatarUrl} alt="" />
-                          ) : (
-                            getAuthorInitials(c.authorEmail)
-                          )}
-                        </span>
-                        <div className={`v2-comment-item${isOwn ? ' is-own' : ''}`}>
-                          <div className="v2-comment-header">
-                            <span className="v2-comment-author">{c.authorEmail}</span>
-                            {isOwn && <span className="v2-comment-you">you</span>}
-                            <span className="v2-comment-time">
-                              {formatCommentTime(c.createdAt)}
-                            </span>
-                            {canDelete && (
-                              <button
-                                type="button"
-                                className="card-icon-btn card-icon-btn--danger v2-comment-delete-btn"
-                                onClick={() => handleDeleteComment(c.id)}
-                                aria-label="Delete comment"
-                                title="Delete comment"
-                              >
-                                <Trash2 size={12} aria-hidden="true" />
-                              </button>
+              <div className="v2-comments-dialog-body">
+                {editingTask?.collaboratorNote?.trim() && (
+                  <div className="v2-comments-pinned" role="note">
+                    <div className="v2-comments-pinned-header">
+                      <MessageSquare size={13} aria-hidden="true" />
+                      <span>
+                        Pinned Collaborator Note
+                        {editingTask.assigneeName ? ` · ${editingTask.assigneeName}` : ''}
+                      </span>
+                    </div>
+                    <p className="v2-comments-pinned-body">{editingTask.collaboratorNote.trim()}</p>
+                  </div>
+                )}
+
+                {commentsLoading ? (
+                  <p className="v2-comments-empty">Loading comments…</p>
+                ) : comments.length === 0 ? (
+                  <p className="v2-comments-empty">
+                    No comments yet. Start a discussion with your team below.
+                  </p>
+                ) : (
+                  <ul className="v2-comments-list">
+                    {comments.map((c) => {
+                      const isOwn = Boolean(currentUserId && c.authorId === currentUserId);
+                      const canDelete = isOwner || isOwn;
+                      const authorEmailKey = (c.authorEmail || '').trim().toLowerCase();
+                      const authorAvatarUrl = authorEmailKey
+                        ? profilesByEmail[authorEmailKey] || ''
+                        : '';
+                      return (
+                        <li key={c.id} className={`v2-comment-row${isOwn ? ' is-own' : ''}`}>
+                          <span className="v2-comment-avatar" aria-hidden="true">
+                            {authorAvatarUrl ? (
+                              <img src={authorAvatarUrl} alt="" />
+                            ) : (
+                              getAuthorInitials(c.authorEmail)
                             )}
+                          </span>
+                          <div className={`v2-comment-item${isOwn ? ' is-own' : ''}`}>
+                            <div className="v2-comment-header">
+                              <span className="v2-comment-author">{c.authorEmail}</span>
+                              {isOwn && <span className="v2-comment-you">you</span>}
+                              <span className="v2-comment-time">
+                                {formatCommentTime(c.createdAt)}
+                              </span>
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  className="card-icon-btn card-icon-btn--danger v2-comment-delete-btn"
+                                  onClick={() => handleDeleteComment(c.id)}
+                                  aria-label="Delete comment"
+                                  title="Delete comment"
+                                >
+                                  <Trash2 size={12} aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                            <p className="v2-comment-body">{c.body}</p>
                           </div>
-                          <p className="v2-comment-body">{c.body}</p>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
 
-              {error && (
-                <p className="form-error" role="alert">
-                  {error}
-                </p>
-              )}
-            </div>
-
-            <div className="v2-comment-composer">
-              <input
-                type="text"
-                className="field-input"
-                placeholder="Write a comment… (Press Enter to post)"
-                maxLength={2000}
-                value={commentDraft}
-                onChange={(e) => setCommentDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handlePostComment();
-                  }
-                }}
-                disabled={commentBusy}
-              />
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={handlePostComment}
-                disabled={commentBusy || !commentDraft.trim()}
-                aria-label="Post comment"
-              >
-                <Send size={13} aria-hidden="true" />
-                <span>Post</span>
-              </button>
-            </div>
-
-            <div className="v2-autosave-footer">
-              <span className="v2-autosave-status">
-                <span className="v2-autosave-dot" aria-hidden="true" />
-                <span>Comments save automatically</span>
-              </span>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => dialogRef.current?.close()}
-              >
-                Close
-              </button>
+              <div className="v2-comment-composer">
+                <input
+                  type="text"
+                  className="field-input"
+                  placeholder="Write a comment… (Press Enter to post)"
+                  maxLength={2000}
+                  value={commentDraft}
+                  onChange={(e) => setCommentDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handlePostComment();
+                    }
+                  }}
+                  disabled={commentBusy}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handlePostComment}
+                  disabled={commentBusy || !commentDraft.trim()}
+                  aria-label="Post comment"
+                >
+                  <Send size={13} aria-hidden="true" />
+                  <span>Post</span>
+                </button>
+              </div>
             </div>
           </div>
         )}

@@ -26,7 +26,9 @@ export default function KanbanBoard({
   onChangeProjectView,
   tasks,
   subtasksByTaskId = {},
+  commentCountByTaskId = {},
   profilesByEmail = {},
+  draftTaskIds = null,
   currentUserId,
   todayISO,
   searchQuery = '',
@@ -302,7 +304,9 @@ export default function KanbanBoard({
         <ListView
           tasks={sortedListTasks}
           subtasksByTaskId={subtasksByTaskId}
+          commentCountByTaskId={commentCountByTaskId}
           profilesByEmail={profilesByEmail}
+          draftTaskIds={draftTaskIds}
           todayISO={todayISO}
           onEditTask={onEditTask}
           onToggleDone={onToggleDone}
@@ -407,7 +411,9 @@ export default function KanbanBoard({
                         key={task.id}
                         task={task}
                         subtasks={subtasksByTaskId[task.id] || []}
+                        commentCount={commentCountByTaskId[task.id] || 0}
                         profilesByEmail={profilesByEmail}
+                        hasDraft={Boolean(draftTaskIds?.has(task.id))}
                         currentUserId={currentUserId}
                         todayISO={todayISO}
                         isDragging={draggingId === task.id}

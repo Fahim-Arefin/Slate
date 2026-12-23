@@ -76,6 +76,7 @@ export default function Header({
   theme,
   onToggleTheme,
   onNewTask,
+  hasNewTaskDraft = false,
   userEmail,
   userAvatarUrl = '',
   avatarUploading = false,
@@ -183,9 +184,15 @@ export default function Header({
       {/* Zone 3: Ultra-clean 5-item Right Rail */}
       <div className="header-actions">
         {!isViewingCollabProject && (
-          <button type="button" className="btn btn-primary" onClick={onNewTask}>
+          <button
+            type="button"
+            className="btn btn-primary header-new-task-btn"
+            onClick={onNewTask}
+            title={hasNewTaskDraft ? 'Resume unsaved New Task draft' : 'Create a new task (N)'}
+          >
             <Plus size={17} aria-hidden="true" />
             <span className="btn-label">New Task</span>
+            {hasNewTaskDraft && <span className="header-draft-pill">Draft</span>}
           </button>
         )}
 

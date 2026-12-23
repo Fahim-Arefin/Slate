@@ -52,6 +52,7 @@ import {
   createTemplate,
   deleteTaskImages,
   deleteTemplate,
+  fetchCommentCountsForTasks,
   fetchNotifications,
   fetchSubtasksForTasks,
   fetchTemplates,
@@ -63,6 +64,7 @@ import {
   uploadUserAvatar,
 } from './services/v2Api';
 import { getTaskDeadlineState, getTodayISO, sortColumnTasks } from './utils/dates';
+import { DRAFTS_CHANGED_EVENT, scanSavedDrafts } from './utils/taskDrafts';
 import { createTaskId } from './utils/storage';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
@@ -199,6 +201,7 @@ export default function App() {
   const [workspaceMode, setWorkspaceMode] = useState('project');
   const [projectView, setProjectView] = useState(() => getInitialProjectView());
   const [subtasksByTaskId, setSubtasksByTaskId] = useState({});
+  const [commentCountByTaskId, setCommentCountByTaskId] = useState({});
   const [notifications, setNotifications] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -209,6 +212,7 @@ export default function App() {
   const [profilesByEmail, setProfilesByEmail] = useState({});
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [projectLimit, setProjectLimit] = useState(MAX_OWNED_PROJECTS);
+  const [draftState, setDraftState] = useState(() => scanSavedDrafts(null));
 
   const [viewFilter, setViewFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
@@ -236,6 +240,7 @@ export default function App() {
   const spawnedRecurrenceIdsRef = useRef(new Set());
   const lastFocusRefreshRef = useRef(0);
   const projectIdsRef = useRef(new Set());
+  const taskIdsRef = useRef([]);
 
   const markLocalMutation = useCallback((ids, ttlMs = 3000) => {
     const expiresAt = Date.now() + ttlMs;
@@ -270,6 +275,10 @@ export default function App() {
   useEffect(() => {
     projectIdsRef.current = new Set(projects.map((p) => p.id));
   }, [projects]);
+
+  useEffect(() => {
+    taskIdsRef.current = tasks.map((t) => t.id).filter(Boolean);
+  }, [tasks]);
 
   useEffect(() => {
     if (!activeProjectId) return;
@@ -463,6 +472,7 @@ export default function App() {
       setProjects([]);
       setCollaborators([]);
       setSubtasksByTaskId({});
+      setCommentCountByTaskId({});
       setNotifications([]);
       setTemplates([]);
       setProfilesByEmail({});
@@ -514,13 +524,20 @@ export default function App() {
         setTasksLoadedOnce(true);
 
         if (taskRows.length > 0) {
-          fetchSubtasksForTasks(taskRows.map((t) => t.id))
+          const ids = taskRows.map((t) => t.id);
+          fetchSubtasksForTasks(ids)
             .then((grouped) => {
               if (!cancelled) setSubtasksByTaskId(grouped);
             })
             .catch(() => {});
+          fetchCommentCountsForTasks(ids)
+            .then((counts) => {
+              if (!cancelled) setCommentCountByTaskId(counts);
+            })
+            .catch(() => {});
         } else {
           setSubtasksByTaskId({});
+          setCommentCountByTaskId({});
         }
       })
       .catch((err) => {
@@ -713,6 +730,19 @@ export default function App() {
       )
       .on(
         'postgres_changes',
+        { event: '*', schema: 'public', table: 'task_comments' },
+        () => {
+          const ids = taskIdsRef.current;
+          if (!ids || ids.length === 0) return;
+          fetchCommentCountsForTasks(ids)
+            .then((counts) => {
+              if (!cancelled) setCommentCountByTaskId(counts);
+            })
+            .catch(() => {});
+        },
+      )
+      .on(
+        'postgres_changes',
         {
           event: '*',
           schema: 'public',
@@ -762,11 +792,19 @@ export default function App() {
           setTasks(taskRows);
           setProjects(projectRows);
           if (taskRows.length > 0) {
-            fetchSubtasksForTasks(taskRows.map((t) => t.id))
+            const ids = taskRows.map((t) => t.id);
+            fetchSubtasksForTasks(ids)
               .then((grouped) => {
                 if (!cancelled) setSubtasksByTaskId(grouped);
               })
               .catch(() => {});
+            fetchCommentCountsForTasks(ids)
+              .then((counts) => {
+                if (!cancelled) setCommentCountByTaskId(counts);
+              })
+              .catch(() => {});
+          } else {
+            setCommentCountByTaskId({});
           }
         })
         .catch(() => {
@@ -1264,6 +1302,11 @@ export default function App() {
 
   const handleSubtasksChanged = useCallback((taskId, nextList) => {
     setSubtasksByTaskId((prev) => ({ ...prev, [taskId]: nextList }));
+  }, []);
+
+  const handleCommentCountChange = useCallback((taskId, count) => {
+    if (!taskId) return;
+    setCommentCountByTaskId((prev) => ({ ...prev, [taskId]: count }));
   }, []);
 
   const maybeSpawnNextRecurrence = useCallback(
@@ -2127,6 +2170,17 @@ export default function App() {
     });
   }, [userId, userEmail, avatarUploading, showToast]);
 
+  useEffect(() => {
+    const syncDrafts = () => setDraftState(scanSavedDrafts(effectiveProjectId));
+    syncDrafts();
+    window.addEventListener(DRAFTS_CHANGED_EVENT, syncDrafts);
+    window.addEventListener('storage', syncDrafts);
+    return () => {
+      window.removeEventListener(DRAFTS_CHANGED_EVENT, syncDrafts);
+      window.removeEventListener('storage', syncDrafts);
+    };
+  }, [effectiveProjectId]);
+
   useKeyboardShortcuts({
     isModalOpen:
       isModalOpen ||
@@ -2268,6 +2322,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onNewTask={() => handleOpenNewTask('todo')}
+        hasNewTaskDraft={draftState.hasNewTaskDraft}
         userEmail={session.user.email}
         userAvatarUrl={userAvatarUrl}
         avatarUploading={avatarUploading}
@@ -2359,7 +2414,9 @@ export default function App() {
             onChangeProjectView={handleChangeProjectView}
             tasks={filteredTasks}
             subtasksByTaskId={subtasksByTaskId}
+            commentCountByTaskId={commentCountByTaskId}
             profilesByEmail={profilesByEmail}
+            draftTaskIds={draftState.editTaskIds}
             currentUserId={userId}
             todayISO={todayISO}
             searchQuery={searchQuery}
@@ -2403,6 +2460,7 @@ export default function App() {
         currentUserId={userId}
         subtasks={editingTask ? subtasksByTaskId[editingTask.id] || [] : []}
         onSubtasksChanged={handleSubtasksChanged}
+        onCommentCountChange={handleCommentCountChange}
         onClose={handleCloseModal}
         onSave={handleSaveTask}
       />

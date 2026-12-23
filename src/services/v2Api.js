@@ -154,6 +154,30 @@ export async function fetchComments(taskId) {
   return (data || []).map(mapCommentRow);
 }
 
+export async function fetchCommentCountsForTasks(taskIds) {
+  if (!Array.isArray(taskIds) || taskIds.length === 0) {
+    return {};
+  }
+  const client = requireSupabase();
+  const uniqueIds = [...new Set(taskIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return {};
+
+  const { data, error } = await client
+    .from('task_comments')
+    .select('id, task_id')
+    .in('task_id', uniqueIds);
+
+  if (error) throw error;
+
+  const counts = {};
+  for (const row of data || []) {
+    if (row.task_id) {
+      counts[row.task_id] = (counts[row.task_id] || 0) + 1;
+    }
+  }
+  return counts;
+}
+
 export async function addComment(taskId, body) {
   const client = requireSupabase();
   const trimmed = String(body || '').trim();

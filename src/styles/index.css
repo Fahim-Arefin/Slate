@@ -6291,6 +6291,314 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   width: 100%;
 }
 
+/* ==========================================================================
+   9-Note Polish: Disabled Buttons, Checklist Full-Height, Tags, Comments Modal,
+   Unsaved Changes Prompt & Draft Badges
+   ========================================================================== */
+.btn:disabled,
+.btn[disabled] {
+  opacity: 0.4;
+  cursor: not-allowed !important;
+  filter: saturate(0.45);
+  box-shadow: none !important;
+  transform: none !important;
+}
+
+.btn-primary:disabled:hover,
+.btn-secondary:disabled:hover,
+.btn-ghost:disabled:hover,
+.btn-danger:disabled:hover {
+  opacity: 0.4;
+  transform: none !important;
+  filter: saturate(0.45);
+}
+
+.field-input.is-invalid {
+  border-color: var(--overdue-border) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--overdue-border) 22%, transparent);
+}
+
+/* Header Comments Trigger + Dedicated Comments Modal Overlay */
+.v2-modal-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.v2-header-comments-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  height: 32px;
+  padding: 0 0.72rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 44%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 6px color-mix(in srgb, var(--accent) 16%, transparent);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.v2-header-comments-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 22%, transparent);
+  transform: translateY(-1px);
+}
+
+.v2-header-comments-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 0.36rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.v2-header-comments-btn.has-comments .v2-header-comments-count {
+  background: var(--accent-solid);
+  color: #ffffff;
+}
+
+.v2-comments-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: grid;
+  place-items: center;
+  padding: 1.25rem;
+  background: rgba(5, 7, 11, 0.65);
+  backdrop-filter: blur(3px);
+}
+
+.v2-comments-dialog {
+  width: min(560px, 94vw);
+  height: min(560px, 84vh);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-card);
+  color: var(--text);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.v2-comments-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.9rem 1.15rem;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.v2-comments-dialog-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.95rem;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.v2-comments-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.v2-comments-dialog .v2-comment-composer {
+  padding: 0.85rem 1.15rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface-subtle);
+  flex-shrink: 0;
+}
+
+/* Checklist Tab: Dynamic Full-Height Expansion Before Scrolling */
+.v2-modal-body--checklist {
+  overflow-y: hidden !important;
+  display: flex;
+  flex-direction: column;
+}
+
+.v2-checklist-tab-container {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 0.75rem;
+}
+
+.v2-checklist-tab-container .v2-subtask-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  gap: 0.42rem;
+  padding-right: 0.25rem;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.v2-checklist-tab-container .v2-inline-add {
+  flex-shrink: 0;
+}
+
+/* People & Plan Tags: Breathing Room, Vertical Alignment & Obvious Reorder */
+.v2-tags-field {
+  margin-top: 0.35rem;
+  gap: 0.75rem !important;
+}
+
+.v2-tags-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.v2-tags-reorder-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.73rem;
+  color: var(--text-muted);
+}
+
+.v2-tags-field .v2-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.15rem 0;
+}
+
+.v2-tags-field .v2-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.28rem 0.56rem;
+  line-height: 1;
+  font-size: 0.78rem;
+  transition: transform 120ms ease, border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.v2-tags-field .v2-tag-pill > span {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+
+.v2-tags-field .v2-tag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin-left: 0.05rem;
+  border-radius: 999px;
+}
+
+.v2-tags-field .v2-tag-pill.is-draggable:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.v2-tags-field .v2-tag-pill.is-drag-over {
+  border-color: var(--accent);
+  box-shadow: -3px 0 0 0 var(--accent);
+  transform: scale(1.03);
+}
+
+/* Polished Calm Linear "You have unsaved changes" Prompt */
+.v2-discard-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.75rem 1.25rem;
+  background: color-mix(in srgb, var(--due-today-badge-bg) 55%, var(--surface-subtle));
+  border-top: 1px solid color-mix(in srgb, var(--prio-medium) 38%, var(--border));
+  border-left: 3px solid var(--prio-medium);
+  flex-shrink: 0;
+}
+
+.v2-discard-prompt-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.v2-discard-prompt-icon {
+  color: var(--prio-medium);
+  flex-shrink: 0;
+}
+
+.v2-discard-prompt-text {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.v2-discard-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.v2-discard-draft-btn {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  font-weight: 600;
+}
+
+.v2-discard-draft-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Visible "Draft" Badges on Cards & Header New Task Button */
+.badge-draft {
+  background: light-dark(rgba(124, 58, 237, 0.11), rgba(167, 139, 250, 0.16));
+  color: light-dark(#6d28d9, #c4b5fd);
+  border: 1px solid light-dark(rgba(124, 58, 237, 0.32), rgba(167, 139, 250, 0.38));
+}
+
+.header-new-task-btn {
+  position: relative;
+}
+
+.header-draft-pill {
+  margin-left: 0.2rem;
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+}
+
 /* Focused Elevated Bottom-Right Toasts with Status Accent & Countdown Bar */
 @keyframes toastSlideIn {
   from {
@@ -6398,30 +6706,6 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   font-size: 0.8rem;
   font-weight: 600;
   flex-shrink: 0;
-}
-
-.v2-discard-prompt {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.65rem;
-  padding: 0.65rem 1.25rem;
-  background: var(--overdue-bg);
-  border-top: 1px solid color-mix(in srgb, var(--overdue-border) 45%, transparent);
-  flex-shrink: 0;
-}
-
-.v2-discard-prompt-text {
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--overdue-text);
-}
-
-.v2-discard-prompt-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
 }
 
 .v2-tag-pill.is-draggable {

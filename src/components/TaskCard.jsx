@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   CheckSquare,
   Clock,
+  FileEdit,
   FileText,
   Image as ImageIcon,
   Link2,
@@ -38,7 +39,9 @@ const STATUS_OPTIONS = [
 export default function TaskCard({
   task,
   subtasks = [],
+  commentCount = 0,
   profilesByEmail = {},
+  hasDraft = false,
   currentUserId,
   todayISO,
   isDragging,
@@ -135,6 +138,16 @@ export default function TaskCard({
             >
               <Ban size={11} aria-hidden="true" />
               Blocked
+            </span>
+          )}
+
+          {hasDraft && (
+            <span
+              className="badge badge-draft"
+              title="You have unsaved draft changes on this task"
+            >
+              <FileEdit size={11} aria-hidden="true" />
+              Draft
             </span>
           )}
 
@@ -295,6 +308,17 @@ export default function TaskCard({
               aria-label="Has instructions"
             >
               <FileText size={13} aria-hidden="true" />
+            </span>
+          )}
+
+          {commentCount > 0 && (
+            <span
+              className="note-indicator v2-meta-chip"
+              title={`${commentCount} ${commentCount === 1 ? 'comment' : 'comments'}`}
+              aria-label={`${commentCount} comments`}
+            >
+              <MessageSquare size={12} aria-hidden="true" />
+              <span>{commentCount}</span>
             </span>
           )}
 
