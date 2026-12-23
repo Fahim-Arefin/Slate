@@ -278,7 +278,19 @@ export default function App() {
 
   const showToast = useCallback((nextToast) => {
     const item = { id: Date.now() + Math.random(), ...nextToast };
-    setToasts((prev) => [...prev.slice(-3), item]);
+    setToasts((prev) => {
+      if (prev.length >= 4) {
+        const evicted = prev.slice(0, prev.length - 3);
+        evicted.forEach((old) => {
+          try {
+            old.onExpire?.();
+          } catch {
+            // Non-blocking cleanup.
+          }
+        });
+      }
+      return [...prev.slice(-3), item];
+    });
   }, []);
 
   const dismissToast = useCallback((id) => {
@@ -1119,7 +1131,19 @@ export default function App() {
         return;
       }
       try {
+        const projectImagePaths = tasks
+          .filter((t) => t.projectId === project.id)
+          .flatMap((t) =>
+            Array.isArray(t.images)
+              ? t.images.map((img) => (typeof img === 'string' ? img : img?.path)).filter(Boolean)
+              : [],
+          );
         await runSync(() => deleteProject(project.id));
+        if (projectImagePaths.length > 0) {
+          deleteTaskImages(projectImagePaths).catch(() => {
+            // Non-blocking storage cleanup.
+          });
+        }
         const remainingOwned = ownedProjects.filter((p) => p.id !== project.id);
         setProjects((prev) => prev.filter((p) => p.id !== project.id));
         setTasks((prev) => prev.filter((t) => t.projectId !== project.id));
@@ -1735,13 +1759,6 @@ export default function App() {
       const imagePaths = Array.isArray(removed.images)
         ? removed.images.map((img) => (typeof img === 'string' ? img : img?.path)).filter(Boolean)
         : [];
-      if (imagePaths.length > 0) {
-        deletePromise
-          .then(() => deleteTaskImages(imagePaths))
-          .catch(() => {
-            // Non-blocking storage cleanup.
-          });
-      }
 
       deletePromise
         .catch((err) => {
@@ -1766,6 +1783,14 @@ export default function App() {
       showToast({
         message: `Deleted "${removed.title}"`,
         undoLabel: 'Undo',
+        onExpire: () => {
+          if (imagePaths.length === 0) return;
+          deletePromise
+            .then(() => deleteTaskImages(imagePaths))
+            .catch(() => {
+              // Non-blocking storage cleanup.
+            });
+        },
         onUndo: () => {
           setTasks((prev) => {
             if (prev.some((task) => task.id === removed.id)) return prev;
@@ -1811,13 +1836,6 @@ export default function App() {
         ? t.images.map((img) => (typeof img === 'string' ? img : img?.path)).filter(Boolean)
         : [],
     );
-    if (clearedImagePaths.length > 0) {
-      clearPromise
-        .then(() => deleteTaskImages(clearedImagePaths))
-        .catch(() => {
-          // Non-blocking storage cleanup.
-        });
-    }
 
     clearPromise.catch((err) => {
       setTasks((prev) => {
@@ -1836,6 +1854,14 @@ export default function App() {
         clearedTasks.length === 1 ? 'task' : 'tasks'
       }`,
       undoLabel: 'Undo',
+      onExpire: () => {
+        if (clearedImagePaths.length === 0) return;
+        clearPromise
+          .then(() => deleteTaskImages(clearedImagePaths))
+          .catch(() => {
+            // Non-blocking storage cleanup.
+          });
+      },
       onUndo: () => {
         setTasks((prev) => {
           const existingIds = new Set(prev.map((task) => task.id));

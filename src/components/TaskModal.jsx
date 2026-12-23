@@ -229,6 +229,7 @@ export default function TaskModal({
   const pendingImagesRef = useRef([]);
   pendingImagesRef.current = pendingImages;
   const [removedImagePaths, setRemovedImagePaths] = useState([]);
+  const sessionUploadedPathsRef = useRef([]);
   const [imageBusy, setImageBusy] = useState(false);
   const [imageError, setImageError] = useState('');
   const [isDragOverImages, setIsDragOverImages] = useState(false);
@@ -262,6 +263,7 @@ export default function TaskModal({
       setInitialSnapshot(serializeFormSnapshot(nextForm));
       setActiveTab('overview');
       setRemovedImagePaths([]);
+      sessionUploadedPathsRef.current = [];
       setError('');
       setTagDraft('');
       setLinkTitle('');
@@ -443,6 +445,13 @@ export default function TaskModal({
     setLightboxItem(null);
     setCropState({ queue: [], total: 0 });
     setCropBusy(false);
+    if (sessionUploadedPathsRef.current.length > 0) {
+      const orphanedPaths = [...sessionUploadedPathsRef.current];
+      sessionUploadedPathsRef.current = [];
+      deleteTaskImages(orphanedPaths).catch(() => {
+        // Non-blocking storage cleanup for unsaved uploads.
+      });
+    }
     pendingImagesRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
     pendingImagesRef.current = [];
     setPendingImages([]);
@@ -682,6 +691,9 @@ export default function TaskModal({
     setImageError('');
     try {
       const meta = await uploadTaskImage(editingTaskId, croppedFile);
+      if (meta?.path) {
+        sessionUploadedPathsRef.current.push(meta.path);
+      }
       setForm((prev) => ({
         ...prev,
         images: [...prev.images, meta].slice(0, MAX_IMAGES),
@@ -858,6 +870,7 @@ export default function TaskModal({
         // Non-blocking storage cleanup.
       });
     }
+    sessionUploadedPathsRef.current = [];
 
     const assigneeEmail = nextAssignee;
     const assigneeName = assigneeEmail ? selectedAssigneeLabel : '';

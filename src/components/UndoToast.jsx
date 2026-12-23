@@ -6,6 +6,7 @@ const TOAST_DURATION_MS = 5000;
 function ToastItem({ toast, onUndo, onDismiss }) {
   const timerRef = useRef(null);
   const pausedRef = useRef(false);
+  const settledRef = useRef(false);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -14,13 +15,25 @@ function ToastItem({ toast, onUndo, onDismiss }) {
     }
   }, []);
 
+  const expireAndDismiss = useCallback(() => {
+    if (settledRef.current) return;
+    settledRef.current = true;
+    clearTimer();
+    try {
+      toast.onExpire?.();
+    } catch {
+      // Non-blocking cleanup callback.
+    }
+    onDismiss(toast.id);
+  }, [clearTimer, onDismiss, toast]);
+
   const startTimer = useCallback(() => {
     clearTimer();
-    if (pausedRef.current) return;
+    if (pausedRef.current || settledRef.current) return;
     timerRef.current = window.setTimeout(() => {
-      onDismiss(toast.id);
+      expireAndDismiss();
     }, toast.durationMs || TOAST_DURATION_MS);
-  }, [clearTimer, onDismiss, toast.id, toast.durationMs]);
+  }, [clearTimer, expireAndDismiss, toast.durationMs]);
 
   useEffect(() => {
     startTimer();
@@ -56,6 +69,8 @@ function ToastItem({ toast, onUndo, onDismiss }) {
             type="button"
             className="toast-undo-btn"
             onClick={() => {
+              if (settledRef.current) return;
+              settledRef.current = true;
               clearTimer();
               onUndo(toast);
             }}
@@ -68,10 +83,7 @@ function ToastItem({ toast, onUndo, onDismiss }) {
           type="button"
           className="toast-close-btn"
           aria-label="Dismiss notification"
-          onClick={() => {
-            clearTimer();
-            onDismiss(toast.id);
-          }}
+          onClick={expireAndDismiss}
         >
           <X size={15} aria-hidden="true" />
         </button>

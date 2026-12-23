@@ -1099,6 +1099,39 @@ Deno.serve(async (req: Request) => {
 
     const targetEmail = (targetUserRes?.user?.email || "").trim().toLowerCase();
 
+    // Clean up all Storage files belonging to this user (task attachments + avatar) before deleting
+    try {
+      const { data: userTasks } = await fetchAllRows<{ id: string; images: unknown }>((from, to) =>
+        adminClient
+          .from("tasks")
+          .select("id, images")
+          .eq("user_id", targetUserId)
+          .range(from, to),
+      );
+      const attachmentPaths: string[] = [];
+      for (const t of userTasks || []) {
+        if (Array.isArray(t.images)) {
+          for (const img of t.images) {
+            const p =
+              typeof img === "string"
+                ? img
+                : img && typeof img === "object" && typeof (img as Record<string, unknown>).path === "string"
+                  ? String((img as Record<string, unknown>).path)
+                  : "";
+            if (p.trim()) attachmentPaths.push(p.trim());
+          }
+        }
+      }
+      for (let i = 0; i < attachmentPaths.length; i += 100) {
+        await adminClient.storage
+          .from("task-attachments")
+          .remove(attachmentPaths.slice(i, i + 100));
+      }
+      await adminClient.storage.from("avatars").remove([`${targetUserId}/avatar.webp`]);
+    } catch (storageErr) {
+      console.error("Best-effort storage cleanup on user delete failed:", storageErr);
+    }
+
     const { error: deleteErr } = await adminClient.auth.admin.deleteUser(targetUserId);
     if (deleteErr) {
       return jsonResponse({ error: deleteErr.message }, 400);

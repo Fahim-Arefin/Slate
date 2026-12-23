@@ -655,6 +655,103 @@ Deno.serve(async (req: Request) => {
     console.error("Exception pruning old read notifications:", pruneEx);
   }
 
+  // Sweep orphaned files in `task-attachments` and `avatars` older than 1 hour (best-effort)
+  let orphanFilesCleaned = 0;
+  try {
+    const cutoffMs = now.getTime() - 60 * 60 * 1000;
+
+    // 1. Collect all referenced task image paths
+    const referencedTaskPaths = new Set<string>();
+    for (let from = 0; ; from += 1000) {
+      const { data: taskRows, error: tErr } = await supabase
+        .from("tasks")
+        .select("images")
+        .range(from, from + 999);
+      if (tErr) break;
+      const rows = taskRows || [];
+      for (const row of rows) {
+        if (Array.isArray(row.images)) {
+          for (const img of row.images) {
+            const p =
+              typeof img === "string"
+                ? img
+                : img && typeof img === "object" && typeof (img as Record<string, unknown>).path === "string"
+                  ? String((img as Record<string, unknown>).path)
+                  : "";
+            if (p.trim()) referencedTaskPaths.add(p.trim());
+          }
+        }
+      }
+      if (rows.length < 1000) break;
+    }
+
+    const orphanAttachments: string[] = [];
+    const { data: taskFolders } = await supabase.storage
+      .from("task-attachments")
+      .list("", { limit: 1000 });
+    for (const folder of taskFolders || []) {
+      if (!folder?.name) continue;
+      if (folder.id !== null) {
+        const createdMs = Date.parse(folder.created_at || "");
+        if (!referencedTaskPaths.has(folder.name) && Number.isFinite(createdMs) && createdMs < cutoffMs) {
+          orphanAttachments.push(folder.name);
+        }
+        continue;
+      }
+      const { data: files } = await supabase.storage
+        .from("task-attachments")
+        .list(folder.name, { limit: 1000 });
+      for (const file of files || []) {
+        if (!file?.name || file.id === null) continue;
+        const fullPath = `${folder.name}/${file.name}`;
+        const createdMs = Date.parse(file.created_at || "");
+        if (!referencedTaskPaths.has(fullPath) && Number.isFinite(createdMs) && createdMs < cutoffMs) {
+          orphanAttachments.push(fullPath);
+        }
+      }
+    }
+    for (let i = 0; i < orphanAttachments.length; i += 100) {
+      const batch = orphanAttachments.slice(i, i + 100);
+      const { error: rmErr } = await supabase.storage.from("task-attachments").remove(batch);
+      if (!rmErr) orphanFilesCleaned += batch.length;
+    }
+
+    // 2. Clean orphaned avatars whose user_profile has no avatar_url or no longer exists
+    const activeAvatarUsers = new Set<string>();
+    const { data: profileRows } = await supabase
+      .from("user_profiles")
+      .select("user_id, avatar_url");
+    for (const p of profileRows || []) {
+      if (p.user_id && p.avatar_url) activeAvatarUsers.add(p.user_id);
+    }
+
+    const orphanAvatars: string[] = [];
+    const { data: avatarFolders } = await supabase.storage
+      .from("avatars")
+      .list("", { limit: 1000 });
+    for (const folder of avatarFolders || []) {
+      if (!folder?.name || folder.id !== null) continue;
+      if (activeAvatarUsers.has(folder.name)) continue;
+      const { data: files } = await supabase.storage
+        .from("avatars")
+        .list(folder.name, { limit: 100 });
+      for (const file of files || []) {
+        if (!file?.name || file.id === null) continue;
+        const createdMs = Date.parse(file.created_at || "");
+        if (Number.isFinite(createdMs) && createdMs < cutoffMs) {
+          orphanAvatars.push(`${folder.name}/${file.name}`);
+        }
+      }
+    }
+    for (let i = 0; i < orphanAvatars.length; i += 100) {
+      const batch = orphanAvatars.slice(i, i + 100);
+      const { error: rmErr } = await supabase.storage.from("avatars").remove(batch);
+      if (!rmErr) orphanFilesCleaned += batch.length;
+    }
+  } catch (sweepEx) {
+    console.error("Exception sweeping orphaned storage files:", sweepEx);
+  }
+
   return jsonResponse(
     {
       ok: errors.length === 0,
@@ -663,6 +760,7 @@ Deno.serve(async (req: Request) => {
       tasksFlagged,
       skipped,
       quotaCapReached,
+      orphanFilesCleaned,
       errors,
     },
     errors.length === 0 ? 200 : 502,
