@@ -688,9 +688,10 @@ Deno.serve(async (req: Request) => {
       { data: emailLogsRows },
       { data: todayEmailRows, error: todayEmailErr },
       { data: profilesRows },
+      { data: defaultLimitRow },
     ] = await Promise.all([
-      fetchAllRows<{ user_id: string; role: string; updated_at: string }>((from, to) =>
-        adminClient.from("user_roles").select("user_id, role, updated_at").range(from, to),
+      fetchAllRows<{ user_id: string; role: string; project_limit: number | null; updated_at: string }>((from, to) =>
+        adminClient.from("user_roles").select("user_id, role, project_limit, updated_at").range(from, to),
       ),
       fetchAllRows<{
         id: string;
@@ -742,6 +743,11 @@ Deno.serve(async (req: Request) => {
       fetchAllRows<{ user_id: string; email: string | null; avatar_url: string | null }>((from, to) =>
         adminClient.from("user_profiles").select("user_id, email, avatar_url").range(from, to),
       ),
+      adminClient
+        .from("app_settings")
+        .select("value")
+        .eq("key", "default_project_limit")
+        .maybeSingle(),
     ]);
 
     if (rolesErr) {
@@ -757,9 +763,17 @@ Deno.serve(async (req: Request) => {
 
     const emailStats = await computeEmailStats(todayEmailRows || []);
 
+    const parsedGlobalLimit = Number(defaultLimitRow?.value);
+    const defaultProjectLimit =
+      Number.isInteger(parsedGlobalLimit) && parsedGlobalLimit >= 1 ? parsedGlobalLimit : 3;
+
     const roleMap = new Map<string, string>();
+    const projectLimitMap = new Map<string, number>();
     for (const r of rolesRows || []) {
       roleMap.set(r.user_id, r.role);
+      if (typeof r.project_limit === "number" && r.project_limit >= 1) {
+        projectLimitMap.set(r.user_id, r.project_limit);
+      }
     }
 
     const avatarByUserId = new Map<string, string>();
