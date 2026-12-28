@@ -14,6 +14,7 @@ import {
   MessageSquare,
   Pencil,
   Repeat,
+  StickyNote,
   Trash2,
 } from 'lucide-react';
 import { formatShortDate, getTaskDeadlineState } from '../utils/dates';
@@ -313,7 +314,7 @@ export default function TaskCard({
               title={`Collaborator note: ${task.collaboratorNote.trim().slice(0, 140)} — Jump to Collaborator Note`}
               aria-label="Has collaborator note. Jump to Collaborator Note in People & Plan tab"
             >
-              <MessageSquare size={13} aria-hidden="true" />
+              <StickyNote size={13} aria-hidden="true" />
             </button>
           )}
 

@@ -16,7 +16,7 @@ import TaskTemplatesModal from './components/TaskTemplatesModal';
 import UndoToast from './components/UndoToast';
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
-import { fetchMyRole } from './services/adminApi';
+import { fetchMyRole, logClientActivity } from './services/adminApi';
 import {
   addCollaborator,
   deleteCollaborator,
@@ -286,6 +286,7 @@ export default function App() {
   const [modalInitialTab, setModalInitialTab] = useState('overview');
   const [modalInitialOpenComments, setModalInitialOpenComments] = useState(false);
   const [modalInitialSection, setModalInitialSection] = useState(null);
+  const [modalOpenNonce, setModalOpenNonce] = useState(0);
   const [defaultStatus, setDefaultStatus] = useState('todo');
   const [toasts, setToasts] = useState([]);
   const [confirmDialog, setConfirmDialog] = useState(null);
@@ -305,6 +306,9 @@ export default function App() {
   const lastFocusRefreshRef = useRef(0);
   const projectIdsRef = useRef(new Set());
   const taskIdsRef = useRef([]);
+  const realtimeChannelSeqRef = useRef(0);
+  const seenNotificationIdsRef = useRef(new Set());
+  const recentToastsRef = useRef(new Map());
 
   const markLocalMutation = useCallback((ids, ttlMs = 4000) => {
     const expiresAt = Date.now() + ttlMs;
@@ -343,7 +347,7 @@ export default function App() {
   const userId = session?.user?.id ?? null;
   const userEmail = (session?.user?.email || '').trim().toLowerCase();
   const userAvatarUrl = userEmail ? profilesByEmail[userEmail] || '' : '';
-  const isAdmin = userRole === 'super_admin' || userRole === 'admin';
+  const isAdmin = userRole === 'super_admin' || userRole === 'admin' || userRole === 'viewer';
   const syncing = tasksLoading || pendingSyncs > 0;
 
   const navigateTo = useCallback((path) => {
@@ -381,8 +385,43 @@ export default function App() {
   }, [activeProjectId]);
 
   const showToast = useCallback((nextToast) => {
-    const item = { id: Date.now() + Math.random(), ...nextToast };
+    if (!nextToast) return;
+    const nowMs = Date.now();
+    for (const [key, expiresAt] of recentToastsRef.current.entries()) {
+      if (expiresAt <= nowMs) {
+        recentToastsRef.current.delete(key);
+      }
+    }
+
+    const dedupeKey =
+      nextToast.dedupeKey ||
+      (!nextToast.onUndo && nextToast.message
+        ? `${nextToast.variant || 'default'}|${nextToast.message}|${nextToast.detail || ''}`
+        : null);
+
+    if (dedupeKey) {
+      const seenUntil = recentToastsRef.current.get(dedupeKey);
+      if (seenUntil && seenUntil > nowMs) {
+        return;
+      }
+      recentToastsRef.current.set(dedupeKey, nowMs + 2000);
+    }
+
+    const item = { id: nowMs + Math.random(), ...nextToast };
     setToasts((prev) => {
+      if (
+        dedupeKey &&
+        prev.some((existing) => {
+          const existingKey =
+            existing.dedupeKey ||
+            (!existing.onUndo && existing.message
+              ? `${existing.variant || 'default'}|${existing.message}|${existing.detail || ''}`
+              : null);
+          return existingKey === dedupeKey;
+        })
+      ) {
+        return prev;
+      }
       if (prev.length >= 4) {
         const evicted = prev.slice(0, prev.length - 3);
         evicted.forEach((old) => {
@@ -573,6 +612,8 @@ export default function App() {
       setSubtasksByTaskId({});
       setCommentCountByTaskId({});
       setNotifications([]);
+      seenNotificationIdsRef.current.clear();
+      recentToastsRef.current.clear();
       setTemplates([]);
       setProfilesByEmail({});
       setUserRole('user');
@@ -683,7 +724,12 @@ export default function App() {
 
     fetchNotifications(40)
       .then((list) => {
-        if (!cancelled) setNotifications(list);
+        if (!cancelled) {
+          for (const n of list || []) {
+            if (n?.id) seenNotificationIdsRef.current.add(n.id);
+          }
+          setNotifications(list);
+        }
       })
       .catch(() => {});
 
@@ -718,12 +764,14 @@ export default function App() {
 
     let cancelled = false;
 
+    const channelTopic = `slate-workspace-${userId}-${++realtimeChannelSeqRef.current}`;
     const channel = supabase
-      .channel(`slate-workspace-${userId}`)
+      .channel(channelTopic)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'tasks' },
         (payload) => {
+          if (cancelled) return;
           if (payload.eventType === 'DELETE') {
             const deletedId = payload.old?.id;
             if (deletedId) {
@@ -769,6 +817,7 @@ export default function App() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'projects' },
         (payload) => {
+          if (cancelled) return;
           if (payload.eventType === 'DELETE') {
             const deletedId = payload.old?.id;
             if (deletedId) {
@@ -791,6 +840,7 @@ export default function App() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'task_subtasks' },
         (payload) => {
+          if (cancelled) return;
           if (payload.eventType === 'DELETE') {
             const deletedId = payload.old?.id;
             if (!deletedId) return;
@@ -830,6 +880,7 @@ export default function App() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'task_comments' },
         () => {
+          if (cancelled) return;
           const ids = taskIdsRef.current;
           if (!ids || ids.length === 0) return;
           fetchCommentCountsForTasks(ids)
@@ -848,25 +899,31 @@ export default function App() {
           filter: `user_id=eq.${userId}`,
         },
         (payload) => {
+          if (cancelled) return;
           if (payload.eventType === 'DELETE') {
             const deletedId = payload.old?.id;
             if (deletedId) {
+              seenNotificationIdsRef.current.delete(deletedId);
               setNotifications((prev) => prev.filter((n) => n.id !== deletedId));
             }
             return;
           }
           const row = payload.new;
           if (!row?.id) return;
+          const alreadySeen = seenNotificationIdsRef.current.has(row.id);
+          if (payload.eventType === 'INSERT' && !alreadySeen) {
+            seenNotificationIdsRef.current.add(row.id);
+          }
           setNotifications((prev) => {
             const exists = prev.some((n) => n.id === row.id);
             if (exists) {
               return prev.map((n) => (n.id === row.id ? row : n));
             }
-            if (payload.eventType === 'INSERT' && row.message) {
-              showToast({ message: row.message });
-            }
             return [row, ...prev].slice(0, 40);
           });
+          if (payload.eventType === 'INSERT' && !alreadySeen && row.message) {
+            showToast({ message: row.message, dedupeKey: `notif:${row.id}` });
+          }
         },
       )
       .subscribe();
@@ -1169,6 +1226,7 @@ export default function App() {
       }
       return { error };
     }
+    logClientActivity('auth_signed_in', 'auth', null, { method: 'password' });
     return { ok: true };
   }, []);
 
@@ -1193,6 +1251,7 @@ export default function App() {
         message: 'Account created! Check your email to confirm, then sign in.',
       };
     }
+    logClientActivity('auth_signed_up', 'auth', null, {});
     return { ok: true };
   }, []);
 
@@ -1220,17 +1279,21 @@ export default function App() {
     if (!supabase) return { error: new Error('Supabase is not configured.') };
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (error) return { error };
+    logClientActivity('auth_password_changed', 'auth', null, {});
     return { ok: true };
   }, []);
 
   const handleSignOut = useCallback(async () => {
     if (!supabase) return;
+    await logClientActivity('auth_signed_out', 'auth', null, {});
     await supabase.auth.signOut();
     setTasks([]);
     setProjects([]);
     setCollaborators([]);
     setSubtasksByTaskId({});
     setNotifications([]);
+    seenNotificationIdsRef.current.clear();
+    recentToastsRef.current.clear();
     setTemplates([]);
     setWorkspaceMode('project');
     setIsModalOpen(false);
@@ -1416,6 +1479,7 @@ export default function App() {
     setModalInitialTab('overview');
     setModalInitialOpenComments(false);
     setModalInitialSection(null);
+    setModalOpenNonce((n) => n + 1);
     setIsModalOpen(true);
   }, []);
 
@@ -1426,6 +1490,7 @@ export default function App() {
     setModalInitialTab(options?.tab || 'overview');
     setModalInitialOpenComments(Boolean(options?.openComments));
     setModalInitialSection(options?.section || null);
+    setModalOpenNonce((n) => n + 1);
     setIsModalOpen(true);
   }, []);
 
@@ -2349,7 +2414,10 @@ export default function App() {
   }, []);
 
   const handleOpenNotificationTask = useCallback(
-    (taskId) => {
+    (notificationOrTaskId) => {
+      const isObj =
+        Boolean(notificationOrTaskId) && typeof notificationOrTaskId === 'object';
+      const taskId = isObj ? notificationOrTaskId.task_id : notificationOrTaskId;
       const match = tasks.find((t) => t.id === taskId);
       if (!match) {
         showToast({ message: 'That task is no longer available.', variant: 'error' });
@@ -2359,7 +2427,34 @@ export default function App() {
         setWorkspaceMode('project');
         setActiveProjectId(match.projectId);
       }
-      handleOpenEditTask(match);
+
+      const type = isObj ? notificationOrTaskId.type : '';
+      const targetTab = isObj ? notificationOrTaskId.target_tab : '';
+      const targetSection = isObj ? notificationOrTaskId.target_section : '';
+      const validTabs = new Set(['overview', 'plan', 'bullets', 'checklist', 'media']);
+
+      let options;
+      if (type === 'comment_added' || targetTab === 'comments') {
+        options = { tab: 'overview', openComments: true, section: null };
+      } else if (validTabs.has(targetTab)) {
+        options = {
+          tab: targetTab,
+          section: targetSection || null,
+          openComments: false,
+        };
+      } else if (type === 'task_blocked' || type === 'task_unblocked') {
+        options = { tab: 'plan', section: 'blocked', openComments: false };
+      } else if (type === 'subtask_updated') {
+        options = { tab: 'checklist', section: 'checklist', openComments: false };
+      } else if (type === 'task_completed') {
+        options = { tab: 'overview', section: 'status', openComments: false };
+      } else if (type === 'task_assigned') {
+        options = { tab: 'overview', section: 'title', openComments: false };
+      } else {
+        options = { tab: 'overview', section: null, openComments: false };
+      }
+
+      handleOpenEditTask(match, options);
     },
     [tasks, handleOpenEditTask, showToast],
   );
@@ -2589,6 +2684,8 @@ export default function App() {
         >
           <AdminDashboard
             theme={theme}
+            session={session}
+            initialRole={userRole}
             onToggleTheme={handleToggleTheme}
             onBackToBoard={() => navigateTo('/')}
             onSignOut={handleSignOut}
@@ -2776,6 +2873,7 @@ export default function App() {
         initialTab={modalInitialTab}
         initialOpenComments={modalInitialOpenComments}
         initialSection={modalInitialSection}
+        openNonce={modalOpenNonce}
         defaultStatus={defaultStatus}
         defaultProjectId={!isViewingCollabProject ? effectiveProjectId : defaultOwnedProjectId}
         ownedProjects={ownedProjects}

@@ -17,6 +17,15 @@ import {
   getCacheEntryStatus,
   sliceOverviewPayload,
   resolveCurrentUser,
+  canAccessAdminConsole,
+  isReadOnlyViewer,
+  canManageTargetRole,
+  describeActivity,
+  extractActivityDiffs,
+  serializeCsv,
+  parseAdminUrlState,
+  buildAdminUrlSearch,
+  formatRoleLabel,
 } from '../src/utils/adminTelemetry.js';
 
 // ---------- R5: 1 GB = 1,024 MB Free-Tier Storage Constants & Math ----------
@@ -143,4 +152,97 @@ test('resolveCurrentUser resolves from whichever slice loaded first', () => {
     user,
   );
   assert.equal(resolveCurrentUser({ usersSummary: { data: null } }), null);
+});
+
+// ---------- Admin Console v2: Viewer Role, Audit Diffs, CSV, URL Sync ----------
+
+test('Role access and management matrix covers super_admin, admin, viewer, and user', () => {
+  assert.equal(canAccessAdminConsole('super_admin'), true);
+  assert.equal(canAccessAdminConsole('admin'), true);
+  assert.equal(canAccessAdminConsole('viewer'), true);
+  assert.equal(canAccessAdminConsole('user'), false);
+
+  assert.equal(isReadOnlyViewer('viewer'), true);
+  assert.equal(isReadOnlyViewer('admin'), false);
+  assert.equal(isReadOnlyViewer('super_admin'), false);
+  assert.equal(isReadOnlyViewer('user'), false);
+
+  assert.equal(canManageTargetRole('super_admin', 'admin'), true);
+  assert.equal(canManageTargetRole('super_admin', 'viewer'), true);
+  assert.equal(canManageTargetRole('admin', 'user'), true);
+  assert.equal(canManageTargetRole('admin', 'viewer'), true);
+  assert.equal(canManageTargetRole('admin', 'admin'), false);
+  assert.equal(canManageTargetRole('admin', 'super_admin'), false);
+  assert.equal(canManageTargetRole('viewer', 'user'), false);
+  assert.equal(canManageTargetRole('user', 'user'), false);
+
+  assert.equal(formatRoleLabel('super_admin'), 'Super Admin');
+  assert.equal(formatRoleLabel('viewer'), 'Viewer');
+});
+
+test('describeActivity and extractActivityDiffs format Tier 1 and Tier 2 audit rows', () => {
+  const taskUpdate = {
+    action: 'task_updated',
+    entity_type: 'tasks',
+    details: {
+      title: 'Launch v2',
+      changed_fields: ['priority', 'end_date'],
+      changes: {
+        priority: { from: 'low', to: 'high' },
+        end_date: { from: null, to: '2026-12-31' },
+      },
+    },
+  };
+  assert.equal(describeActivity(taskUpdate), 'Edited "Launch v2" (Priority, Due Date)');
+  assert.deepEqual(extractActivityDiffs(taskUpdate), [
+    { field: 'priority', label: 'Priority', from: 'low', to: 'high' },
+    { field: 'end_date', label: 'Due Date', from: '—', to: '2026-12-31' },
+  ]);
+
+  assert.equal(
+    describeActivity({ action: 'task_unblocked', entity_type: 'tasks', details: { title: 'Fix API' } }),
+    'Unblocked "Fix API"',
+  );
+  assert.equal(
+    describeActivity({ action: 'auth_signed_in', entity_type: 'auth', details: { method: 'password' } }),
+    'Signed in (password)',
+  );
+  assert.equal(
+    describeActivity({ action: 'comment_added', entity_type: 'task_comments', details: { task_title: 'UI', body_preview: 'Looks good' } }),
+    'Commented on "UI": "Looks good"',
+  );
+});
+
+test('serializeCsv properly escapes commas, quotes, newlines, and null values', () => {
+  const cols = [
+    { label: 'Name', key: 'name' },
+    { label: 'Notes', key: 'notes' },
+    { label: 'Count', value: (r) => r.count },
+  ];
+  const rows = [
+    { name: 'Alpha, Beta', notes: 'He said "hi"\nnext', count: 3 },
+    { name: 'Clean', notes: null, count: undefined },
+  ];
+  const csv = serializeCsv(cols, rows);
+  assert.equal(
+    csv,
+    'Name,Notes,Count\r\n"Alpha, Beta","He said ""hi""\nnext",3\r\nClean,,',
+  );
+});
+
+test('parseAdminUrlState and buildAdminUrlSearch round-trip supported params cleanly', () => {
+  assert.deepEqual(parseAdminUrlState('?tab=activities&user=Alice@Test.com&q=bug'), {
+    tab: 'activities',
+    user: 'alice@test.com',
+    project: '',
+    status: '',
+    role: '',
+    q: 'bug',
+  });
+  assert.equal(parseAdminUrlState('?tab=unknown').tab, 'dashboard');
+  assert.equal(buildAdminUrlSearch({ tab: 'dashboard' }), '');
+  assert.equal(
+    buildAdminUrlSearch({ tab: 'projects', status: 'overdue', q: 'slate' }),
+    '?tab=projects&status=overdue&q=slate',
+  );
 });

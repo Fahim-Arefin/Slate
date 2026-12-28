@@ -219,7 +219,7 @@ export async function fetchNotifications(limit = 40) {
   const safeLimit = Math.max(1, Math.min(100, Number(limit) || 40));
   const { data, error } = await client
     .from('notifications')
-    .select('id, user_id, type, task_id, actor_email, message, read_at, created_at')
+    .select('id, user_id, type, task_id, actor_email, message, target_tab, target_section, read_at, created_at')
     .order('created_at', { ascending: false })
     .limit(safeLimit);
 
@@ -234,7 +234,7 @@ export async function markNotificationRead(id) {
     .from('notifications')
     .update({ read_at: now })
     .eq('id', id)
-    .select('id, user_id, type, task_id, actor_email, message, read_at, created_at')
+    .select('id, user_id, type, task_id, actor_email, message, target_tab, target_section, read_at, created_at')
     .single();
 
   if (error) throw error;

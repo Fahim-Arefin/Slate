@@ -4,7 +4,10 @@ import {
   Bell,
   CheckCheck,
   CheckCircle2,
+  CheckSquare,
   MessageSquare,
+  Pencil,
+  Unlock,
   UserPlus,
 } from 'lucide-react';
 
@@ -32,6 +35,9 @@ const TYPE_META = {
   task_completed: { icon: CheckCircle2, tone: 'completed' },
   comment_added: { icon: MessageSquare, tone: 'comment' },
   task_blocked: { icon: Ban, tone: 'blocked' },
+  task_unblocked: { icon: Unlock, tone: 'unblocked' },
+  task_updated: { icon: Pencil, tone: 'updated' },
+  subtask_updated: { icon: CheckSquare, tone: 'checklist' },
 };
 
 export default function NotificationsPopover({
@@ -72,7 +78,7 @@ export default function NotificationsPopover({
       onMarkRead?.(notification.id);
     }
     if (notification.task_id) {
-      onOpenTask?.(notification.task_id);
+      onOpenTask?.(notification);
     }
     setOpen(false);
   };

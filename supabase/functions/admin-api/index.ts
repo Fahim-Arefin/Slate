@@ -28,7 +28,24 @@ function getCorsHeaders(req: Request): Record<string, string> {
   };
 }
 
-const VALID_ROLES = new Set(["super_admin", "admin", "user"]);
+const VALID_ROLES = new Set(["super_admin", "admin", "viewer", "user"]);
+const READ_ONLY_ACTIONS = new Set([
+  "users_summary",
+  "projects",
+  "activities",
+  "activities_query",
+  "emails",
+  "emails_query",
+  "storage",
+  "storage_details",
+  "overview",
+]);
+
+function canManageTargetRole(callerRole: string, targetRole: string): boolean {
+  if (callerRole === "super_admin") return true;
+  if (callerRole === "admin") return targetRole === "user" || targetRole === "viewer";
+  return false;
+}
 
 type AuthUserRecord = {
   id: string;
@@ -208,8 +225,8 @@ Deno.serve(async (req: Request) => {
   const callerRole = callerRoleRow?.role || "user";
   const callerEmail = (caller.email || "").trim().toLowerCase();
 
-  if (callerRole !== "super_admin" && callerRole !== "admin") {
-    return jsonResponse({ error: "Forbidden: Admin access required" }, 403);
+  if (callerRole !== "super_admin" && callerRole !== "admin" && callerRole !== "viewer") {
+    return jsonResponse({ error: "Forbidden: Admin console access required" }, 403);
   }
 
   let body: Record<string, unknown>;
@@ -221,12 +238,21 @@ Deno.serve(async (req: Request) => {
 
   const action = typeof body.action === "string" ? body.action.trim() : "";
 
+  if (callerRole === "viewer" && !READ_ONLY_ACTIONS.has(action)) {
+    return jsonResponse(
+      { error: "Forbidden: Read-only viewer accounts cannot modify data." },
+      403,
+    );
+  }
+
   async function logAdminAction(
     logAction: string,
     entityType: string,
     entityId: string | null,
     details: Record<string, unknown>,
   ) {
+    const rawTargetEmail =
+      typeof details.target_email === "string" ? details.target_email.trim().toLowerCase() : "";
     await adminClient.from("activity_logs").insert({
       actor_id: caller!.id,
       actor_email: callerEmail,
@@ -234,6 +260,8 @@ Deno.serve(async (req: Request) => {
       action: logAction,
       entity_type: entityType,
       entity_id: entityId,
+      target_email: rawTargetEmail || null,
+      category: "admin",
       details,
     });
   }
@@ -349,6 +377,7 @@ Deno.serve(async (req: Request) => {
 
     let superAdminCount = 0;
     let adminCount = 0;
+    let viewerCount = 0;
     let confirmedUsersCount = 0;
     let bannedUsersCount = 0;
 
@@ -361,6 +390,7 @@ Deno.serve(async (req: Request) => {
           typeof u.user_metadata?.ban_reason === "string" ? u.user_metadata.ban_reason.trim() : "";
         if (role === "super_admin") superAdminCount += 1;
         else if (role === "admin") adminCount += 1;
+        else if (role === "viewer") viewerCount += 1;
         if (u.email_confirmed_at) confirmedUsersCount += 1;
         if (isBanned) bannedUsersCount += 1;
 
@@ -390,9 +420,12 @@ Deno.serve(async (req: Request) => {
       summary: {
         totalUsers: users.length,
         confirmedUsers: confirmedUsersCount,
+        unverifiedUsers: users.length - confirmedUsersCount,
         bannedUsers: bannedUsersCount,
         superAdmins: superAdminCount,
         admins: adminCount,
+        viewers: viewerCount,
+        regularUsers: users.length - superAdminCount - adminCount - viewerCount,
         totalProjects: (projectsRows || []).length,
         defaultProjectLimit,
         totalTasks: (tasksRows || []).length,
@@ -931,7 +964,7 @@ Deno.serve(async (req: Request) => {
     if (!VALID_ROLES.has(role)) {
       return jsonResponse({ error: "Invalid role." }, 400);
     }
-    if (role !== "user" && callerRole !== "super_admin") {
+    if (!canManageTargetRole(callerRole, role)) {
       return jsonResponse(
         { error: "Only a Super Admin can create Admin or Super Admin accounts." },
         403,
@@ -1022,7 +1055,7 @@ Deno.serve(async (req: Request) => {
     }
     const prevRole = currentTargetRoleRow?.role || "user";
 
-    if ((prevRole !== "user" || nextRole !== "user") && callerRole !== "super_admin") {
+    if (!canManageTargetRole(callerRole, prevRole) || !canManageTargetRole(callerRole, nextRole)) {
       return jsonResponse(
         { error: "Only a Super Admin can assign or modify Admin or Super Admin roles." },
         403,
@@ -1082,7 +1115,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const targetRole = targetRoleRow?.role || "user";
-    if (targetRole !== "user" && callerRole !== "super_admin") {
+    if (!canManageTargetRole(callerRole, targetRole)) {
       return jsonResponse(
         { error: "Only a Super Admin can reset an Admin or Super Admin's password." },
         403,
@@ -1127,7 +1160,7 @@ Deno.serve(async (req: Request) => {
     }
     const targetRole = targetRoleRow?.role || "user";
 
-    if (targetRole !== "user" && callerRole !== "super_admin") {
+    if (!canManageTargetRole(callerRole, targetRole)) {
       return jsonResponse({ error: "Only a Super Admin can delete admins." }, 403);
     }
 
@@ -1207,7 +1240,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Failed to verify target user role" }, 500);
     }
     const targetRole = targetRoleRow?.role || "user";
-    if (targetRole !== "user" && callerRole !== "super_admin") {
+    if (!canManageTargetRole(callerRole, targetRole)) {
       return jsonResponse({ error: "Only a Super Admin can ban an Admin or Super Admin." }, 403);
     }
 
@@ -1314,7 +1347,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Failed to verify target user role" }, 500);
     }
     const targetRole = targetRoleRow?.role || "user";
-    if (targetRole !== "user" && callerRole !== "super_admin") {
+    if (!canManageTargetRole(callerRole, targetRole)) {
       return jsonResponse({ error: "Only a Super Admin can unban an Admin or Super Admin." }, 403);
     }
 
@@ -1389,6 +1422,11 @@ Deno.serve(async (req: Request) => {
         .eq("user_id", targetUserId)
         .maybeSingle();
 
+      const targetRole = existingRoleRow?.role || "user";
+      if (!canManageTargetRole(callerRole, targetRole)) {
+        return jsonResponse({ error: "Only a Super Admin can change an Admin or Super Admin's project limit." }, 403);
+      }
+
       const { error: upsertErr } = await adminClient.from("user_roles").upsert(
         {
           user_id: targetUserId,
@@ -1411,6 +1449,199 @@ Deno.serve(async (req: Request) => {
     }
 
     return jsonResponse({ error: "Invalid scope. Expected 'global' or 'user'." }, 400);
+  }
+
+  // 9. DELETE STORAGE FILES (orphan cleanup / admin file browser)
+  if (action === "delete_storage_files") {
+    const bucketId = typeof body.bucketId === "string" ? body.bucketId.trim() : "";
+    const rawPaths = Array.isArray(body.paths) ? body.paths : [];
+    const paths = rawPaths
+      .map((p) => (typeof p === "string" ? p.trim() : ""))
+      .filter((p) => p.length > 0 && !p.includes(".."));
+
+    if (bucketId !== "task-attachments" && bucketId !== "avatars") {
+      return jsonResponse({ error: "Invalid storage bucket." }, 400);
+    }
+    if (paths.length === 0 || paths.length > 200) {
+      return jsonResponse({ error: "Provide between 1 and 200 file paths to delete." }, 400);
+    }
+
+    const { data: removed, error: removeErr } = await adminClient.storage
+      .from(bucketId)
+      .remove(paths);
+    if (removeErr) {
+      return jsonResponse({ error: removeErr.message || "Failed to delete storage files." }, 500);
+    }
+
+    await logAdminAction("admin_storage_cleaned", "storage", bucketId, {
+      bucket_id: bucketId,
+      deleted_count: Array.isArray(removed) ? removed.length : paths.length,
+      sample_paths: paths.slice(0, 10),
+    });
+
+    return jsonResponse({ ok: true, deletedCount: Array.isArray(removed) ? removed.length : paths.length });
+  }
+
+  // 10. PRUNE OLD ACTIVITY LOGS
+  if (action === "prune_activities") {
+    const olderThanDays = Number(body.olderThanDays);
+    if (!Number.isInteger(olderThanDays) || olderThanDays < 7 || olderThanDays > 3650) {
+      return jsonResponse({ error: "Retention window must be between 7 and 3650 days." }, 400);
+    }
+    const cutoff = new Date(Date.now() - olderThanDays * 86_400_000).toISOString();
+    const { data: deletedRows, error: delErr } = await adminClient
+      .from("activity_logs")
+      .delete()
+      .lt("created_at", cutoff)
+      .select("id");
+    if (delErr) {
+      return jsonResponse({ error: delErr.message || "Failed to prune activity logs." }, 500);
+    }
+    const deletedCount = deletedRows?.length || 0;
+    await logAdminAction("admin_activities_pruned", "activity_logs", null, {
+      deleted_count: deletedCount,
+      older_than_days: olderThanDays,
+    });
+    return jsonResponse({ ok: true, deletedCount });
+  }
+
+  // 11. SEND DIAGNOSTIC TEST EMAIL (Brevo health check)
+  if (action === "send_test_email") {
+    const recipientEmail = (
+      typeof body.recipientEmail === "string" && body.recipientEmail.trim()
+        ? body.recipientEmail.trim()
+        : callerEmail
+    ).toLowerCase();
+
+    if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      return jsonResponse({ error: "Please enter a valid recipient email." }, 400);
+    }
+
+    const brevoApiKey = Deno.env.get("BREVO_API_KEY")?.trim();
+    const brevoSenderEmail = Deno.env.get("BREVO_SENDER_EMAIL")?.trim();
+    const brevoSenderName = Deno.env.get("BREVO_SENDER_NAME")?.trim() || "Slate";
+    if (!brevoApiKey || !brevoSenderEmail) {
+      return jsonResponse({ error: "Brevo email credentials are not configured." }, 500);
+    }
+
+    const subject = "Slate Admin: Brevo Test Email";
+    const sentAt = new Date().toISOString();
+    const htmlContent = `
+      <div style="margin:0;padding:24px;background:#0b0d11;font-family:Inter,system-ui,sans-serif;color:#f1f5f9;">
+        <div style="max-width:520px;margin:0 auto;background:#101319;border:1px solid #242a36;border-radius:14px;padding:24px;">
+          <div style="font-size:18px;font-weight:700;color:#60a5fa;margin-bottom:6px;">Brevo Delivery Check Passed</div>
+          <p style="margin:0 0 10px;font-size:14px;color:#cbd5e1;line-height:1.5;">
+            This diagnostic email was triggered from Slate Admin Console by <strong>${escapeHtml(callerEmail)}</strong> at <code>${escapeHtml(sentAt)}</code>.
+          </p>
+          <p style="margin:0;font-size:12px;color:#94a3b8;">If you received this message, Brevo SMTP delivery is working normally.</p>
+        </div>
+      </div>
+    `;
+    const textContent = `Slate Brevo delivery check passed.\nTriggered by: ${callerEmail}\nTimestamp: ${sentAt}`;
+
+    const sendRes = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "api-key": brevoApiKey },
+      body: JSON.stringify({
+        sender: { name: brevoSenderName, email: brevoSenderEmail },
+        to: [{ email: recipientEmail }],
+        subject,
+        htmlContent,
+        textContent,
+      }),
+    });
+
+    const errDetail = sendRes.ok ? null : `Brevo HTTP ${sendRes.status}`;
+    await adminClient.from("email_logs").insert({
+      provider: "brevo",
+      kind: "test_email",
+      actor_id: caller.id,
+      recipient_email: recipientEmail,
+      subject,
+      status: sendRes.ok ? "sent" : "failed",
+      error_message: errDetail,
+    });
+    await logAdminAction("admin_test_email_sent", "email", null, {
+      target_email: recipientEmail,
+      status: sendRes.ok ? "sent" : "failed",
+    });
+
+    if (!sendRes.ok) {
+      return jsonResponse({ error: errDetail || "Test email failed to send." }, 502);
+    }
+    return jsonResponse({ ok: true, recipientEmail });
+  }
+
+  // 12. RETRY FAILED EMAIL
+  if (action === "retry_email") {
+    const emailLogId = typeof body.emailLogId === "string" ? body.emailLogId.trim() : "";
+    if (!emailLogId) {
+      return jsonResponse({ error: "emailLogId is required." }, 400);
+    }
+
+    const { data: orig, error: origErr } = await adminClient
+      .from("email_logs")
+      .select("id, kind, recipient_email, subject, status")
+      .eq("id", emailLogId)
+      .maybeSingle();
+    if (origErr || !orig) {
+      return jsonResponse({ error: "Email log entry not found." }, 404);
+    }
+
+    const brevoApiKey = Deno.env.get("BREVO_API_KEY")?.trim();
+    const brevoSenderEmail = Deno.env.get("BREVO_SENDER_EMAIL")?.trim();
+    const brevoSenderName = Deno.env.get("BREVO_SENDER_NAME")?.trim() || "Slate";
+    if (!brevoApiKey || !brevoSenderEmail) {
+      return jsonResponse({ error: "Brevo email credentials are not configured." }, 500);
+    }
+
+    const subject = orig.subject || "Slate Notification";
+    const recipientEmail = (orig.recipient_email || "").trim().toLowerCase();
+    const htmlContent = `
+      <div style="margin:0;padding:24px;background:#0b0d11;font-family:Inter,system-ui,sans-serif;color:#f1f5f9;">
+        <div style="max-width:520px;margin:0 auto;background:#101319;border:1px solid #242a36;border-radius:14px;padding:24px;">
+          <div style="font-size:17px;font-weight:700;color:#f1f5f9;margin-bottom:8px;">${escapeHtml(subject)}</div>
+          <p style="margin:0 0 12px;font-size:14px;color:#cbd5e1;line-height:1.5;">
+            A previous Slate notification email could not be delivered and was retried by an administrator. Please open Slate to view the latest updates.
+          </p>
+          <a href="${escapeHtml(APP_URL)}" style="display:inline-block;padding:10px 16px;background:#3b82f6;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;font-size:13px;">Open Slate</a>
+        </div>
+      </div>
+    `;
+    const textContent = `${subject}\n\nA previous Slate notification email failed and was retried by an administrator. Open Slate: ${APP_URL}`;
+
+    const sendRes = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "api-key": brevoApiKey },
+      body: JSON.stringify({
+        sender: { name: brevoSenderName, email: brevoSenderEmail },
+        to: [{ email: recipientEmail }],
+        subject,
+        htmlContent,
+        textContent,
+      }),
+    });
+
+    const errDetail = sendRes.ok ? null : `Brevo HTTP ${sendRes.status}`;
+    await adminClient.from("email_logs").insert({
+      provider: "brevo",
+      kind: orig.kind || "retry",
+      actor_id: caller.id,
+      recipient_email: recipientEmail,
+      subject,
+      status: sendRes.ok ? "sent" : "failed",
+      error_message: errDetail,
+    });
+    await logAdminAction("admin_email_retried", "email", emailLogId, {
+      target_email: recipientEmail,
+      original_kind: orig.kind,
+      status: sendRes.ok ? "sent" : "failed",
+    });
+
+    if (!sendRes.ok) {
+      return jsonResponse({ error: errDetail || "Retry failed." }, 502);
+    }
+    return jsonResponse({ ok: true, recipientEmail });
   }
 
   return jsonResponse({ error: `Unknown action: ${action}` }, 400);

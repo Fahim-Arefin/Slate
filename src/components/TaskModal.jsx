@@ -19,6 +19,7 @@ import {
   Repeat,
   RotateCcw,
   Send,
+  StickyNote,
   Tag,
   Trash2,
   Upload,
@@ -57,6 +58,36 @@ const MAX_LINKS = 5;
 const MAX_IMAGES = 3;
 const MAX_BULLET_POINTS = 30;
 const VALID_MODAL_TABS = new Set(['overview', 'plan', 'bullets', 'checklist', 'media']);
+const TEXTAREA_HEIGHTS_STORAGE_KEY = 'slate_textarea_heights_v1';
+const MIN_TEXTAREA_HEIGHT = 78;
+const MAX_TEXTAREA_HEIGHT = 520;
+
+function readSavedTextareaHeight(key) {
+  if (!key) return null;
+  try {
+    const raw = localStorage.getItem(TEXTAREA_HEIGHTS_STORAGE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw);
+    const val = Number(map?.[key]);
+    if (!Number.isFinite(val) || val < MIN_TEXTAREA_HEIGHT) return null;
+    return Math.min(MAX_TEXTAREA_HEIGHT, Math.round(val));
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedTextareaHeight(key, height) {
+  if (!key || !Number.isFinite(height)) return;
+  const clamped = Math.min(MAX_TEXTAREA_HEIGHT, Math.max(MIN_TEXTAREA_HEIGHT, Math.round(height)));
+  try {
+    const raw = localStorage.getItem(TEXTAREA_HEIGHTS_STORAGE_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    const next = map && typeof map === 'object' ? { ...map, [key]: clamped } : { [key]: clamped };
+    localStorage.setItem(TEXTAREA_HEIGHTS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore blocked or full storage.
+  }
+}
 
 function createBulletId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -255,6 +286,7 @@ export default function TaskModal({
   initialTab = 'overview',
   initialOpenComments = false,
   initialSection = null,
+  openNonce = 0,
   defaultStatus,
   defaultProjectId = '',
   ownedProjects = [],
@@ -366,6 +398,13 @@ export default function TaskModal({
   const [commentsLoading, setCommentsLoading] = useState(false);
   const [commentDraft, setCommentDraft] = useState('');
   const [commentBusy, setCommentBusy] = useState(false);
+  const commentsChannelSeqRef = useRef(0);
+  const commentsBodyRef = useRef(null);
+  const commentsListRef = useRef(null);
+  const commentsEndRef = useRef(null);
+  const commentsInitialScrolledRef = useRef(false);
+  const collabNoteTextareaRef = useRef(null);
+  const notesTextareaRef = useRef(null);
 
   const editingTaskId = editingTask?.id || null;
   const draftKey = getDraftStorageKey(editingTaskId, defaultProjectId);
@@ -536,9 +575,9 @@ export default function TaskModal({
       dialog.close();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, editingTaskId, defaultStatus, defaultProjectId, templateDraft, draftKey, initialTab, initialOpenComments]);
+  }, [isOpen, editingTaskId, defaultStatus, defaultProjectId, templateDraft, draftKey, initialTab, initialOpenComments, openNonce]);
 
-  // Jump to, scroll, focus, and pulse-highlight a target section when opened from a card chip
+  // Jump to, scroll, focus, and pulse-highlight a target section when opened from a card chip or notification
   useEffect(() => {
     if (!isOpen || !initialSection) {
       setHighlightedSection(null);
@@ -563,15 +602,25 @@ export default function TaskModal({
         if (el && typeof el.scrollIntoView === 'function') {
           el.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' });
         }
-        if (initialSection === 'notes') {
+        if (initialSection === 'title') {
+          const titleEl = document.getElementById(titleInputId);
+          if (titleEl && !titleEl.disabled) titleEl.focus({ preventScroll: true });
+        } else if (initialSection === 'notes') {
           const notesEl = document.getElementById(notesInputId);
           if (notesEl && !notesEl.disabled) notesEl.focus({ preventScroll: true });
         } else if (initialSection === 'tags') {
           const tagInput = el?.querySelector('input[type="text"]:not(:disabled)');
           tagInput?.focus({ preventScroll: true });
+        } else if (initialSection === 'blocked') {
+          const reasonEl = document.getElementById(blockedReasonId);
+          const toggleEl = document.getElementById(blockedId);
+          const focusTarget = reasonEl || toggleEl;
+          if (focusTarget && !focusTarget.disabled) focusTarget.focus({ preventScroll: true });
         } else if (initialSection === 'collabNote') {
-          const collabEl = document.getElementById(collabNoteInputId);
-          if (collabEl && !collabEl.disabled) collabEl.focus({ preventScroll: true });
+          const collabEl = collabNoteTextareaRef.current || document.getElementById(collabNoteInputId);
+          if (collabEl && !collabEl.disabled && !collabEl.readOnly) {
+            collabEl.focus({ preventScroll: true });
+          }
         }
       });
     });
@@ -592,7 +641,7 @@ export default function TaskModal({
         highlightTimerRef.current = null;
       }
     };
-  }, [isOpen, initialSection, editingTaskId, notesInputId, collabNoteInputId]);
+  }, [isOpen, initialSection, editingTaskId, openNonce, titleInputId, notesInputId, collabNoteInputId, blockedId, blockedReasonId]);
 
   const handleSelectTab = (nextTab) => {
     setActiveTab(nextTab);
@@ -665,8 +714,9 @@ export default function TaskModal({
       };
     }
 
+    const channelTopic = `task-comments-${editingTaskId}-${++commentsChannelSeqRef.current}`;
     const channel = supabase
-      .channel(`task-comments-${editingTaskId}`)
+      .channel(channelTopic)
       .on(
         'postgres_changes',
         {
@@ -676,6 +726,7 @@ export default function TaskModal({
           filter: `task_id=eq.${editingTaskId}`,
         },
         (payload) => {
+          if (cancelled) return;
           if (payload.eventType === 'DELETE') {
             const deletedId = payload.old?.id;
             if (deletedId) {
@@ -708,6 +759,96 @@ export default function TaskModal({
       supabase.removeChannel(channel);
     };
   }, [isOpen, editingTaskId]);
+
+  // Auto-scroll Comments view down to the latest message on open and new arrivals
+  useEffect(() => {
+    if (!commentsModalOpen) {
+      commentsInitialScrolledRef.current = false;
+      return undefined;
+    }
+    if (commentsLoading) return undefined;
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const behavior =
+      !commentsInitialScrolledRef.current || reducedMotion ? 'auto' : 'smooth';
+
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        if (commentsListRef.current) {
+          commentsListRef.current.scrollTop = commentsListRef.current.scrollHeight;
+        }
+        if (commentsBodyRef.current) {
+          commentsBodyRef.current.scrollTop = commentsBodyRef.current.scrollHeight;
+        }
+        commentsEndRef.current?.scrollIntoView({ behavior, block: 'end' });
+        commentsInitialScrolledRef.current = true;
+      });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [commentsModalOpen, commentsLoading, comments.length, editingTaskId]);
+
+  // Restore & persist user-resized heights for Collaborator Note and Notes textareas
+  const effectiveTabForResize = activeTab === 'comments' ? 'overview' : activeTab;
+  const hasCollabNoteValue = Boolean(editingTask?.collaboratorNote?.trim());
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const pairs = [
+      {
+        el: collabNoteTextareaRef.current,
+        key: editingTaskId ? `collabNote:${editingTaskId}` : null,
+      },
+      {
+        el: notesTextareaRef.current,
+        key: `notes:${editingTaskId || 'new'}`,
+      },
+    ].filter((item) => item.el && item.key);
+
+    if (pairs.length === 0) return undefined;
+
+    for (const { el, key } of pairs) {
+      const saved = readSavedTextareaHeight(key);
+      if (saved) {
+        el.style.height = `${saved}px`;
+      } else {
+        el.style.height = '';
+      }
+    }
+
+    if (typeof ResizeObserver === 'undefined') return undefined;
+
+    const keyByEl = new Map(pairs.map((p) => [p.el, p.key]));
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const el = entry.target;
+        const key = keyByEl.get(el);
+        if (!key) continue;
+        // Only persist once the user explicitly drags to resize (browsers set inline style.height)
+        if (!el.style.height) continue;
+        const h = el.offsetHeight;
+        if (h > 0) {
+          writeSavedTextareaHeight(key, h);
+        }
+      }
+    });
+
+    for (const { el } of pairs) {
+      observer.observe(el);
+    }
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [isOpen, editingTaskId, effectiveTabForResize, isOwner, hasCollabNoteValue]);
 
   const handleDialogClose = () => {
     if (dialogRef.current) {
@@ -1834,7 +1975,14 @@ export default function TaskModal({
                     </div>
                   )}
 
-                  <div className="field">
+                  <div
+                    ref={(el) => {
+                      sectionRefs.current.title = el;
+                    }}
+                    className={`field v2-jump-section${
+                      highlightedSection === 'title' ? ' is-section-highlighted' : ''
+                    }`}
+                  >
                     <label htmlFor={titleInputId} className="field-label">
                       Title <span className="required-mark">*</span>
                     </label>
@@ -1866,6 +2014,7 @@ export default function TaskModal({
                       <span className="optional-mark">(optional)</span>
                     </label>
                     <textarea
+                      ref={notesTextareaRef}
                       id={notesInputId}
                       className="field-textarea"
                       rows={4}
@@ -1879,7 +2028,14 @@ export default function TaskModal({
                   </div>
 
                   <div className="field-row">
-                    <div className="field">
+                    <div
+                      ref={(el) => {
+                        sectionRefs.current.status = el;
+                      }}
+                      className={`field v2-jump-section${
+                        highlightedSection === 'status' ? ' is-section-highlighted' : ''
+                      }`}
+                    >
                       <label htmlFor={statusId} className="field-label">
                         Status
                       </label>
@@ -1892,7 +2048,14 @@ export default function TaskModal({
                       />
                     </div>
 
-                    <div className="field">
+                    <div
+                      ref={(el) => {
+                        sectionRefs.current.priority = el;
+                      }}
+                      className={`field v2-jump-section${
+                        highlightedSection === 'priority' ? ' is-section-highlighted' : ''
+                      }`}
+                    >
                       <label htmlFor={priorityId} className="field-label">
                         Priority
                       </label>
@@ -1995,7 +2158,14 @@ export default function TaskModal({
               {effectiveTab === 'plan' && (
                 <>
                   {isOwner && ownedProjects.length > 1 && (
-                    <div className="field">
+                    <div
+                      ref={(el) => {
+                        sectionRefs.current.project = el;
+                      }}
+                      className={`field v2-jump-section${
+                        highlightedSection === 'project' ? ' is-section-highlighted' : ''
+                      }`}
+                    >
                       <label htmlFor={projectSelectId} className="field-label">
                         Project
                       </label>
@@ -2011,7 +2181,14 @@ export default function TaskModal({
 
                   {isOwner ? (
                     <div className="field-row">
-                      <div className="field">
+                      <div
+                        ref={(el) => {
+                          sectionRefs.current.assignee = el;
+                        }}
+                        className={`field v2-jump-section${
+                          highlightedSection === 'assignee' ? ' is-section-highlighted' : ''
+                        }`}
+                      >
                         <label htmlFor={assigneeId} className="field-label">
                           Assign To <span className="optional-mark">(optional)</span>
                         </label>
@@ -2253,11 +2430,12 @@ export default function TaskModal({
                       }`}
                     >
                       <label htmlFor={collabNoteInputId} className="field-label field-label--collab">
-                        <MessageSquare size={13} aria-hidden="true" />
+                        <StickyNote size={13} aria-hidden="true" />
                         <span>Collaborator Note</span>
                         <span className="optional-mark">(visible to owner)</span>
                       </label>
                       <textarea
+                        ref={collabNoteTextareaRef}
                         id={collabNoteInputId}
                         className="field-textarea"
                         rows={3}
@@ -2279,15 +2457,20 @@ export default function TaskModal({
                       role="note"
                     >
                       <div className="collab-note-readonly-header">
-                        <MessageSquare size={13} aria-hidden="true" />
+                        <StickyNote size={13} aria-hidden="true" />
                         <span>
                           Collaborator Note
                           {editingTask.assigneeName ? ` from ${editingTask.assigneeName}` : ''}
                         </span>
                       </div>
-                      <p className="collab-note-readonly-body">
-                        {editingTask.collaboratorNote.trim()}
-                      </p>
+                      <textarea
+                        ref={collabNoteTextareaRef}
+                        readOnly
+                        className="field-textarea collab-note-readonly-textarea"
+                        rows={3}
+                        value={editingTask.collaboratorNote.trim()}
+                        aria-label="Collaborator note"
+                      />
                     </div>
                   )}
                 </>
@@ -2297,7 +2480,14 @@ export default function TaskModal({
               {effectiveTab === 'media' && (
                 <>
                   {/* Task Images */}
-                  <div className="field">
+                  <div
+                    ref={(el) => {
+                      sectionRefs.current.images = el;
+                    }}
+                    className={`field v2-jump-section${
+                      highlightedSection === 'images' ? ' is-section-highlighted' : ''
+                    }`}
+                  >
                     <div className="field-label">
                       <ImageIcon size={13} aria-hidden="true" />
                       <span>Task Images</span>
@@ -2447,7 +2637,14 @@ export default function TaskModal({
                   </div>
 
                   {/* Reference Links */}
-                  <div className="field">
+                  <div
+                    ref={(el) => {
+                      sectionRefs.current.links = el;
+                    }}
+                    className={`field v2-jump-section${
+                      highlightedSection === 'links' ? ' is-section-highlighted' : ''
+                    }`}
+                  >
                     <div className="field-label">
                       <Link2 size={13} aria-hidden="true" />
                       <span>Reference Links</span>
@@ -2533,7 +2730,14 @@ export default function TaskModal({
 
               {/* TAB 3: BULLET POINTS (collapsible details, collapsed by default) */}
               {effectiveTab === 'bullets' && (
-                <div className="v2-bullets-tab-container">
+                <div
+                  ref={(el) => {
+                    sectionRefs.current.bullets = el;
+                  }}
+                  className={`v2-bullets-tab-container v2-jump-section${
+                    highlightedSection === 'bullets' ? ' is-section-highlighted' : ''
+                  }`}
+                >
                   <div className="v2-bullets-toolbar">
                     <span className="v2-bullets-count-label">
                       <List size={13} aria-hidden="true" />
@@ -2809,7 +3013,14 @@ export default function TaskModal({
 
               {/* TAB 4: CHECKLIST (dynamic full-height expansion before scrolling) */}
               {effectiveTab === 'checklist' && (
-                <div className="v2-checklist-tab-container">
+                <div
+                  ref={(el) => {
+                    sectionRefs.current.checklist = el;
+                  }}
+                  className={`v2-checklist-tab-container v2-jump-section${
+                    highlightedSection === 'checklist' ? ' is-section-highlighted' : ''
+                  }`}
+                >
                   <div className="v2-checklist-progress">
                     <div className="v2-checklist-progress-header">
                       <span className="v2-checklist-progress-label">
@@ -3069,11 +3280,11 @@ export default function TaskModal({
                 </button>
               </header>
 
-              <div className="v2-comments-dialog-body">
+              <div ref={commentsBodyRef} className="v2-comments-dialog-body">
                 {editingTask?.collaboratorNote?.trim() && (
                   <div className="v2-comments-pinned" role="note">
                     <div className="v2-comments-pinned-header">
-                      <MessageSquare size={13} aria-hidden="true" />
+                      <StickyNote size={13} aria-hidden="true" />
                       <span>
                         Pinned Collaborator Note
                         {editingTask.assigneeName ? ` · ${editingTask.assigneeName}` : ''}
@@ -3090,7 +3301,7 @@ export default function TaskModal({
                     No comments yet. Start a discussion with your team below.
                   </p>
                 ) : (
-                  <ul className="v2-comments-list">
+                  <ul ref={commentsListRef} className="v2-comments-list">
                     {comments.map((c) => {
                       const isOwn = Boolean(currentUserId && c.authorId === currentUserId);
                       const canDelete = isOwner || isOwn;
@@ -3131,6 +3342,11 @@ export default function TaskModal({
                         </li>
                       );
                     })}
+                    <li
+                      ref={commentsEndRef}
+                      style={{ height: 0, margin: 0, padding: 0, flexShrink: 0 }}
+                      aria-hidden="true"
+                    />
                   </ul>
                 )}
               </div>
