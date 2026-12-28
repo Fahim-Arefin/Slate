@@ -840,9 +840,20 @@ button {
 }
 
 .kanban-column.is-drag-over {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 65%, var(--surface-column));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 78%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface-column));
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent),
+    0 10px 28px -12px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.kanban-column.is-drag-over .column-title {
+  color: var(--accent);
+}
+
+.kanban-column.is-drag-over .column-count {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-card));
+  color: var(--accent);
 }
 
 .column-header {
@@ -943,9 +954,11 @@ button {
 }
 
 .column-body {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
+  padding: 0.2rem 0.15rem 0.5rem 0.15rem;
 }
 
 .column-empty {
@@ -990,7 +1003,6 @@ button {
 
 .task-card.is-dragging {
   opacity: 0.45;
-  transform: scale(0.985);
 }
 
 .task-card.card--overdue {
@@ -1133,8 +1145,9 @@ button {
 
 .task-date-wrap {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.38rem 0.45rem;
   min-width: 0;
 }
 
@@ -2062,6 +2075,14 @@ dialog::backdrop {
   cursor: not-allowed;
 }
 
+.collab-owner-filter-wrap {
+  margin-bottom: 0.45rem;
+}
+
+.collab-owner-filter-wrap .custom-select-wrap {
+  width: 100%;
+}
+
 .collab-owner-select {
   margin-bottom: 0.35rem;
   font-size: 0.8rem;
@@ -2075,33 +2096,54 @@ dialog::backdrop {
 }
 
 .collab-project-btn {
-  width: 100%;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.45rem;
-  padding: 0.48rem 0.55rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.16rem;
+  width: 100%;
+  padding: 0.42rem 0.58rem;
+  border-radius: var(--radius-md);
+  border: 1.5px dashed color-mix(in srgb, var(--border-strong) 85%, var(--accent) 15%);
   background: transparent;
   text-align: left;
   color: var(--text-secondary);
-  transition: background-color 120ms ease, border-color 120ms ease;
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.collab-project-btn:hover {
+.collab-project-btn:hover:not(.is-active) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
   background: var(--surface-muted);
+  color: var(--text);
 }
 
 .collab-project-btn.is-active {
   background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 55%, transparent);
   color: var(--text);
+  font-weight: 600;
 }
 
-.collab-project-main {
+.collab-project-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.collab-project-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.collab-project-title-row {
+  display: inline-flex;
+  align-items: center;
   gap: 0.5rem;
   min-width: 0;
   flex: 1;
@@ -2109,20 +2151,26 @@ dialog::backdrop {
 
 .collab-project-icon {
   flex-shrink: 0;
-  margin-top: 2px;
+  display: block;
+  color: var(--text-muted);
+}
+
+.collab-project-btn.is-active .collab-project-icon {
   color: var(--accent);
 }
 
-.collab-project-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+.collab-project-btn .project-item-name {
+  font-size: 0.84rem;
+  font-weight: inherit;
   line-height: 1.25;
 }
 
 .collab-project-owner {
-  font-size: 0.71rem;
+  padding-left: calc(15px + 0.5rem);
+  font-size: 0.7rem;
+  font-weight: 400;
   color: var(--text-muted);
+  line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2296,36 +2344,113 @@ dialog::backdrop {
   }
 }
 
-/* 2: Smooth DnD Insertion Indicators (no transform jank on release) */
+/* Pointer-based DnD: Ghost Drop Slot & Lifted Floating Card Overlay */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+html.is-board-dragging,
+html.is-board-dragging * {
+  cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
 .task-card {
   position: relative;
-  transition: box-shadow 120ms ease, border-color 120ms ease, background-color 120ms ease;
+  transition: box-shadow 140ms ease, border-color 140ms ease, background-color 140ms ease;
 }
 
 .task-card.is-dragging {
   opacity: 0.35;
 }
 
-.task-card.is-drop-before::before,
-.task-card.is-drop-after::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--accent-solid);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+.kanban-drop-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0.75rem 1rem;
+  border: 2px dashed color-mix(in srgb, var(--accent) 68%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent-soft) 78%, var(--surface-card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent);
   pointer-events: none;
-  z-index: 5;
+  box-sizing: border-box;
 }
 
-.task-card.is-drop-before::before {
-  top: -6px;
+.kanban-drop-slot-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.22rem 0.65rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-card) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--accent);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
-.task-card.is-drop-after::after {
-  bottom: -6px;
+.kanban-drop-slot-label::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kanban-drop-slot {
+    animation: dropSlotReveal 160ms cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+@keyframes dropSlotReveal {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.task-card-drag-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9999;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.task-card.task-card--overlay {
+  opacity: 1;
+  margin: 0;
+  cursor: grabbing;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 72%, var(--border));
+  box-shadow:
+    0 20px 42px -12px rgba(0, 0, 0, 0.38),
+    0 6px 16px -6px rgba(0, 0, 0, 0.2),
+    0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .task-card.task-card--overlay {
+    transform: scale(1.025) rotate(0.75deg);
+  }
 }
 
 /* 6: Polished "Done" Card State (clean, legible, no harsh strikethrough) */
@@ -2693,6 +2818,77 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
+}
+
+/* Clickable Task Card & List View Summary Chips */
+.task-meta-chip-btn {
+  appearance: none;
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid transparent;
+  background-clip: padding-box;
+  transition:
+    background-color 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease,
+    transform 130ms ease,
+    box-shadow 130ms ease;
+}
+
+.task-dates.task-meta-chip-btn {
+  background: transparent;
+  padding: 0.12rem 0.38rem;
+  margin-left: -0.38rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+}
+
+.note-indicator.task-meta-chip-btn:not(.v2-meta-chip) {
+  background: transparent;
+  min-width: 24px;
+  min-height: 22px;
+  padding: 0.14rem 0.32rem;
+  border-radius: 999px;
+  justify-content: center;
+}
+
+.v2-checklist-pill.task-meta-chip-btn {
+  border-color: var(--border);
+}
+
+.v2-badge-blocked.task-meta-chip-btn {
+  border-color: color-mix(in srgb, var(--overdue-border) 42%, transparent);
+}
+
+.task-meta-chip-btn:hover {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.v2-checklist-pill.is-complete.task-meta-chip-btn:hover {
+  background: color-mix(in srgb, var(--done-dot) 24%, transparent);
+  border-color: color-mix(in srgb, var(--done-dot) 65%, transparent);
+  color: var(--done-text);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--done-dot) 22%, transparent);
+}
+
+.v2-badge-blocked.task-meta-chip-btn:hover {
+  background: color-mix(in srgb, var(--overdue-border) 22%, var(--overdue-badge-bg));
+  border-color: var(--overdue-border);
+  color: var(--overdue-text);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--overdue-border) 20%, transparent);
+}
+
+.task-meta-chip-btn:active {
+  transform: translateY(0);
+}
+
+.task-meta-chip-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .v2-status-badge {
@@ -5839,6 +6035,29 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   cursor: not-allowed;
 }
 
+.collab-owner-filter-wrap .custom-select-trigger.sidebar-collab-select {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 0.65rem;
+  gap: 0.55rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.collab-owner-filter-wrap .custom-select-trigger.sidebar-collab-select:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.collab-owner-filter-wrap .custom-select-trigger.sidebar-collab-select.is-open {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
 .custom-select-value {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -6642,8 +6861,27 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   border-left-color: var(--accent);
 }
 
+.toast-stack-item.toast--recurrence {
+  border-left-color: var(--accent);
+}
+
 .toast-stack-item.toast--error {
   border-left-color: var(--overdue-border);
+}
+
+.toast-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.toast-detail {
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--text-secondary);
+  line-height: 1.35;
 }
 
 .toast-status-icon {
@@ -6657,7 +6895,8 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   color: var(--done-dot);
 }
 
-.toast-status-icon--undo {
+.toast-status-icon--undo,
+.toast-status-icon--recurrence {
   color: var(--accent);
 }
 
@@ -6682,7 +6921,8 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   animation: toastCountdown var(--toast-duration, 5000ms) linear forwards;
 }
 
-.toast-stack-item.toast--undo .toast-countdown-bar {
+.toast-stack-item.toast--undo .toast-countdown-bar,
+.toast-stack-item.toast--recurrence .toast-countdown-bar {
   background: var(--accent);
 }
 
@@ -6868,7 +7108,7 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding-right: 0.25rem;
+    padding: 0.25rem 0.35rem 0.65rem 0.15rem;
     scrollbar-width: thin;
     scrollbar-color: var(--border-strong) transparent;
   }
@@ -7448,5 +7688,67 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
     flex: 1;
     min-width: 165px;
     max-width: none;
+  }
+}
+
+/* ==========================================================================
+   Task Modal Section Jump & Highlight (subtle left-bar wash, zero layout shift)
+   ========================================================================== */
+.v2-modal-dates-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.v2-jump-section {
+  position: relative;
+  border-radius: var(--radius-md);
+}
+
+.v2-jump-section > * {
+  position: relative;
+  z-index: 1;
+}
+
+.v2-jump-section .field-label {
+  transition: color 220ms ease;
+}
+
+@keyframes v2SectionHighlightFade {
+  0% {
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  72% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.v2-jump-section.is-section-highlighted::before {
+  content: '';
+  position: absolute;
+  inset: -6px -10px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 6.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+  pointer-events: none;
+  z-index: 0;
+  animation: v2SectionHighlightFade 1.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.v2-jump-section.is-section-highlighted .field-label {
+  color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-jump-section.is-section-highlighted::before {
+    animation: none;
+    opacity: 1;
   }
 }

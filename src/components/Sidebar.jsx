@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { MAX_OWNED_PROJECTS } from '../services/projectsApi';
+import CustomSelect from './CustomSelect';
 
 const VIEW_OPTIONS = [
   { id: 'all', label: 'All Tasks', icon: Layers },
@@ -36,6 +37,7 @@ export default function Sidebar({
   onOpenTemplates,
   ownedProjects = [],
   collabProjects = [],
+  profilesByEmail = {},
   projectLimit = MAX_OWNED_PROJECTS,
   activeProjectId = null,
   projectOpenCounts = {},
@@ -62,9 +64,30 @@ export default function Sidebar({
   const effectiveLimit = Number.isInteger(projectLimit) && projectLimit >= 1 ? projectLimit : MAX_OWNED_PROJECTS;
   const atProjectLimit = ownedProjects.length >= effectiveLimit;
 
-  const distinctCollabOwners = Array.from(
-    new Set(collabProjects.map((p) => p.ownerEmail).filter(Boolean)),
-  ).sort((a, b) => a.localeCompare(b));
+  const distinctCollabOwners = useMemo(
+    () =>
+      Array.from(new Set(collabProjects.map((p) => p.ownerEmail).filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b),
+      ),
+    [collabProjects],
+  );
+
+  const collabOwnerOptions = useMemo(() => {
+    const opts = [
+      { value: 'all', label: `All Collaborators (${distinctCollabOwners.length})` },
+    ];
+    for (const ownerEmail of distinctCollabOwners) {
+      const cleanEmail = ownerEmail.trim().toLowerCase();
+      opts.push({
+        value: ownerEmail,
+        label: ownerEmail,
+        meta: 'Collaborator',
+        avatarUrl: profilesByEmail[cleanEmail] || null,
+        avatarInitial: (cleanEmail[0] || '?').toUpperCase(),
+      });
+    }
+    return opts;
+  }, [distinctCollabOwners, profilesByEmail]);
 
   const effectiveOwnerFilter = distinctCollabOwners.includes(collabOwnerFilter)
     ? collabOwnerFilter
@@ -420,19 +443,15 @@ export default function Sidebar({
           </div>
 
           {distinctCollabOwners.length > 1 && (
-            <select
-              className="sidebar-select collab-owner-select"
-              aria-label="Filter collaborations by owner"
-              value={effectiveOwnerFilter}
-              onChange={(e) => setCollabOwnerFilter(e.target.value)}
-            >
-              <option value="all">All Collaborators ({distinctCollabOwners.length})</option>
-              {distinctCollabOwners.map((ownerEmail) => (
-                <option key={ownerEmail} value={ownerEmail}>
-                  From {ownerEmail}
-                </option>
-              ))}
-            </select>
+            <div className="collab-owner-filter-wrap">
+              <CustomSelect
+                ariaLabel="Filter collaborations by owner"
+                className="sidebar-collab-select"
+                value={effectiveOwnerFilter}
+                options={collabOwnerOptions}
+                onChange={(nextVal) => setCollabOwnerFilter(nextVal)}
+              />
+            </div>
           )}
 
           {visibleCollabProjects.length === 0 ? (
@@ -453,16 +472,16 @@ export default function Sidebar({
                     onClick={() => handleProjectClick(project.id)}
                     title={`${project.name} — Owned by ${project.ownerEmail || 'teammate'}`}
                   >
-                    <div className="collab-project-main">
-                      <Users size={14} className="collab-project-icon" aria-hidden="true" />
-                      <div className="collab-project-text">
+                    <div className="collab-project-header">
+                      <span className="collab-project-title-row">
+                        <Users size={15} className="collab-project-icon" aria-hidden="true" />
                         <span className="project-item-name">{project.name}</span>
-                        {project.ownerEmail && (
-                          <span className="collab-project-owner">by {project.ownerEmail}</span>
-                        )}
-                      </div>
+                      </span>
+                      <span className="filter-count">{openCount}</span>
                     </div>
-                    <span className="filter-count">{openCount}</span>
+                    {project.ownerEmail && (
+                      <span className="collab-project-owner">by {project.ownerEmail}</span>
+                    )}
                   </button>
                 );
               })}

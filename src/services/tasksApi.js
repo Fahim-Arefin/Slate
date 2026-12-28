@@ -114,6 +114,14 @@ export function mapTaskRow(row) {
     priority: row.priority ?? 'medium',
     status: row.status ?? 'todo',
     position: typeof row.position === 'number' ? row.position : 0,
+    previousStatus:
+      row.previous_status === 'todo' || row.previous_status === 'in_progress'
+        ? row.previous_status
+        : null,
+    previousPosition:
+      typeof row.previous_position === 'number' && Number.isFinite(row.previous_position)
+        ? row.previous_position
+        : null,
     assigneeName: row.assignee_name ?? '',
     assigneeEmail: row.assignee_email ?? '',
     tags: Array.isArray(row.tags) ? row.tags : [],
@@ -155,6 +163,14 @@ function toInsertRow(userId, task) {
     priority: task.priority || 'medium',
     status: task.status || 'todo',
     position: typeof task.position === 'number' && Number.isFinite(task.position) ? task.position : 0,
+    previous_status:
+      task.previousStatus === 'todo' || task.previousStatus === 'in_progress'
+        ? task.previousStatus
+        : null,
+    previous_position:
+      typeof task.previousPosition === 'number' && Number.isFinite(task.previousPosition)
+        ? task.previousPosition
+        : null,
     assignee_name: assigneeName,
     assignee_email: assigneeEmail,
     tags: sanitizeTags(task.tags),
@@ -201,6 +217,18 @@ function toUpdatePatch(patch) {
   }
   if ('position' in patch && typeof patch.position === 'number' && Number.isFinite(patch.position)) {
     updates.position = patch.position;
+  }
+  if ('previousStatus' in patch) {
+    updates.previous_status =
+      patch.previousStatus === 'todo' || patch.previousStatus === 'in_progress'
+        ? patch.previousStatus
+        : null;
+  }
+  if ('previousPosition' in patch) {
+    updates.previous_position =
+      typeof patch.previousPosition === 'number' && Number.isFinite(patch.previousPosition)
+        ? patch.previousPosition
+        : null;
   }
   if ('projectId' in patch) {
     updates.project_id = isUuid(patch.projectId) ? patch.projectId.trim() : null;

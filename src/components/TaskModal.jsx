@@ -56,6 +56,7 @@ const MAX_TAGS = 8;
 const MAX_LINKS = 5;
 const MAX_IMAGES = 3;
 const MAX_BULLET_POINTS = 30;
+const VALID_MODAL_TABS = new Set(['overview', 'plan', 'bullets', 'checklist', 'media']);
 
 function createBulletId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -251,6 +252,9 @@ export default function TaskModal({
   isOpen,
   editingTask,
   templateDraft = null,
+  initialTab = 'overview',
+  initialOpenComments = false,
+  initialSection = null,
   defaultStatus,
   defaultProjectId = '',
   ownedProjects = [],
@@ -292,6 +296,9 @@ export default function TaskModal({
     ),
   );
   const [activeTab, setActiveTab] = useState('overview');
+  const [highlightedSection, setHighlightedSection] = useState(null);
+  const sectionRefs = useRef({});
+  const highlightTimerRef = useRef(null);
   const [error, setError] = useState('');
 
   // Tags input + drag reorder
@@ -465,7 +472,7 @@ export default function TaskModal({
         setRestoredFromDraft(false);
       }
 
-      setActiveTab('overview');
+      setActiveTab(VALID_MODAL_TABS.has(initialTab) ? initialTab : 'overview');
       setRemovedImagePaths([]);
       sessionUploadedPathsRef.current = [];
       setShowDiscardPrompt(false);
@@ -517,7 +524,7 @@ export default function TaskModal({
       setCropState({ queue: [], total: 0 });
       setCropBusy(false);
       setCommentDraft('');
-      setCommentsModalOpen(false);
+      setCommentsModalOpen(Boolean(initialOpenComments && editingTaskId));
       pendingImagesRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
       pendingImagesRef.current = [];
       setPendingImages([]);
@@ -529,7 +536,74 @@ export default function TaskModal({
       dialog.close();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, editingTaskId, defaultStatus, defaultProjectId, templateDraft, draftKey]);
+  }, [isOpen, editingTaskId, defaultStatus, defaultProjectId, templateDraft, draftKey, initialTab, initialOpenComments]);
+
+  // Jump to, scroll, focus, and pulse-highlight a target section when opened from a card chip
+  useEffect(() => {
+    if (!isOpen || !initialSection) {
+      setHighlightedSection(null);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+      return undefined;
+    }
+
+    setHighlightedSection(initialSection);
+    let raf1 = 0;
+    let raf2 = 0;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        const el = sectionRefs.current[initialSection];
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' });
+        }
+        if (initialSection === 'notes') {
+          const notesEl = document.getElementById(notesInputId);
+          if (notesEl && !notesEl.disabled) notesEl.focus({ preventScroll: true });
+        } else if (initialSection === 'tags') {
+          const tagInput = el?.querySelector('input[type="text"]:not(:disabled)');
+          tagInput?.focus({ preventScroll: true });
+        } else if (initialSection === 'collabNote') {
+          const collabEl = document.getElementById(collabNoteInputId);
+          if (collabEl && !collabEl.disabled) collabEl.focus({ preventScroll: true });
+        }
+      });
+    });
+
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedSection(null);
+      highlightTimerRef.current = null;
+    }, 1950);
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+    };
+  }, [isOpen, initialSection, editingTaskId, notesInputId, collabNoteInputId]);
+
+  const handleSelectTab = (nextTab) => {
+    setActiveTab(nextTab);
+    if (highlightedSection) {
+      setHighlightedSection(null);
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+    }
+  };
 
   // Revoke object URLs on unmount only
   useEffect(() => {
@@ -1680,7 +1754,7 @@ export default function TaskModal({
             role="tab"
             aria-selected={effectiveTab === 'overview'}
             className={`v2-modal-tab${effectiveTab === 'overview' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('overview')}
+            onClick={() => handleSelectTab('overview')}
           >
             <FileText size={14} aria-hidden="true" />
             <span>Overview</span>
@@ -1691,7 +1765,7 @@ export default function TaskModal({
             role="tab"
             aria-selected={effectiveTab === 'plan'}
             className={`v2-modal-tab${effectiveTab === 'plan' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('plan')}
+            onClick={() => handleSelectTab('plan')}
           >
             <Users size={14} aria-hidden="true" />
             <span>People &amp; Plan</span>
@@ -1702,7 +1776,7 @@ export default function TaskModal({
             role="tab"
             aria-selected={effectiveTab === 'bullets'}
             className={`v2-modal-tab${effectiveTab === 'bullets' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('bullets')}
+            onClick={() => handleSelectTab('bullets')}
           >
             <List size={14} aria-hidden="true" />
             <span>Bullet Points</span>
@@ -1714,7 +1788,7 @@ export default function TaskModal({
             role="tab"
             aria-selected={effectiveTab === 'checklist'}
             className={`v2-modal-tab${effectiveTab === 'checklist' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('checklist')}
+            onClick={() => handleSelectTab('checklist')}
           >
             <CheckSquare size={14} aria-hidden="true" />
             <span>Checklist</span>
@@ -1728,7 +1802,7 @@ export default function TaskModal({
             role="tab"
             aria-selected={effectiveTab === 'media'}
             className={`v2-modal-tab${effectiveTab === 'media' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('media')}
+            onClick={() => handleSelectTab('media')}
           >
             <ImageIcon size={14} aria-hidden="true" />
             <span>Media &amp; Links</span>
@@ -1774,12 +1848,19 @@ export default function TaskModal({
                       maxLength={200}
                       required
                       disabled={!isOwner}
-                      autoFocus={isOwner}
+                      autoFocus={isOwner && !initialSection}
                       aria-describedby={error ? errorId : undefined}
                     />
                   </div>
 
-                  <div className="field">
+                  <div
+                    ref={(el) => {
+                      sectionRefs.current.notes = el;
+                    }}
+                    className={`field v2-jump-section${
+                      highlightedSection === 'notes' ? ' is-section-highlighted' : ''
+                    }`}
+                  >
                     <label htmlFor={notesInputId} className="field-label">
                       {isOwner ? 'Notes' : 'Owner Instructions'}{' '}
                       <span className="optional-mark">(optional)</span>
@@ -1826,78 +1907,87 @@ export default function TaskModal({
                     </div>
                   </div>
 
-                  <div className="field-row">
-                    <div className="field">
-                      <label htmlFor={startDateId} className="field-label">
-                        Start Date
-                      </label>
-                      <DatePicker
-                        id={startDateId}
-                        value={form.startDate}
-                        onChange={(next) => {
-                          setForm((prev) => ({ ...prev, startDate: next }));
-                          if (error) setError('');
-                        }}
-                        disabled={!isOwner}
-                        placeholder="Select start date…"
-                        ariaLabel="Start Date"
-                      />
+                  <div
+                    ref={(el) => {
+                      sectionRefs.current.dates = el;
+                    }}
+                    className={`v2-modal-dates-section v2-jump-section${
+                      highlightedSection === 'dates' ? ' is-section-highlighted' : ''
+                    }`}
+                  >
+                    <div className="field-row">
+                      <div className="field">
+                        <label htmlFor={startDateId} className="field-label">
+                          Start Date
+                        </label>
+                        <DatePicker
+                          id={startDateId}
+                          value={form.startDate}
+                          onChange={(next) => {
+                            setForm((prev) => ({ ...prev, startDate: next }));
+                            if (error) setError('');
+                          }}
+                          disabled={!isOwner}
+                          placeholder="Select start date…"
+                          ariaLabel="Start Date"
+                        />
+                      </div>
+
+                      <div className="field">
+                        <label htmlFor={endDateId} className="field-label">
+                          End Date
+                        </label>
+                        <DatePicker
+                          id={endDateId}
+                          value={form.endDate}
+                          min={form.startDate || ''}
+                          onChange={(next) => {
+                            setForm((prev) => ({ ...prev, endDate: next }));
+                            if (error) setError('');
+                          }}
+                          disabled={!isOwner}
+                          placeholder="Select end date…"
+                          ariaLabel="End Date"
+                        />
+                      </div>
                     </div>
 
-                    <div className="field">
-                      <label htmlFor={endDateId} className="field-label">
-                        End Date
-                      </label>
-                      <DatePicker
-                        id={endDateId}
-                        value={form.endDate}
-                        min={form.startDate || ''}
-                        onChange={(next) => {
-                          setForm((prev) => ({ ...prev, endDate: next }));
-                          if (error) setError('');
-                        }}
-                        disabled={!isOwner}
-                        placeholder="Select end date…"
-                        ariaLabel="End Date"
-                      />
-                    </div>
-                  </div>
-
-                  {isOwner && (
-                    <div className="date-presets" role="group" aria-label="Quick due date presets">
-                      <span className="date-presets-label">Due:</span>
-                      <button
-                        type="button"
-                        className="date-preset-chip"
-                        onClick={() => applyDueDatePreset(0)}
-                      >
-                        Today
-                      </button>
-                      <button
-                        type="button"
-                        className="date-preset-chip"
-                        onClick={() => applyDueDatePreset(1)}
-                      >
-                        Tomorrow
-                      </button>
-                      <button
-                        type="button"
-                        className="date-preset-chip"
-                        onClick={() => applyDueDatePreset(7)}
-                      >
-                        Next Week
-                      </button>
-                      {form.endDate && (
+                    {isOwner && (
+                      <div className="date-presets" role="group" aria-label="Quick due date presets">
+                        <span className="date-presets-label">Due:</span>
                         <button
                           type="button"
-                          className="date-preset-chip date-preset-chip--clear"
-                          onClick={() => applyDueDatePreset(null)}
+                          className="date-preset-chip"
+                          onClick={() => applyDueDatePreset(0)}
                         >
-                          Clear
+                          Today
                         </button>
-                      )}
-                    </div>
-                  )}
+                        <button
+                          type="button"
+                          className="date-preset-chip"
+                          onClick={() => applyDueDatePreset(1)}
+                        >
+                          Tomorrow
+                        </button>
+                        <button
+                          type="button"
+                          className="date-preset-chip"
+                          onClick={() => applyDueDatePreset(7)}
+                        >
+                          Next Week
+                        </button>
+                        {form.endDate && (
+                          <button
+                            type="button"
+                            className="date-preset-chip date-preset-chip--clear"
+                            onClick={() => applyDueDatePreset(null)}
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
 
@@ -1934,7 +2024,14 @@ export default function TaskModal({
                         />
                       </div>
 
-                      <div className="field">
+                      <div
+                        ref={(el) => {
+                          sectionRefs.current.recurrence = el;
+                        }}
+                        className={`field v2-jump-section${
+                          highlightedSection === 'recurrence' ? ' is-section-highlighted' : ''
+                        }`}
+                      >
                         <label htmlFor={recurrenceId} className="field-label">
                           <Repeat size={13} aria-hidden="true" />
                           <span>Recurrence</span>
@@ -1950,7 +2047,14 @@ export default function TaskModal({
                     </div>
                   ) : (
                     form.recurrenceRule && (
-                      <div className="v2-readonly-meta">
+                      <div
+                        ref={(el) => {
+                          sectionRefs.current.recurrence = el;
+                        }}
+                        className={`v2-readonly-meta v2-jump-section${
+                          highlightedSection === 'recurrence' ? ' is-section-highlighted' : ''
+                        }`}
+                      >
                         <Repeat size={13} aria-hidden="true" />
                         <span>
                           Repeats:{' '}
@@ -1975,7 +2079,14 @@ export default function TaskModal({
                   )}
 
                   {/* Mark as Blocked */}
-                  <div className={`v2-blocked-box${form.isBlocked ? ' is-blocked' : ''}`}>
+                  <div
+                    ref={(el) => {
+                      sectionRefs.current.blocked = el;
+                    }}
+                    className={`v2-blocked-box v2-jump-section${form.isBlocked ? ' is-blocked' : ''}${
+                      highlightedSection === 'blocked' ? ' is-section-highlighted' : ''
+                    }`}
+                  >
                     <label htmlFor={blockedId} className="v2-blocked-toggle">
                       <input
                         id={blockedId}
@@ -2002,7 +2113,14 @@ export default function TaskModal({
 
                   {/* Tags */}
                   {(isOwner || form.tags.length > 0) && (
-                    <div className="field v2-tags-field">
+                    <div
+                      ref={(el) => {
+                        sectionRefs.current.tags = el;
+                      }}
+                      className={`field v2-tags-field v2-jump-section${
+                        highlightedSection === 'tags' ? ' is-section-highlighted' : ''
+                      }`}
+                    >
                       <div className="v2-tags-header-row">
                         <div className="field-label">
                           <Tag size={13} aria-hidden="true" />
@@ -2126,7 +2244,14 @@ export default function TaskModal({
 
                   {/* Collaborator Note (editable by collaborator, read-only for owner) */}
                   {!isOwner && editingTask && (
-                    <div className="field">
+                    <div
+                      ref={(el) => {
+                        sectionRefs.current.collabNote = el;
+                      }}
+                      className={`field v2-jump-section${
+                        highlightedSection === 'collabNote' ? ' is-section-highlighted' : ''
+                      }`}
+                    >
                       <label htmlFor={collabNoteInputId} className="field-label field-label--collab">
                         <MessageSquare size={13} aria-hidden="true" />
                         <span>Collaborator Note</span>
@@ -2144,7 +2269,15 @@ export default function TaskModal({
                   )}
 
                   {isOwner && editingTask?.collaboratorNote?.trim() && (
-                    <div className="collab-note-readonly" role="note">
+                    <div
+                      ref={(el) => {
+                        sectionRefs.current.collabNote = el;
+                      }}
+                      className={`collab-note-readonly v2-jump-section${
+                        highlightedSection === 'collabNote' ? ' is-section-highlighted' : ''
+                      }`}
+                      role="note"
+                    >
                       <div className="collab-note-readonly-header">
                         <MessageSquare size={13} aria-hidden="true" />
                         <span>

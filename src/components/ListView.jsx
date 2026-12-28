@@ -6,6 +6,7 @@ import {
   CheckSquare,
   Clock,
   FileEdit,
+  List,
   MessageSquare,
   Pencil,
   Trash2,
@@ -76,6 +77,7 @@ export default function ListView({
               const deadlineState = getTaskDeadlineState(task, todayISO);
               const subtasks = subtasksByTaskId[task.id] || task.subtasks || [];
               const completedSubtasks = subtasks.filter((s) => s.isCompleted).length;
+              const bulletCount = Array.isArray(task.bulletPoints) ? task.bulletPoints.length : 0;
               const tags = Array.isArray(task.tags) ? task.tags : [];
               const assigneeDisplay = task.assigneeName || task.assigneeEmail || '';
               const assigneeEmailKey = (task.assigneeEmail || '').trim().toLowerCase();
@@ -148,38 +150,71 @@ export default function ListView({
 
                       <div className="v2-list-inline-pills">
                         {task.isBlocked && !isDone && (
-                          <span
-                            className="v2-badge-blocked"
-                            title={task.blockedReason || 'Task is blocked'}
+                          <button
+                            type="button"
+                            className="v2-badge-blocked task-meta-chip-btn"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onEditTask?.(task, { tab: 'plan', section: 'blocked' });
+                            }}
+                            title={`${task.blockedReason || 'Task is blocked'} — Open People & Plan`}
+                            aria-label="Task is blocked. Open People & Plan tab"
                           >
                             <Ban size={11} aria-hidden="true" />
                             Blocked
-                          </span>
+                          </button>
+                        )}
+
+                        {bulletCount > 0 && (
+                          <button
+                            type="button"
+                            className="note-indicator v2-meta-chip task-meta-chip-btn"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onEditTask?.(task, { tab: 'bullets' });
+                            }}
+                            title={`${bulletCount} bullet ${bulletCount === 1 ? 'point' : 'points'} — Open Bullet Points`}
+                            aria-label={`${bulletCount} bullet points. Open Bullet Points tab`}
+                          >
+                            <List size={12} aria-hidden="true" />
+                            <span>{bulletCount}</span>
+                          </button>
                         )}
 
                         {subtasks.length > 0 && (
-                          <span
-                            className={`v2-checklist-pill${
+                          <button
+                            type="button"
+                            className={`v2-checklist-pill task-meta-chip-btn${
                               completedSubtasks === subtasks.length ? ' is-complete' : ''
                             }`}
-                            title={`${completedSubtasks} of ${subtasks.length} subtasks completed`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onEditTask?.(task, { tab: 'checklist' });
+                            }}
+                            title={`${completedSubtasks} of ${subtasks.length} subtasks completed — Open Checklist`}
+                            aria-label={`${completedSubtasks} of ${subtasks.length} checklist items. Open Checklist tab`}
                           >
                             <CheckSquare size={11} aria-hidden="true" />
                             {completedSubtasks}/{subtasks.length}
-                          </span>
+                          </button>
                         )}
 
                         {(commentCountByTaskId[task.id] || 0) > 0 && (
-                          <span
-                            className="note-indicator v2-meta-chip"
+                          <button
+                            type="button"
+                            className="note-indicator v2-meta-chip task-meta-chip-btn"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onEditTask?.(task, { tab: 'overview', openComments: true });
+                            }}
                             title={`${commentCountByTaskId[task.id]} ${
                               commentCountByTaskId[task.id] === 1 ? 'comment' : 'comments'
-                            }`}
-                            aria-label={`${commentCountByTaskId[task.id]} comments`}
+                            } — Open Comments`}
+                            aria-label={`${commentCountByTaskId[task.id]} comments. Open Comments`}
                           >
                             <MessageSquare size={12} aria-hidden="true" />
                             <span>{commentCountByTaskId[task.id]}</span>
-                          </span>
+                          </button>
                         )}
 
                         {tags.map((tag) => (

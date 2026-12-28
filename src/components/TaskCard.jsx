@@ -45,13 +45,13 @@ export default function TaskCard({
   hasDraft = false,
   currentUserId,
   todayISO,
-  isDragging,
-  dropPosition = null,
-  onDragStart,
-  onDragEnd,
+  isDragging = false,
+  isOverlay = false,
+  onPointerDown,
   onEdit,
   onDelete,
   onStatusChange,
+  onToggleDone,
 }) {
   const isOwner = !currentUserId || !task.userId || task.userId === currentUserId;
   const assigneeDisplay = task.assigneeName || task.assigneeEmail;
@@ -93,31 +93,40 @@ export default function TaskCard({
           ? 'card--done'
           : '';
 
-  const dropClass =
-    dropPosition === 'before'
-      ? 'is-drop-before'
-      : dropPosition === 'after'
-        ? 'is-drop-after'
-        : '';
-
   const handleCardClick = (event) => {
+    if (isOverlay) return;
     if (event.target.closest('button, select, input, a')) return;
     onEdit(task);
   };
 
+  const handleOpenTarget = (event, options) => {
+    event.stopPropagation();
+    if (isOverlay) return;
+    onEdit(task, options);
+  };
+
   const handleToggleDone = (event) => {
     event.stopPropagation();
-    onStatusChange(task.id, isDone ? 'todo' : 'done');
+    if (isOverlay) return;
+    if (onToggleDone) {
+      onToggleDone(task);
+    } else {
+      onStatusChange(task.id, isDone ? 'todo' : 'done');
+    }
   };
+
+  const reopenTargetLabel =
+    task.previousStatus === 'in_progress'
+      ? 'Reopen task (back to In Progress)'
+      : 'Reopen task (back to To Do)';
 
   return (
     <article
-      className={`task-card ${cardStateClass} ${isDragging ? 'is-dragging' : ''} ${dropClass}`}
-      data-task-id={task.id}
-      draggable
-      onDragStart={(event) => onDragStart(event, task.id)}
-      onDragEnd={onDragEnd}
-      onClick={handleCardClick}
+      className={`task-card ${cardStateClass}${isDragging ? ' is-dragging' : ''}${isOverlay ? ' task-card--overlay' : ''}`}
+      data-task-id={isOverlay ? undefined : task.id}
+      onPointerDown={isOverlay ? undefined : onPointerDown}
+      onClick={isOverlay ? undefined : handleCardClick}
+      aria-hidden={isOverlay ? 'true' : undefined}
     >
       <div className="task-card-top">
         <div className="task-badges">
@@ -194,7 +203,7 @@ export default function TaskCard({
             className={`card-icon-btn card-complete-btn${isDone ? ' is-done' : ''}`}
             onClick={handleToggleDone}
             aria-label={isDone ? `Reopen "${task.title}"` : `Mark "${task.title}" as Done`}
-            title={isDone ? 'Reopen task' : 'Mark as Done'}
+            title={isDone ? reopenTargetLabel : 'Mark as Done'}
           >
             <Check size={14} aria-hidden="true" />
           </button>
@@ -231,9 +240,16 @@ export default function TaskCard({
             </span>
           ))}
           {extraTagCount > 0 && (
-            <span className="v2-tag-pill v2-tag-pill--more" title={tags.slice(3).map((t) => `#${t}`).join(', ')}>
+            <button
+              type="button"
+              tabIndex={isOverlay ? -1 : undefined}
+              className="v2-tag-pill v2-tag-pill--more task-meta-chip-btn"
+              onClick={(event) => handleOpenTarget(event, { tab: 'plan', section: 'tags' })}
+              title={`${tags.slice(3).map((t) => `#${t}`).join(', ')} — Open Tags`}
+              aria-label={`${extraTagCount} more ${extraTagCount === 1 ? 'tag' : 'tags'}. Open Tags in People & Plan`}
+            >
               +{extraTagCount}
-            </span>
+            </button>
           )}
         </div>
       )}
@@ -241,108 +257,138 @@ export default function TaskCard({
       <div className="task-meta-row">
         <div className="task-date-wrap">
           {dateDisplay ? (
-            <span
-              className={`task-dates ${
+            <button
+              type="button"
+              tabIndex={isOverlay ? -1 : undefined}
+              className={`task-dates task-meta-chip-btn ${
                 deadlineState === 'overdue'
                   ? 'is-overdue'
                   : deadlineState === 'due_today'
                     ? 'is-due-today'
                     : ''
               }`}
+              onClick={(event) => handleOpenTarget(event, { tab: 'overview', section: 'dates' })}
+              title={`${dateDisplay} — Jump to Dates`}
+              aria-label={`${dateDisplay}. Jump to Dates in Overview tab`}
             >
               <Calendar size={13} aria-hidden="true" />
               <span>{dateDisplay}</span>
-            </span>
+            </button>
           ) : (
             <span className="task-dates is-muted">No dates</span>
           )}
 
+          {hasNotes && (
+            <button
+              type="button"
+              tabIndex={isOverlay ? -1 : undefined}
+              className="note-indicator task-meta-chip-btn"
+              onClick={(event) => handleOpenTarget(event, { tab: 'overview', section: 'notes' })}
+              title={`${task.notes.trim().slice(0, 140)} — Jump to Notes`}
+              aria-label="Has instructions. Jump to Notes in Overview tab"
+            >
+              <FileText size={13} aria-hidden="true" />
+            </button>
+          )}
+
+          {recurrenceLabel && (
+            <button
+              type="button"
+              tabIndex={isOverlay ? -1 : undefined}
+              className="note-indicator v2-meta-chip task-meta-chip-btn"
+              onClick={(event) => handleOpenTarget(event, { tab: 'plan', section: 'recurrence' })}
+              title={`${recurrenceLabel} — Jump to Recurrence`}
+              aria-label={`${recurrenceLabel}. Jump to Recurrence in People & Plan tab`}
+            >
+              <Repeat size={12} aria-hidden="true" />
+            </button>
+          )}
+
+          {hasCollabNote && (
+            <button
+              type="button"
+              tabIndex={isOverlay ? -1 : undefined}
+              className="note-indicator note-indicator--collab task-meta-chip-btn"
+              onClick={(event) => handleOpenTarget(event, { tab: 'plan', section: 'collabNote' })}
+              title={`Collaborator note: ${task.collaboratorNote.trim().slice(0, 140)} — Jump to Collaborator Note`}
+              aria-label="Has collaborator note. Jump to Collaborator Note in People & Plan tab"
+            >
+              <MessageSquare size={13} aria-hidden="true" />
+            </button>
+          )}
+
+          {bulletCount > 0 && (
+            <button
+              type="button"
+              tabIndex={isOverlay ? -1 : undefined}
+              className="note-indicator v2-meta-chip task-meta-chip-btn"
+              onClick={(event) => handleOpenTarget(event, { tab: 'bullets' })}
+              title={`${bulletCount} bullet ${bulletCount === 1 ? 'point' : 'points'} — Open Bullet Points`}
+              aria-label={`${bulletCount} bullet points. Open Bullet Points tab`}
+            >
+              <List size={12} aria-hidden="true" />
+              <span>{bulletCount}</span>
+            </button>
+          )}
+
           {subtasks.length > 0 && (
-            <span
-              className={`v2-checklist-pill${
+            <button
+              type="button"
+              tabIndex={isOverlay ? -1 : undefined}
+              className={`v2-checklist-pill task-meta-chip-btn${
                 completedSubtasks === subtasks.length ? ' is-complete' : ''
               }`}
-              title={`${completedSubtasks} of ${subtasks.length} subtasks completed`}
+              onClick={(event) => handleOpenTarget(event, { tab: 'checklist' })}
+              title={`${completedSubtasks} of ${subtasks.length} subtasks completed — Open Checklist`}
+              aria-label={`${completedSubtasks} of ${subtasks.length} checklist items. Open Checklist tab`}
             >
               <CheckSquare size={11} aria-hidden="true" />
               <span>
                 {completedSubtasks}/{subtasks.length}
               </span>
-            </span>
-          )}
-
-          {bulletCount > 0 && (
-            <span
-              className="note-indicator v2-meta-chip"
-              title={`${bulletCount} bullet ${bulletCount === 1 ? 'point' : 'points'}`}
-              aria-label={`${bulletCount} bullet points`}
-            >
-              <List size={12} aria-hidden="true" />
-              <span>{bulletCount}</span>
-            </span>
+            </button>
           )}
 
           {imageCount > 0 && (
-            <span
-              className="note-indicator v2-meta-chip"
-              title={`${imageCount} ${imageCount === 1 ? 'image' : 'images'} attached`}
-              aria-label={`${imageCount} attached images`}
+            <button
+              type="button"
+              tabIndex={isOverlay ? -1 : undefined}
+              className="note-indicator v2-meta-chip task-meta-chip-btn"
+              onClick={(event) => handleOpenTarget(event, { tab: 'media' })}
+              title={`${imageCount} ${imageCount === 1 ? 'image' : 'images'} attached — Open Media & Links`}
+              aria-label={`${imageCount} attached images. Open Media & Links tab`}
             >
               <ImageIcon size={12} aria-hidden="true" />
               <span>{imageCount}</span>
-            </span>
+            </button>
           )}
 
           {linkCount > 0 && (
-            <span
-              className="note-indicator v2-meta-chip"
-              title={`${linkCount} reference ${linkCount === 1 ? 'link' : 'links'}`}
-              aria-label={`${linkCount} reference links`}
+            <button
+              type="button"
+              tabIndex={isOverlay ? -1 : undefined}
+              className="note-indicator v2-meta-chip task-meta-chip-btn"
+              onClick={(event) => handleOpenTarget(event, { tab: 'media' })}
+              title={`${linkCount} reference ${linkCount === 1 ? 'link' : 'links'} — Open Media & Links`}
+              aria-label={`${linkCount} reference links. Open Media & Links tab`}
             >
               <Link2 size={12} aria-hidden="true" />
               <span>{linkCount}</span>
-            </span>
-          )}
-
-          {recurrenceLabel && (
-            <span
-              className="note-indicator v2-meta-chip"
-              title={recurrenceLabel}
-              aria-label={recurrenceLabel}
-            >
-              <Repeat size={12} aria-hidden="true" />
-            </span>
-          )}
-
-          {hasNotes && (
-            <span
-              className="note-indicator"
-              title={task.notes.trim().slice(0, 140)}
-              aria-label="Has instructions"
-            >
-              <FileText size={13} aria-hidden="true" />
-            </span>
+            </button>
           )}
 
           {commentCount > 0 && (
-            <span
-              className="note-indicator v2-meta-chip"
-              title={`${commentCount} ${commentCount === 1 ? 'comment' : 'comments'}`}
-              aria-label={`${commentCount} comments`}
+            <button
+              type="button"
+              tabIndex={isOverlay ? -1 : undefined}
+              className="note-indicator v2-meta-chip task-meta-chip-btn"
+              onClick={(event) => handleOpenTarget(event, { tab: 'overview', openComments: true })}
+              title={`${commentCount} ${commentCount === 1 ? 'comment' : 'comments'} — Open Comments`}
+              aria-label={`${commentCount} comments. Open Comments`}
             >
               <MessageSquare size={12} aria-hidden="true" />
               <span>{commentCount}</span>
-            </span>
-          )}
-
-          {hasCollabNote && (
-            <span
-              className="note-indicator note-indicator--collab"
-              title={`Collaborator note: ${task.collaboratorNote.trim().slice(0, 140)}`}
-              aria-label="Has collaborator note"
-            >
-              <MessageSquare size={13} aria-hidden="true" />
-            </span>
+            </button>
           )}
         </div>
 

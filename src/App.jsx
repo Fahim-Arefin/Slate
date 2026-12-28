@@ -63,7 +63,7 @@ import {
   uploadTaskImage,
   uploadUserAvatar,
 } from './services/v2Api';
-import { getTaskDeadlineState, getTodayISO, sortColumnTasks } from './utils/dates';
+import { formatShortDate, getTaskDeadlineState, getTodayISO, sortColumnTasks } from './utils/dates';
 import { DRAFTS_CHANGED_EVENT, scanSavedDrafts } from './utils/taskDrafts';
 import { createTaskId } from './utils/storage';
 
@@ -74,9 +74,64 @@ const ACTIVE_PROJECT_STORAGE_KEY = 'slate-active-project';
 const PROJECT_VIEW_STORAGE_KEY = 'slate-project-view';
 const SIDEBAR_WIDTH_STORAGE_KEY = 'slate-sidebar-width';
 const AUTO_RESET_FILTERS_STORAGE_KEY = 'slate-auto-reset-filters';
+const SORT_STORAGE_KEY = 'slate-board-sort-v1';
+const VALID_SORT_MODES = new Set(['manual', 'smart', 'due_date', 'priority', 'title']);
+const BOARD_COLUMN_IDS = ['todo', 'in_progress', 'done'];
+const RECURRENCE_NOUNS = {
+  daily: 'daily',
+  weekdays: 'weekday',
+  weekly: 'weekly',
+  monthly: 'monthly',
+};
+
+function isFinitePos(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function computeCapturedPosition(task, allTasks, fallbackProjectId, currentSortBy, currentTodayISO) {
+  if (!task || task.status === 'done') return null;
+  if (currentSortBy === 'manual' && isFinitePos(task.position)) {
+    return task.position;
+  }
+  const taskProj = task.projectId || fallbackProjectId;
+  const colTasks = allTasks.filter(
+    (t) => t.status === task.status && (t.projectId || fallbackProjectId) === taskProj,
+  );
+  const sorted = sortColumnTasks(colTasks, task.status, currentTodayISO, currentSortBy);
+  const idx = sorted.findIndex((t) => t.id === task.id);
+  if (idx === -1) {
+    return isFinitePos(task.position) ? task.position : 1000;
+  }
+  const prev = idx > 0 ? sorted[idx - 1] : null;
+  const next = idx < sorted.length - 1 ? sorted[idx + 1] : null;
+  const prevPos = prev && isFinitePos(prev.position) ? prev.position : null;
+  const nextPos = next && isFinitePos(next.position) ? next.position : null;
+  if (prevPos !== null && nextPos !== null && nextPos - prevPos > 0.001) {
+    return (prevPos + nextPos) / 2;
+  }
+  if (nextPos !== null && prevPos === null) {
+    return nextPos - 1000;
+  }
+  if (prevPos !== null && nextPos === null) {
+    return prevPos + 1000;
+  }
+  return isFinitePos(task.position) ? task.position : (idx + 1) * 1000;
+}
 const DEFAULT_SIDEBAR_WIDTH = 270;
 const MIN_SIDEBAR_WIDTH = 220;
 const MAX_SIDEBAR_WIDTH = 440;
+
+function getInitialSortBy() {
+  try {
+    const stored = localStorage.getItem(SORT_STORAGE_KEY);
+    if (stored && VALID_SORT_MODES.has(stored)) {
+      return stored;
+    }
+  } catch {
+    // Ignore blocked storage.
+  }
+  return 'smart';
+}
 
 function getInitialProjectView() {
   try {
@@ -217,13 +272,20 @@ export default function App() {
   const [viewFilter, setViewFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [assigneeFilter, setAssigneeFilter] = useState('all');
+  const [listStatusFilter, setListStatusFilter] = useState('all');
+  const [listSortBy, setListSortBy] = useState('smart');
+  const [calendarStatusFilter, setCalendarStatusFilter] = useState('all');
+  const [calendarShowUnscheduled, setCalendarShowUnscheduled] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState('smart');
+  const [sortBy, setSortBy] = useState(() => getInitialSortBy());
   const [autoResetFilters, setAutoResetFilters] = useState(() => getInitialAutoResetFilters());
   const [sidebarWidth, setSidebarWidth] = useState(() => getInitialSidebarWidth());
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
+  const [modalInitialTab, setModalInitialTab] = useState('overview');
+  const [modalInitialOpenComments, setModalInitialOpenComments] = useState(false);
+  const [modalInitialSection, setModalInitialSection] = useState(null);
   const [defaultStatus, setDefaultStatus] = useState('todo');
   const [toasts, setToasts] = useState([]);
   const [confirmDialog, setConfirmDialog] = useState(null);
@@ -237,14 +299,43 @@ export default function App() {
   const sidebarResizeCleanupRef = useRef(null);
   const pendingDeletesRef = useRef(new Map());
   const pendingLocalMutationsRef = useRef(new Map());
+  const inFlightMutationCountsRef = useRef(new Map());
+  const taskMutationSeqRef = useRef(new Map());
   const spawnedRecurrenceIdsRef = useRef(new Set());
   const lastFocusRefreshRef = useRef(0);
   const projectIdsRef = useRef(new Set());
   const taskIdsRef = useRef([]);
 
-  const markLocalMutation = useCallback((ids, ttlMs = 3000) => {
+  const markLocalMutation = useCallback((ids, ttlMs = 4000) => {
     const expiresAt = Date.now() + ttlMs;
     for (const id of ids) {
+      pendingLocalMutationsRef.current.set(id, expiresAt);
+    }
+  }, []);
+
+  const isLocallyMuted = useCallback((id) => {
+    if ((inFlightMutationCountsRef.current.get(id) || 0) > 0) return true;
+    const muteUntil = pendingLocalMutationsRef.current.get(id);
+    return Boolean(muteUntil && muteUntil > Date.now());
+  }, []);
+
+  const beginLocalMutation = useCallback((ids, safetyTtlMs = 15000) => {
+    const expiresAt = Date.now() + safetyTtlMs;
+    for (const id of ids) {
+      inFlightMutationCountsRef.current.set(id, (inFlightMutationCountsRef.current.get(id) || 0) + 1);
+      pendingLocalMutationsRef.current.set(id, expiresAt);
+    }
+  }, []);
+
+  const endLocalMutation = useCallback((ids, postMuteMs = 4000) => {
+    const expiresAt = Date.now() + postMuteMs;
+    for (const id of ids) {
+      const nextCount = (inFlightMutationCountsRef.current.get(id) || 0) - 1;
+      if (nextCount <= 0) {
+        inFlightMutationCountsRef.current.delete(id);
+      } else {
+        inFlightMutationCountsRef.current.set(id, nextCount);
+      }
       pendingLocalMutationsRef.current.set(id, expiresAt);
     }
   }, []);
@@ -409,6 +500,14 @@ export default function App() {
       // Ignore blocked storage.
     }
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SORT_STORAGE_KEY, sortBy);
+    } catch {
+      // Ignore blocked storage.
+    }
+  }, [sortBy]);
 
   useEffect(() => {
     const handleStorage = (event) => {
@@ -636,9 +735,8 @@ export default function App() {
           const rawRow = payload.new;
           if (!rawRow || !rawRow.id) return;
 
-          // Ignore our own recent optimistic mutation echoes so drag-and-drop never flickers
-          const muteUntil = pendingLocalMutationsRef.current.get(rawRow.id);
-          if (muteUntil && muteUntil > Date.now()) {
+          // Ignore our own in-flight or recent optimistic mutation echoes so drag-and-drop never flickers
+          if (isLocallyMuted(rawRow.id)) {
             return;
           }
 
@@ -781,7 +879,11 @@ export default function App() {
           pendingLocalMutationsRef.current.delete(id);
         }
       }
-      if (pendingLocalMutationsRef.current.size > 0 || pendingDeletesRef.current.size > 0) {
+      if (
+        inFlightMutationCountsRef.current.size > 0 ||
+        pendingLocalMutationsRef.current.size > 0 ||
+        pendingDeletesRef.current.size > 0
+      ) {
         return;
       }
       if (nowMs - lastFocusRefreshRef.current < 5000) return;
@@ -821,7 +923,7 @@ export default function App() {
       window.removeEventListener('focus', refreshOnResume);
       document.removeEventListener('visibilitychange', refreshOnResume);
     };
-  }, [userId, userEmail, showToast]);
+  }, [userId, userEmail, isLocallyMuted, showToast]);
 
   // Deep-link ?task=<id> auto-open after tasks load (switches to that task's project)
   useEffect(() => {
@@ -969,7 +1071,21 @@ export default function App() {
       if (viewFilter === 'due_today' && getTaskDeadlineState(task, todayISO) !== 'due_today') {
         return false;
       }
-      if (!isViewingCollabProject && assigneeFilter !== 'all') {
+      if (projectView === 'list') {
+        if (listStatusFilter === 'active' && task.status === 'done') return false;
+        if (
+          (listStatusFilter === 'todo' ||
+            listStatusFilter === 'in_progress' ||
+            listStatusFilter === 'done') &&
+          task.status !== listStatusFilter
+        ) {
+          return false;
+        }
+      } else if (projectView === 'calendar') {
+        if (calendarStatusFilter === 'open' && task.status === 'done') return false;
+        if (calendarStatusFilter === 'done' && task.status !== 'done') return false;
+      }
+      if (projectView !== 'calendar' && !isViewingCollabProject && assigneeFilter !== 'all') {
         const taskAssignee = (task.assigneeEmail || '').trim().toLowerCase();
         if (assigneeFilter === 'me') {
           if (taskAssignee || (task.userId && task.userId !== userId)) return false;
@@ -1001,8 +1117,11 @@ export default function App() {
     });
   }, [
     projectTasks,
+    projectView,
     priorityFilter,
     viewFilter,
+    listStatusFilter,
+    calendarStatusFilter,
     isViewingCollabProject,
     assigneeFilter,
     searchQuery,
@@ -1134,6 +1253,9 @@ export default function App() {
         setViewFilter('all');
         setPriorityFilter('all');
         setAssigneeFilter('all');
+        setListStatusFilter('all');
+        setCalendarStatusFilter('all');
+        setCalendarShowUnscheduled(true);
         setSearchQuery('');
       } else {
         setAssigneeFilter('all');
@@ -1291,13 +1413,19 @@ export default function App() {
     setEditingTask(null);
     setTemplateDraft(draft);
     setDefaultStatus(status);
+    setModalInitialTab('overview');
+    setModalInitialOpenComments(false);
+    setModalInitialSection(null);
     setIsModalOpen(true);
   }, []);
 
-  const handleOpenEditTask = useCallback((task) => {
+  const handleOpenEditTask = useCallback((task, options = {}) => {
     setTemplateDraft(null);
     setEditingTask(task);
     setDefaultStatus(task.status);
+    setModalInitialTab(options?.tab || 'overview');
+    setModalInitialOpenComments(Boolean(options?.openComments));
+    setModalInitialSection(options?.section || null);
     setIsModalOpen(true);
   }, []);
 
@@ -1305,6 +1433,9 @@ export default function App() {
     setIsModalOpen(false);
     setEditingTask(null);
     setTemplateDraft(null);
+    setModalInitialTab('overview');
+    setModalInitialOpenComments(false);
+    setModalInitialSection(null);
   }, []);
 
   const handleSubtasksChanged = useCallback((taskId, nextList) => {
@@ -1331,13 +1462,25 @@ export default function App() {
           setTasks((prev) =>
             prev.some((t) => t.id === nextTask.id) ? prev : [nextTask, ...prev],
           );
-          showToast({ message: `Scheduled next occurrence of "${nextTask.title}"` });
+          const ruleLabel = RECURRENCE_NOUNS[savedTask.recurrenceRule] || 'recurring';
+          const dateLabel = formatShortDate(nextTask.endDate || nextTask.startDate, todayISO);
+          const dateSuffix = dateLabel
+            ? nextTask.endDate
+              ? ` (due ${dateLabel})`
+              : ` (starts ${dateLabel})`
+            : '';
+          showToast({
+            variant: 'recurrence',
+            durationMs: 7500,
+            message: `Completed "${savedTask.title}"`,
+            detail: `A new ${ruleLabel} copy was created in To Do${dateSuffix}.`,
+          });
         })
         .catch(() => {
           spawnedRecurrenceIdsRef.current.delete(savedTask.id);
         });
     },
-    [userId, tasks, showToast],
+    [userId, tasks, todayISO, showToast],
   );
 
   const triggerCompletionEmailIfNeeded = useCallback(
@@ -1379,6 +1522,19 @@ export default function App() {
             blockedReason: payload.isBlocked ? payload.blockedReason ?? '' : '',
             updatedAt: now,
           };
+          if (previousTask.status !== 'done' && payload.status === 'done') {
+            collabPatch.previousStatus = previousTask.status;
+            collabPatch.previousPosition = computeCapturedPosition(
+              previousTask,
+              tasks,
+              defaultOwnedProjectId,
+              sortBy,
+              todayISO,
+            );
+          } else if (previousTask.status === 'done' && payload.status !== 'done') {
+            collabPatch.previousStatus = null;
+            collabPatch.previousPosition = null;
+          }
 
           markLocalMutation([payload.id]);
           setTasks((prev) =>
@@ -1425,6 +1581,19 @@ export default function App() {
             : previousTask.bulletPoints || [],
           updatedAt: now,
         };
+        if (previousTask.status !== 'done' && payload.status === 'done') {
+          patch.previousStatus = previousTask.status;
+          patch.previousPosition = computeCapturedPosition(
+            previousTask,
+            tasks,
+            defaultOwnedProjectId,
+            sortBy,
+            todayISO,
+          );
+        } else if (previousTask.status === 'done' && payload.status !== 'done') {
+          patch.previousStatus = null;
+          patch.previousPosition = null;
+        }
 
         const prevAssignee = (previousTask.assigneeEmail || '').trim().toLowerCase();
         const nextAssignee = (payload.assigneeEmail || '').trim().toLowerCase();
@@ -1589,6 +1758,8 @@ export default function App() {
       defaultOwnedProjectId,
       effectiveProjectId,
       isViewingCollabProject,
+      sortBy,
+      todayISO,
       markLocalMutation,
       handleCloseModal,
       showToast,
@@ -1617,7 +1788,7 @@ export default function App() {
   );
 
   const handleMoveTask = useCallback(
-    (taskId, nextStatus) => {
+    (taskId, nextStatus, options = {}) => {
       if (!userId) return;
       const previousTask = tasks.find((task) => task.id === taskId);
       if (!previousTask || previousTask.status === nextStatus) return;
@@ -1633,44 +1804,98 @@ export default function App() {
         (min, t) => (typeof t.position === 'number' && t.position < min ? t.position : min),
         1000,
       );
-      const nextPosition = targetColumnTasks.length > 0 ? minPos - 1000 : 1000;
+      let nextPosition = targetColumnTasks.length > 0 ? minPos - 1000 : 1000;
+      const patch = {
+        status: nextStatus,
+        position: nextPosition,
+        updatedAt: now,
+      };
 
-      markLocalMutation([taskId]);
+      if (previousTask.status !== 'done' && nextStatus === 'done') {
+        patch.previousStatus = previousTask.status;
+        patch.previousPosition = computeCapturedPosition(
+          previousTask,
+          tasks,
+          defaultOwnedProjectId,
+          sortBy,
+          todayISO,
+        );
+      } else if (previousTask.status === 'done' && nextStatus !== 'done') {
+        if (
+          options.restorePosition &&
+          nextStatus === previousTask.previousStatus &&
+          isFinitePos(previousTask.previousPosition)
+        ) {
+          nextPosition = previousTask.previousPosition;
+          patch.position = nextPosition;
+        }
+        patch.previousStatus = null;
+        patch.previousPosition = null;
+      }
+
+      const moveSeq = (taskMutationSeqRef.current.get(taskId) || 0) + 1;
+      taskMutationSeqRef.current.set(taskId, moveSeq);
+      beginLocalMutation([taskId]);
       flushSync(() => {
         setTasks((prev) =>
           prev.map((task) =>
-            task.id === taskId
-              ? { ...task, status: nextStatus, position: nextPosition, updatedAt: now }
-              : task,
+            task.id === taskId ? { ...task, ...patch } : task,
           ),
         );
       });
 
-      runSync(() =>
-        updateTask(taskId, { status: nextStatus, position: nextPosition, updatedAt: now }),
-      )
+      runSync(() => updateTask(taskId, patch))
         .then((saved) => {
           triggerCompletionEmailIfNeeded(previousTask, saved);
         })
         .catch((err) => {
-          setTasks((prev) =>
-            prev.map((task) => (task.id === previousTask.id ? previousTask : task)),
-          );
+          if (taskMutationSeqRef.current.get(taskId) === moveSeq) {
+            setTasks((prev) =>
+              prev.map((task) => (task.id === previousTask.id ? previousTask : task)),
+            );
+          }
           showToast({
             message: err?.message || 'Failed to move task.',
             variant: 'error',
           });
+        })
+        .finally(() => {
+          endLocalMutation([taskId], 4000);
         });
     },
-    [userId, tasks, runSync, showToast, triggerCompletionEmailIfNeeded],
+    [
+      userId,
+      tasks,
+      defaultOwnedProjectId,
+      sortBy,
+      todayISO,
+      beginLocalMutation,
+      endLocalMutation,
+      runSync,
+      showToast,
+      triggerCompletionEmailIfNeeded,
+    ],
   );
 
   const handleToggleDone = useCallback(
     (task) => {
       if (!task) return;
-      handleMoveTask(task.id, task.status === 'done' ? 'todo' : 'done');
+      if (task.status === 'done') {
+        const targetStatus =
+          task.previousStatus === 'in_progress' || task.previousStatus === 'todo'
+            ? task.previousStatus
+            : 'todo';
+        handleMoveTask(task.id, targetStatus, { restorePosition: true });
+        showToast({
+          message: `Reopened "${task.title}" back to ${
+            targetStatus === 'in_progress' ? 'In Progress' : 'To Do'
+          }`,
+        });
+        return;
+      }
+      handleMoveTask(task.id, 'done');
     },
-    [handleMoveTask],
+    [handleMoveTask, showToast],
   );
 
   const handleReorderTask = useCallback(
@@ -1679,7 +1904,7 @@ export default function App() {
       const previousTask = tasks.find((task) => task.id === taskId);
       if (!previousTask) return;
 
-      // P0 #3: Compute reorder/reindex against the FULL unfiltered column so hidden tasks are never clobbered
+      // Compute reorder/reindex against the FULL unfiltered column so hidden tasks are never clobbered
       const fullColumnSorted = sortColumnTasks(
         projectTasks.filter((t) => t.status === targetColumnId),
         targetColumnId,
@@ -1720,6 +1945,12 @@ export default function App() {
       const positionUpdates = new Map();
       let needBulkReindex = switchedToManual;
 
+      const canEditTask = (item) =>
+        item.id === taskId ||
+        !item.userId ||
+        item.userId === userId ||
+        Boolean(userEmail && item.assigneeEmail && item.assigneeEmail.trim().toLowerCase() === userEmail);
+
       if (!needBulkReindex) {
         const prevNeighbor = fullInsertIndex > 0 ? fullWithoutDragged[fullInsertIndex - 1] : null;
         const nextNeighbor =
@@ -1748,27 +1979,63 @@ export default function App() {
       }
 
       if (needBulkReindex) {
-        reorderedColumn.forEach((item, idx) => {
-          const nextPos = (idx + 1) * 1000;
-          const canEditItem =
-            item.id === taskId ||
-            !item.userId ||
-            item.userId === userId ||
-            (item.assigneeEmail && item.assigneeEmail.trim().toLowerCase() === userEmail);
-          if (canEditItem && (item.id === taskId || item.position !== nextPos)) {
-            positionUpdates.set(item.id, nextPos);
-          }
-        });
+        // When switching into Manual mode, freeze the exact visual order across ALL 3 columns
+        const columnsToReindex = switchedToManual ? BOARD_COLUMN_IDS : [targetColumnId];
+        for (const colId of columnsToReindex) {
+          const orderedList =
+            colId === targetColumnId
+              ? reorderedColumn
+              : sortColumnTasks(
+                  projectTasks.filter((t) => t.status === colId && t.id !== taskId),
+                  colId,
+                  todayISO,
+                  sortBy,
+                );
+          orderedList.forEach((item, idx) => {
+            const nextPos = (idx + 1) * 1000;
+            if (canEditTask(item) && (item.id === taskId || item.position !== nextPos)) {
+              positionUpdates.set(item.id, nextPos);
+            }
+          });
+        }
       }
 
-      // Snapshot ALL mutated tasks before bulk reindex so .catch rolls back every affected task
-      const previousById = new Map();
-      for (const id of positionUpdates.keys()) {
-        const found = tasks.find((t) => t.id === id);
-        if (found) previousById.set(id, found);
+      const draggedPos = positionUpdates.get(taskId);
+      const draggedExtraPatch = {};
+      if (previousTask.status !== 'done' && targetColumnId === 'done') {
+        draggedExtraPatch.previousStatus = previousTask.status;
+        if (switchedToManual) {
+          const preDragSorted = sortColumnTasks(
+            projectTasks.filter((t) => t.status === previousTask.status),
+            previousTask.status,
+            todayISO,
+            sortBy,
+          );
+          const origIdx = preDragSorted.findIndex((t) => t.id === taskId);
+          draggedExtraPatch.previousPosition = origIdx <= 0 ? 500 : origIdx * 1000 + 500;
+        } else {
+          draggedExtraPatch.previousPosition = isFinitePos(previousTask.position)
+            ? previousTask.position
+            : 1000;
+        }
+      } else if (previousTask.status === 'done' && targetColumnId !== 'done') {
+        draggedExtraPatch.previousStatus = null;
+        draggedExtraPatch.previousPosition = null;
       }
 
-      markLocalMutation(Array.from(positionUpdates.keys()));
+      const mutatedIds = Array.from(positionUpdates.keys());
+      const neighborEntries = Array.from(positionUpdates.entries()).filter(([id]) => id !== taskId);
+
+      // Track per-task sequence so stale failures never roll back a newer drag
+      const seqById = new Map();
+      for (const id of mutatedIds) {
+        const nextSeq = (taskMutationSeqRef.current.get(id) || 0) + 1;
+        taskMutationSeqRef.current.set(id, nextSeq);
+        seqById.set(id, nextSeq);
+      }
+      const dragSeq = seqById.get(taskId);
+
+      beginLocalMutation(mutatedIds);
 
       // Synchronous optimistic paint inside the drop tick — zero frame flicker or jump-back
       flushSync(() => {
@@ -1781,7 +2048,8 @@ export default function App() {
               return {
                 ...task,
                 status: targetColumnId,
-                position: positionUpdates.get(taskId),
+                position: draggedPos,
+                ...draggedExtraPatch,
                 updatedAt: now,
               };
             }
@@ -1801,39 +2069,55 @@ export default function App() {
         showToast({ message: 'Switched sort to Manual (Custom Order)' });
       }
 
-      // Sync dragged task + any re-indexed neighbors in background
-      const syncPromises = Array.from(positionUpdates.entries()).map(([id, pos]) => {
-        const patch =
-          id === taskId
-            ? { status: targetColumnId, position: pos, updatedAt: now }
-            : { position: pos, updatedAt: now };
-        return updateTask(id, patch);
-      });
+      // Persist the dragged task FIRST, then neighbor position updates in small chunks of 4
+      runSync(async () => {
+        const savedDragged = await updateTask(taskId, {
+          status: targetColumnId,
+          position: draggedPos,
+          ...draggedExtraPatch,
+          updatedAt: now,
+        });
 
-      runSync(() => Promise.all(syncPromises))
-        .then((savedRows) => {
-          const savedDragged = savedRows.find((r) => r.id === taskId);
+        const CHUNK_SIZE = 4;
+        for (let i = 0; i < neighborEntries.length; i += CHUNK_SIZE) {
+          const chunk = neighborEntries.slice(i, i + CHUNK_SIZE);
+          await Promise.allSettled(
+            chunk.map(([id, pos]) => updateTask(id, { position: pos, updatedAt: now })),
+          );
+        }
+
+        return savedDragged;
+      })
+        .then((savedDragged) => {
           if (savedDragged) {
             triggerCompletionEmailIfNeeded(previousTask, savedDragged);
           }
         })
         .catch((err) => {
-          setTasks((prev) =>
-            prev.map((task) => (previousById.has(task.id) ? previousById.get(task.id) : task)),
-          );
-          showToast({
-            message: err?.message || 'Failed to save new task order.',
-            variant: 'error',
-          });
+          // Only roll back the dragged task if its own update failed and wasn't superseded
+          if (taskMutationSeqRef.current.get(taskId) === dragSeq) {
+            setTasks((prev) =>
+              prev.map((task) => (task.id === previousTask.id ? previousTask : task)),
+            );
+            showToast({
+              message: err?.message || 'Failed to save new task order.',
+              variant: 'error',
+            });
+          }
+        })
+        .finally(() => {
+          endLocalMutation(mutatedIds, 4000);
         });
     },
     [
       userId,
+      userEmail,
       tasks,
       projectTasks,
       todayISO,
       sortBy,
-      markLocalMutation,
+      beginLocalMutation,
+      endLocalMutation,
       runSync,
       showToast,
       triggerCompletionEmailIfNeeded,
@@ -1983,6 +2267,9 @@ export default function App() {
     setViewFilter('all');
     setPriorityFilter('all');
     setAssigneeFilter('all');
+    setListStatusFilter('all');
+    setCalendarStatusFilter('all');
+    setCalendarShowUnscheduled(true);
     setSearchQuery('');
   }, []);
 
@@ -2322,10 +2609,22 @@ export default function App() {
   }
 
   const activeFilterCount =
-    (viewFilter !== 'all' ? 1 : 0) +
-    (priorityFilter !== 'all' ? 1 : 0) +
-    (!isViewingCollabProject && assigneeFilter !== 'all' ? 1 : 0) +
-    (searchQuery.trim() ? 1 : 0);
+    projectView === 'list'
+      ? (viewFilter !== 'all' ? 1 : 0) +
+        (listStatusFilter !== 'all' ? 1 : 0) +
+        (priorityFilter !== 'all' ? 1 : 0) +
+        (!isViewingCollabProject && assigneeFilter !== 'all' ? 1 : 0) +
+        (searchQuery.trim() ? 1 : 0)
+      : projectView === 'calendar'
+        ? (viewFilter !== 'all' ? 1 : 0) +
+          (calendarStatusFilter !== 'all' ? 1 : 0) +
+          (priorityFilter !== 'all' ? 1 : 0) +
+          (!calendarShowUnscheduled ? 1 : 0) +
+          (searchQuery.trim() ? 1 : 0)
+        : (viewFilter !== 'all' ? 1 : 0) +
+          (priorityFilter !== 'all' ? 1 : 0) +
+          (!isViewingCollabProject && assigneeFilter !== 'all' ? 1 : 0) +
+          (searchQuery.trim() ? 1 : 0);
 
   return (
     <div className="app-shell">
@@ -2377,6 +2676,7 @@ export default function App() {
           onOpenTemplates={() => setIsTemplatesOpen(true)}
           ownedProjects={ownedProjects}
           collabProjects={collabProjects}
+          profilesByEmail={profilesByEmail}
           projectLimit={projectLimit}
           activeProjectId={effectiveProjectId}
           isViewingCollabProject={isViewingCollabProject}
@@ -2439,6 +2739,14 @@ export default function App() {
             onPriorityChange={setPriorityFilter}
             assigneeFilter={assigneeFilter}
             onAssigneeChange={setAssigneeFilter}
+            listStatusFilter={listStatusFilter}
+            onListStatusChange={setListStatusFilter}
+            listSortBy={listSortBy}
+            onListSortChange={setListSortBy}
+            calendarStatusFilter={calendarStatusFilter}
+            onCalendarStatusChange={setCalendarStatusFilter}
+            calendarShowUnscheduled={calendarShowUnscheduled}
+            onToggleCalendarShowUnscheduled={setCalendarShowUnscheduled}
             collaborators={collaborators}
             activeFilterCount={activeFilterCount}
             onResetFilters={handleResetFilters}
@@ -2465,6 +2773,9 @@ export default function App() {
         isOpen={isModalOpen}
         editingTask={editingTask}
         templateDraft={templateDraft}
+        initialTab={modalInitialTab}
+        initialOpenComments={modalInitialOpenComments}
+        initialSection={modalInitialSection}
         defaultStatus={defaultStatus}
         defaultProjectId={!isViewingCollabProject ? effectiveProjectId : defaultOwnedProjectId}
         ownedProjects={ownedProjects}

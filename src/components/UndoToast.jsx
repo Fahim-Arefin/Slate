@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Info, Undo2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Info, Repeat, Undo2, X } from 'lucide-react';
 
 const TOAST_DURATION_MS = 5000;
 
@@ -13,9 +13,11 @@ function ToastItem({ toast, onUndo, onDismiss }) {
   const tone =
     toast.variant === 'error'
       ? 'error'
-      : toast.onUndo
-        ? 'undo'
-        : 'success';
+      : toast.variant === 'recurrence'
+        ? 'recurrence'
+        : toast.onUndo
+          ? 'undo'
+          : 'success';
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -64,7 +66,14 @@ function ToastItem({ toast, onUndo, onDismiss }) {
     startTimer();
   };
 
-  const StatusIcon = tone === 'error' ? AlertCircle : tone === 'undo' ? Info : CheckCircle2;
+  const StatusIcon =
+    tone === 'error'
+      ? AlertCircle
+      : tone === 'recurrence'
+        ? Repeat
+        : tone === 'undo'
+          ? Info
+          : CheckCircle2;
 
   return (
     <div
@@ -79,7 +88,10 @@ function ToastItem({ toast, onUndo, onDismiss }) {
       <span className={`toast-status-icon toast-status-icon--${tone}`} aria-hidden="true">
         <StatusIcon size={16} />
       </span>
-      <span className="toast-message">{toast.message}</span>
+      <div className="toast-text">
+        <span className="toast-message">{toast.message}</span>
+        {toast.detail && <span className="toast-detail">{toast.detail}</span>}
+      </div>
       <div className="toast-actions">
         {toast.onUndo && (
           <button
@@ -148,7 +160,7 @@ export default function UndoToast({ toasts = [], onUndo, onDismiss }) {
   return (
     <div role="region" aria-label="Notifications" className="toast-region">
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
-        {latest ? latest.message : ''}
+        {latest ? (latest.detail ? `${latest.message} ${latest.detail}` : latest.message) : ''}
       </div>
 
       <div

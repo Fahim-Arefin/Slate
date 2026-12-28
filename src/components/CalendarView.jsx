@@ -27,7 +27,12 @@ function buildCalendarDays(year, month) {
   return cells;
 }
 
-export default function CalendarView({ tasks = [], todayISO: todayISOProp, onEditTask }) {
+export default function CalendarView({
+  tasks = [],
+  todayISO: todayISOProp,
+  showUnscheduled = true,
+  onEditTask,
+}) {
   const todayISO = todayISOProp || getTodayISO();
   const [cursor, setCursor] = useState(() => {
     const now = new Date();
@@ -182,7 +187,7 @@ export default function CalendarView({ tasks = [], todayISO: todayISOProp, onEdi
         })}
       </div>
 
-      {unscheduledTasks.length > 0 && (
+      {showUnscheduled && unscheduledTasks.length > 0 && (
         <div className="v2-cal-unscheduled" aria-label="Unscheduled tasks">
           <div className="v2-cal-unscheduled-header">
             <span className="v2-cal-unscheduled-title">Unscheduled</span>
