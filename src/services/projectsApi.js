@@ -9,23 +9,39 @@ function requireClient() {
   return supabase;
 }
 
+export const PROJECT_STATUS_VALUES = [
+  'active',
+  'building',
+  'maintenance',
+  'learning',
+  'on_hold',
+  'completed',
+];
+
 export function mapProjectRow(row) {
   return {
     id: row.id,
     ownerId: row.owner_id,
     ownerEmail: (row.owner_email || '').trim().toLowerCase(),
     name: row.name,
+    description: typeof row.description === 'string' ? row.description : '',
+    projectStatus: PROJECT_STATUS_VALUES.includes(row.project_status)
+      ? row.project_status
+      : 'active',
     position: typeof row.position === 'number' ? row.position : 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
+const PROJECT_SELECT_COLUMNS =
+  'id, owner_id, owner_email, name, description, project_status, position, created_at, updated_at';
+
 export async function fetchProjects() {
   const client = requireClient();
   const { data, error } = await client
     .from('projects')
-    .select('id, owner_id, owner_email, name, position, created_at, updated_at')
+    .select(PROJECT_SELECT_COLUMNS)
     .order('position', { ascending: true })
     .order('created_at', { ascending: true });
 
@@ -80,7 +96,7 @@ export async function createProject(ownerId, ownerEmail, name) {
       owner_email: (ownerEmail || '').trim().toLowerCase(),
       name: cleanName,
     })
-    .select('id, owner_id, owner_email, name, position, created_at, updated_at')
+    .select(PROJECT_SELECT_COLUMNS)
     .single();
 
   if (error) {
@@ -106,7 +122,28 @@ export async function renameProject(projectId, name) {
       updated_at: new Date().toISOString(),
     })
     .eq('id', projectId)
-    .select('id, owner_id, owner_email, name, position, created_at, updated_at')
+    .select(PROJECT_SELECT_COLUMNS)
+    .single();
+
+  if (error) throw error;
+  return mapProjectRow(data);
+}
+
+export async function updateProjectSummary(projectId, { description, projectStatus }) {
+  const client = requireClient();
+  const patch = { updated_at: new Date().toISOString() };
+  if (description !== undefined) {
+    patch.description = String(description || '').trim().slice(0, 500);
+  }
+  if (projectStatus !== undefined && PROJECT_STATUS_VALUES.includes(projectStatus)) {
+    patch.project_status = projectStatus;
+  }
+
+  const { data, error } = await client
+    .from('projects')
+    .update(patch)
+    .eq('id', projectId)
+    .select(PROJECT_SELECT_COLUMNS)
     .single();
 
   if (error) throw error;

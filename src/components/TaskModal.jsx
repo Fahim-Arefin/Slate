@@ -1480,6 +1480,12 @@ export default function TaskModal({
     if (!dialog) return undefined;
 
     const isOutside = (event) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('.date-picker-popover, .custom-select-menu')
+      ) {
+        return false;
+      }
       const rect = dialog.getBoundingClientRect();
       return (
         event.clientX < rect.left ||

@@ -7,9 +7,11 @@ export function computeDropdownPosition(
   triggerRect,
   viewport = { innerWidth: 1280, innerHeight: 720 },
   preferredMinWidth = 160,
+  preferredMaxHeight = 240,
 ) {
   const vw = Math.max(240, Number(viewport?.innerWidth) || 1280);
   const vh = Math.max(240, Number(viewport?.innerHeight) || 720);
+  const maxMenuHeight = Math.max(120, Number(preferredMaxHeight) || 240);
 
   const rectLeft = Number(triggerRect?.left) || 0;
   const rectTop = Number(triggerRect?.top) || 0;
@@ -26,7 +28,7 @@ export function computeDropdownPosition(
   const placeAbove = spaceBelow < 220 && spaceAbove > spaceBelow;
 
   if (placeAbove) {
-    const maxHeight = Math.max(80, Math.min(240, spaceAbove - 12));
+    const maxHeight = Math.max(80, Math.min(maxMenuHeight, spaceAbove - 12));
     return {
       placement: 'top',
       top: undefined,
@@ -38,7 +40,7 @@ export function computeDropdownPosition(
     };
   }
 
-  const maxHeight = Math.max(80, Math.min(240, spaceBelow - 12));
+  const maxHeight = Math.max(80, Math.min(maxMenuHeight, spaceBelow - 12));
   return {
     placement: 'bottom',
     top: Math.round(rectBottom + 4),

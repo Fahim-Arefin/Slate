@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Calendar, Folder, Kanban, List, Plus, Users } from 'lucide-react';
+import { BookOpen, Calendar, Folder, Kanban, List, Plus, Users } from 'lucide-react';
 import { sortColumnTasks } from '../utils/dates';
 import BoardToolbar from './BoardToolbar';
 import CalendarView from './CalendarView';
@@ -39,6 +39,8 @@ function prefersReducedMotion() {
 export default function KanbanBoard({
   activeProject = null,
   isViewingCollabProject = false,
+  projectInfoCount = 0,
+  onOpenProjectInfo,
   projectView = 'board',
   onChangeProjectView,
   tasks,
@@ -710,6 +712,20 @@ export default function KanbanBoard({
             <span className={`project-role-pill${isViewingCollabProject ? ' is-collab' : ''}`}>
               {isViewingCollabProject ? 'Collaboration' : 'My Project'}
             </span>
+            {onOpenProjectInfo && (
+              <button
+                type="button"
+                className="project-info-trigger-btn"
+                onClick={onOpenProjectInfo}
+                title="Open Project Info & Pinned Hub"
+              >
+                <BookOpen size={14} aria-hidden="true" />
+                <span>Project Info</span>
+                {projectInfoCount > 0 && (
+                  <span className="project-info-trigger-count">{projectInfoCount}</span>
+                )}
+              </button>
+            )}
           </div>
           {isViewingCollabProject && activeProject.ownerEmail && (
             <span className="project-context-owner">

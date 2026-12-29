@@ -9,6 +9,7 @@ import DelegatedView from './components/DelegatedView';
 import Header from './components/Header';
 import KanbanBoard from './components/KanbanBoard';
 import MyFocusView from './components/MyFocusView';
+import ProjectInfoDrawer from './components/ProjectInfoDrawer';
 import ShortcutsModal from './components/ShortcutsModal';
 import Sidebar from './components/Sidebar';
 import TaskModal from './components/TaskModal';
@@ -31,7 +32,17 @@ import {
   MAX_OWNED_PROJECTS,
   renameProject,
   reorderProjects,
+  updateProjectSummary,
 } from './services/projectsApi';
+import {
+  createProjectInfoItem,
+  deleteProjectInfoItem,
+  fetchProjectInfoItems,
+  mapProjectInfoRow,
+  reorderProjectInfoItems,
+  sortProjectInfoItems,
+  updateProjectInfoItem,
+} from './services/projectInfoApi';
 import {
   clearDoneTasks,
   createTask,
@@ -251,6 +262,12 @@ export default function App() {
   const [userTimezone, setUserTimezone] = useState(() => getBrowserTimezone() || 'Asia/Dhaka');
   const [collaborators, setCollaborators] = useState([]);
   const [isCollaboratorsOpen, setIsCollaboratorsOpen] = useState(false);
+
+  // Project Info Hub drawer state
+  const [isProjectInfoOpen, setIsProjectInfoOpen] = useState(false);
+  const [projectInfoItems, setProjectInfoItems] = useState([]);
+  const [projectInfoLoading, setProjectInfoLoading] = useState(false);
+  const projectInfoChannelSeqRef = useRef(0);
 
   // V2 state: workspace views, subtasks, notifications, templates, command palette
   const [workspaceMode, setWorkspaceMode] = useState('project');
@@ -1386,6 +1403,171 @@ export default function App() {
       });
     },
     [projects, runSync, showToast],
+  );
+
+  // Load & subscribe to Project Info items for the active project
+  useEffect(() => {
+    if (!userId || !effectiveProjectId) {
+      setProjectInfoItems([]);
+      setProjectInfoLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setProjectInfoLoading(true);
+
+    fetchProjectInfoItems(effectiveProjectId)
+      .then((rows) => {
+        if (!cancelled) setProjectInfoItems(sortProjectInfoItems(rows));
+      })
+      .catch(() => {
+        if (!cancelled) setProjectInfoItems([]);
+      })
+      .finally(() => {
+        if (!cancelled) setProjectInfoLoading(false);
+      });
+
+    if (!supabase) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const topic = `project-info-${effectiveProjectId}-${++projectInfoChannelSeqRef.current}`;
+    const channel = supabase
+      .channel(topic)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'project_info_items',
+          filter: `project_id=eq.${effectiveProjectId}`,
+        },
+        (payload) => {
+          if (cancelled) return;
+          if (payload.eventType === 'DELETE') {
+            const deletedId = payload.old?.id;
+            if (deletedId) {
+              setProjectInfoItems((prev) => prev.filter((item) => item.id !== deletedId));
+            }
+            return;
+          }
+          const mapped = mapProjectInfoRow(payload.new);
+          if (!mapped) return;
+          // If collaborator and item became private, remove it from local view
+          if (mapped.ownerId !== userId && !mapped.isShared) {
+            setProjectInfoItems((prev) => prev.filter((item) => item.id !== mapped.id));
+            return;
+          }
+          setProjectInfoItems((prev) => {
+            const exists = prev.some((item) => item.id === mapped.id);
+            const next = exists
+              ? prev.map((item) => (item.id === mapped.id ? mapped : item))
+              : [mapped, ...prev];
+            return sortProjectInfoItems(next);
+          });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(channel);
+    };
+  }, [userId, effectiveProjectId]);
+
+  const handleUpdateProjectSummary = useCallback(
+    async ({ description, projectStatus }) => {
+      if (!effectiveProjectId) return;
+      try {
+        const updated = await runSync(() =>
+          updateProjectSummary(effectiveProjectId, { description, projectStatus }),
+        );
+        setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+        showToast({ message: 'Updated project summary' });
+      } catch (err) {
+        showToast({
+          message: err?.message || 'Could not update project summary.',
+          variant: 'error',
+        });
+        throw err;
+      }
+    },
+    [effectiveProjectId, runSync, showToast],
+  );
+
+  const handleCreateProjectInfoItem = useCallback(
+    async (payload) => {
+      if (!effectiveProjectId || !userId) return;
+      const nextSortOrder =
+        projectInfoItems.reduce((max, item) => Math.max(max, item.sortOrder ?? 0), -1) + 1;
+      const created = await runSync(() =>
+        createProjectInfoItem({
+          ...payload,
+          projectId: effectiveProjectId,
+          ownerId: userId,
+          sortOrder:
+            typeof payload?.sortOrder === 'number' ? payload.sortOrder : nextSortOrder,
+        }),
+      );
+      setProjectInfoItems((prev) => {
+        if (prev.some((i) => i.id === created.id)) return prev;
+        return sortProjectInfoItems([...prev, created]);
+      });
+      showToast({ message: `Added "${created.title}" to Project Info` });
+    },
+    [effectiveProjectId, userId, projectInfoItems, runSync, showToast],
+  );
+
+  const handleUpdateProjectInfoItem = useCallback(
+    async (id, patch) => {
+      const updated = await runSync(() => updateProjectInfoItem(id, patch));
+      setProjectInfoItems((prev) =>
+        sortProjectInfoItems(prev.map((item) => (item.id === updated.id ? updated : item))),
+      );
+    },
+    [runSync],
+  );
+
+  const handleDeleteProjectInfoItem = useCallback(
+    async (id) => {
+      await runSync(() => deleteProjectInfoItem(id));
+      setProjectInfoItems((prev) => prev.filter((item) => item.id !== id));
+      showToast({ message: 'Deleted Project Info item' });
+    },
+    [runSync, showToast],
+  );
+
+  const handleReorderProjectInfoItems = useCallback(
+    async (orderedIds) => {
+      if (!effectiveProjectId || !Array.isArray(orderedIds) || orderedIds.length === 0) return;
+      let previousItems = null;
+      const orderIndex = new Map(orderedIds.map((id, idx) => [id, idx]));
+
+      setProjectInfoItems((prev) => {
+        previousItems = prev;
+        const next = prev.map((item) =>
+          orderIndex.has(item.id)
+            ? { ...item, sortOrder: orderIndex.get(item.id) }
+            : item,
+        );
+        return sortProjectInfoItems(next);
+      });
+
+      try {
+        await runSync(() => reorderProjectInfoItems(effectiveProjectId, orderedIds));
+      } catch (err) {
+        if (previousItems) {
+          setProjectInfoItems(previousItems);
+        }
+        showToast({
+          message: err?.message || 'Could not reorder project info items.',
+          variant: 'error',
+        });
+      }
+    },
+    [effectiveProjectId, runSync, showToast],
   );
 
   const handleDeleteProject = useCallback(
@@ -2821,6 +3003,8 @@ export default function App() {
           <KanbanBoard
             activeProject={activeProject}
             isViewingCollabProject={isViewingCollabProject}
+            projectInfoCount={projectInfoItems.length}
+            onOpenProjectInfo={() => setIsProjectInfoOpen(true)}
             projectView={projectView}
             onChangeProjectView={handleChangeProjectView}
             tasks={filteredTasks}
@@ -2896,6 +3080,20 @@ export default function App() {
         onClose={() => setIsCollaboratorsOpen(false)}
         onAdd={handleAddCollaborator}
         onRemove={handleRemoveCollaborator}
+      />
+
+      <ProjectInfoDrawer
+        isOpen={isProjectInfoOpen}
+        project={activeProject}
+        isOwner={!isViewingCollabProject}
+        items={projectInfoItems}
+        loading={projectInfoLoading}
+        onClose={() => setIsProjectInfoOpen(false)}
+        onUpdateSummary={handleUpdateProjectSummary}
+        onCreateItem={handleCreateProjectInfoItem}
+        onUpdateItem={handleUpdateProjectInfoItem}
+        onDeleteItem={handleDeleteProjectInfoItem}
+        onReorderItems={handleReorderProjectInfoItems}
       />
 
       <CommandPalette

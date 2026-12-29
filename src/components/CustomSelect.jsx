@@ -33,6 +33,7 @@ export default function CustomSelect({
   placeholder = 'Select…',
   className = '',
   menuClassName = '',
+  maxMenuHeight = 240,
 }) {
   const wrapRef = useRef(null);
   const triggerRef = useRef(null);
@@ -50,10 +51,15 @@ export default function CustomSelect({
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
-    const pos = computeDropdownPosition(rect, {
-      innerWidth: window.innerWidth,
-      innerHeight: window.innerHeight,
-    });
+    const pos = computeDropdownPosition(
+      rect,
+      {
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+      },
+      160,
+      maxMenuHeight,
+    );
     setMenuStyle({
       position: 'fixed',
       top: pos.top !== undefined ? `${pos.top}px` : 'auto',
@@ -63,7 +69,7 @@ export default function CustomSelect({
       maxWidth: `${pos.maxWidth}px`,
       maxHeight: `${pos.maxHeight}px`,
     });
-  }, []);
+  }, [maxMenuHeight]);
 
   useLayoutEffect(() => {
     if (!open || disabled) {
@@ -84,7 +90,7 @@ export default function CustomSelect({
     if (restoreFocus) {
       triggerRef.current?.focus({ preventScroll: true });
     }
-  }, []);
+  }, [maxMenuHeight]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -267,7 +273,11 @@ export default function CustomSelect({
         onKeyDown={handleKeyDown}
       >
         <span className={`custom-select-value${selectedOption ? '' : ' is-placeholder'}`}>
-          {selectedOption?.avatarUrl ? (
+          {selectedOption?.icon ? (
+            <span className="custom-select-icon" aria-hidden="true">
+              {selectedOption.icon}
+            </span>
+          ) : selectedOption?.avatarUrl ? (
             <img src={selectedOption.avatarUrl} alt="" className="v2-mini-avatar" />
           ) : selectedOption?.avatarInitial ? (
             <span className="v2-mini-avatar-fallback" aria-hidden="true">
@@ -314,7 +324,7 @@ export default function CustomSelect({
                   aria-selected={isSelected}
                   className={`custom-select-option${isSelected ? ' is-selected' : ''}${
                     isActive ? ' is-active' : ''
-                  }`}
+                  }${opt.dividerBefore ? ' has-divider-before' : ''}`}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onMouseDown={(e) => {
                     // Prevent trigger blur before click commits
@@ -323,7 +333,11 @@ export default function CustomSelect({
                   onClick={() => commitOption(opt)}
                 >
                   <span className="custom-select-option-main">
-                    {opt.avatarUrl ? (
+                    {opt.icon ? (
+                      <span className="custom-select-icon" aria-hidden="true">
+                        {opt.icon}
+                      </span>
+                    ) : opt.avatarUrl ? (
                       <img src={opt.avatarUrl} alt="" className="v2-mini-avatar" />
                     ) : opt.avatarInitial ? (
                       <span className="v2-mini-avatar-fallback" aria-hidden="true">

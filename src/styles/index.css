@@ -6207,6 +6207,26 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   color: var(--accent);
 }
 
+.custom-select-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.custom-select-option.is-selected .custom-select-icon {
+  color: var(--accent);
+}
+
+.custom-select-option.has-divider-before {
+  margin-top: 0.25rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
 /* ==========================================================================
    ImageCropperModal (Avatars & Task Images)
    ========================================================================== */
