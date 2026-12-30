@@ -1,14 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
+  BookOpen,
+  BookOpenCheck,
   Calendar,
   CheckSquare,
+  Clock,
   CornerDownLeft,
+  Droplets,
   FileStack,
   Folder,
   Kanban,
   List,
+  MoonStar,
   Plus,
   Search,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
   Target,
   Users,
   X,
@@ -26,6 +35,10 @@ export default function CommandPalette({
   onOpenNewTask,
   onSelectTask,
   onApplyTemplate,
+  enabledModes = ['core'],
+  onSelectMode,
+  onOpenManageModes,
+  onSelectReligiousSubView,
 }) {
   const dialogRef = useRef(null);
   const inputRef = useRef(null);
@@ -199,8 +212,131 @@ export default function CommandPalette({
         onSelect: () => onSelectTask?.(task),
       }));
 
+    const modeItems = [
+      {
+        id: 'mode-core',
+        label: 'Core Tasks Mode',
+        hint: 'Mode',
+        icon: CheckSquare,
+        keywords: 'mode core tasks default slate projects',
+        onSelect: () => onSelectMode?.('core'),
+      },
+      ...(enabledModes.includes('religious')
+        ? [
+            {
+              id: 'mode-religious-today',
+              label: "Religious Mode: Today's Prayers",
+              hint: 'Prayers',
+              icon: MoonStar,
+              keywords: 'mode religious namaz prayer salah tracker today',
+              onSelect: () => {
+                onSelectMode?.('religious');
+                onSelectReligiousSubView?.('today');
+              },
+            },
+            {
+              id: 'mode-religious-timings',
+              label: 'Religious Mode: Prayer Timings',
+              hint: 'Prayers',
+              icon: Clock,
+              keywords: 'prayer timings schedule official masjid waqt adhan time',
+              onSelect: () => {
+                onSelectMode?.('religious');
+                onSelectReligiousSubView?.('timings');
+              },
+            },
+            {
+              id: 'mode-religious-history',
+              label: 'Religious Mode: Monthly History',
+              hint: 'Prayers',
+              icon: Calendar,
+              keywords: 'monthly history streak calendar matrix prayer log',
+              onSelect: () => {
+                onSelectMode?.('religious');
+                onSelectReligiousSubView?.('history');
+              },
+            },
+            {
+              id: 'mode-religious-guidance',
+              label: 'Religious Mode: Daily Guidance',
+              hint: 'Guidance',
+              icon: BookOpen,
+              keywords: 'quran ayah hadith sahih daily guidance',
+              onSelect: () => {
+                onSelectMode?.('religious');
+                onSelectReligiousSubView?.('guidance');
+              },
+            },
+            {
+              id: 'mode-religious-vault',
+              label: 'Religious Mode: Guidance Vault',
+              hint: 'Guidance',
+              icon: Archive,
+              keywords: 'guidance vault archive history bookmark reflection',
+              onSelect: () => {
+                onSelectMode?.('religious');
+                onSelectReligiousSubView?.('vault');
+              },
+            },
+            {
+              id: 'mode-religious-before-prayer',
+              label: 'Religious Mode: Before Prayer',
+              hint: 'Guide',
+              icon: Droplets,
+              keywords: 'before prayer wudu ablution adhan prep checklist purification',
+              onSelect: () => {
+                onSelectMode?.('religious');
+                onSelectReligiousSubView?.('before_prayer');
+              },
+            },
+            {
+              id: 'mode-religious-how-to-pray',
+              label: 'Religious Mode: How to Pray',
+              hint: 'Guide',
+              icon: BookOpenCheck,
+              keywords: 'how to pray salah namaz guide steps rakat fatihah ruku sujud',
+              onSelect: () => {
+                onSelectMode?.('religious');
+                onSelectReligiousSubView?.('how_to_pray');
+              },
+            },
+            {
+              id: 'mode-religious-after-prayer',
+              label: 'Religious Mode: After Prayer',
+              hint: 'Guide',
+              icon: Sparkles,
+              keywords: 'after prayer dhikr azkar tasbih dua ayat kursi quls',
+              onSelect: () => {
+                onSelectMode?.('religious');
+                onSelectReligiousSubView?.('after_prayer');
+              },
+            },
+            {
+              id: 'mode-religious-settings',
+              label: 'Religious Mode: Prayer Settings',
+              hint: 'Preferences',
+              icon: Settings,
+              keywords: 'prayer settings location calculation method madhab masjid offset alert',
+              onSelect: () => {
+                onSelectMode?.('religious');
+                onSelectReligiousSubView?.('settings');
+              },
+            },
+          ]
+        : []),
+      {
+        id: 'mode-manage',
+        label: 'Manage Modes…',
+        hint: 'Settings',
+        icon: SlidersHorizontal,
+        keywords: 'manage enable toggle modes religious coming soon',
+        onSelect: () => onOpenManageModes?.(),
+      },
+    ].filter((item) => matches(item.label, item.hint, item.keywords));
+
     return [
       { key: 'actions', heading: 'Quick Actions', items: quickActions },
+      { key: 'modes', heading: 'Modes', items: modeItems },
       { key: 'projects', heading: 'Projects', items: projectItems },
       { key: 'collabs', heading: 'Collaborations', items: collabItems },
       { key: 'templates', heading: 'Task Templates', items: templateItems },
@@ -212,11 +348,15 @@ export default function CommandPalette({
     collabProjects,
     templates,
     tasks,
+    enabledModes,
     onOpenNewTask,
     onSwitchView,
     onSelectProject,
     onApplyTemplate,
     onSelectTask,
+    onSelectMode,
+    onOpenManageModes,
+    onSelectReligiousSubView,
   ]);
 
   const flatItems = useMemo(() => groups.flatMap((g) => g.items), [groups]);

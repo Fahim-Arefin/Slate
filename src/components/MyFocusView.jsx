@@ -62,6 +62,7 @@ export default function MyFocusView({
   todayISO: todayISOProp,
   onEditTask,
   onToggleDone,
+  prayerStrip = null,
 }) {
   const todayISO = todayISOProp || getTodayISO();
   const normalizedEmail = (currentUserEmail || '').trim().toLowerCase();
@@ -270,6 +271,8 @@ export default function MyFocusView({
           </div>
         </div>
       </div>
+
+      {prayerStrip}
 
       <div className="v2-unified-panel">
         {totalCount === 0 ? (

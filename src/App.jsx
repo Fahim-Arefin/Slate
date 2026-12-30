@@ -15,6 +15,15 @@ import Sidebar from './components/Sidebar';
 import TaskModal from './components/TaskModal';
 import TaskTemplatesModal from './components/TaskTemplatesModal';
 import UndoToast from './components/UndoToast';
+import ManageModesModal from './modes/ManageModesModal';
+import {
+  fetchUserModePreferences,
+  readCachedModePreferences,
+  saveUserModePreferences,
+} from './modes/modesApi';
+import MyFocusPrayerStrip from './modes/religious/MyFocusPrayerStrip';
+import SettingsUnsavedModal from './modes/religious/SettingsUnsavedModal';
+import { useReligiousData } from './modes/religious/useReligiousData';
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { fetchMyRole, logClientActivity } from './services/adminApi';
@@ -79,6 +88,7 @@ import { DRAFTS_CHANGED_EVENT, scanSavedDrafts } from './utils/taskDrafts';
 import { createTaskId } from './utils/storage';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
+const ReligiousModeView = lazy(() => import('./modes/religious/ReligiousModeView'));
 
 const THEME_STORAGE_KEY = 'slate-color-scheme';
 const ACTIVE_PROJECT_STORAGE_KEY = 'slate-active-project';
@@ -279,6 +289,13 @@ export default function App() {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [isTemplatesOpen, setIsTemplatesOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [activeMode, setActiveMode] = useState('core');
+  const [enabledModes, setEnabledModes] = useState(['core']);
+  const [isManageModesOpen, setIsManageModesOpen] = useState(false);
+  const [religiousSubView, setReligiousSubView] = useState('today');
+  const [highlightedGuidanceDate, setHighlightedGuidanceDate] = useState(null);
+  const [pendingSettingsNav, setPendingSettingsNav] = useState(null);
+  const settingsGuardRef = useRef(null);
   const [templatesBusy, setTemplatesBusy] = useState(false);
   const [templateDraft, setTemplateDraft] = useState(null);
   const [profilesByEmail, setProfilesByEmail] = useState({});
@@ -1054,9 +1071,135 @@ export default function App() {
     return { focusCount: focus, delegatedCount: delegated };
   }, [tasks, userId, userEmail, todayISO]);
 
+  const religiousEnabled = Boolean(userId && enabledModes.includes('religious'));
+  const religious = useReligiousData({
+    userId,
+    isEnabled: religiousEnabled,
+    todayISO,
+    showToast,
+  });
+
+  useEffect(() => {
+    if (!userId) {
+      setActiveMode('core');
+      setEnabledModes(['core']);
+      return undefined;
+    }
+
+    const cached = readCachedModePreferences(userId);
+    setActiveMode(cached.activeMode);
+    setEnabledModes(cached.enabledModes);
+
+    let cancelled = false;
+    fetchUserModePreferences(userId)
+      .then((prefs) => {
+        if (cancelled) return;
+        setActiveMode(prefs.activeMode);
+        setEnabledModes(prefs.enabledModes);
+      })
+      .catch(() => {
+        // Non-blocking fallback to cached mode prefs.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  const executeModeSwitch = useCallback(
+    (nextMode) => {
+      if (nextMode !== 'core' && !enabledModes.includes(nextMode)) {
+        setIsManageModesOpen(true);
+        return;
+      }
+      setActiveMode(nextMode);
+      if (userId) {
+        saveUserModePreferences(userId, { activeMode: nextMode, enabledModes }).catch(() => {
+          // Cached locally even if offline.
+        });
+      }
+    },
+    [userId, enabledModes],
+  );
+
+  const runWithSettingsGuard = useCallback(
+    (action) => {
+      if (
+        activeMode === 'religious' &&
+        religiousSubView === 'settings' &&
+        settingsGuardRef.current?.isDirty?.()
+      ) {
+        setPendingSettingsNav(() => action);
+        return;
+      }
+      action();
+    },
+    [activeMode, religiousSubView],
+  );
+
+  const handleSelectMode = useCallback(
+    (nextMode) => {
+      if (nextMode === activeMode) return;
+      runWithSettingsGuard(() => executeModeSwitch(nextMode));
+    },
+    [activeMode, runWithSettingsGuard, executeModeSwitch],
+  );
+
+  const handleSafeSelectReligiousSubView = useCallback(
+    (nextSubView) => {
+      if (activeMode === 'religious' && nextSubView === religiousSubView) return;
+      runWithSettingsGuard(() => {
+        if (activeMode !== 'religious') {
+          executeModeSwitch('religious');
+        }
+        setReligiousSubView(nextSubView);
+      });
+    },
+    [activeMode, religiousSubView, runWithSettingsGuard, executeModeSwitch],
+  );
+
+  const handleToggleMode = useCallback(
+    async (modeId, shouldEnable) => {
+      if (modeId === 'core') return;
+      const nextEnabled = shouldEnable
+        ? Array.from(new Set([...enabledModes, modeId]))
+        : enabledModes.filter((id) => id !== modeId);
+      if (!nextEnabled.includes('core')) nextEnabled.unshift('core');
+      const nextActive = !shouldEnable && activeMode === modeId ? 'core' : activeMode;
+
+      setEnabledModes(nextEnabled);
+      setActiveMode(nextActive);
+
+      try {
+        await saveUserModePreferences(userId, {
+          activeMode: nextActive,
+          enabledModes: nextEnabled,
+        });
+        showToast({
+          message: shouldEnable
+            ? 'Religious Mode enabled — open it anytime from the sidebar switcher.'
+            : 'Religious Mode hidden. Your private data remains safely saved.',
+        });
+      } catch (err) {
+        showToast({
+          message: err?.message || 'Could not save mode preferences.',
+          variant: 'error',
+        });
+      }
+    },
+    [userId, enabledModes, activeMode, showToast],
+  );
+
+  const mergedNotifications = useMemo(() => {
+    const combined = [...(religious.guidanceNotifications || []), ...notifications];
+    return combined.sort(
+      (a, b) => (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0),
+    );
+  }, [religious.guidanceNotifications, notifications]);
+
   const unreadNotificationCount = useMemo(
-    () => notifications.filter((n) => !n.read_at).length,
-    [notifications],
+    () => mergedNotifications.filter((n) => !n.read_at).length,
+    [mergedNotifications],
   );
 
   const defaultOwnedProjectId = ownedProjects[0]?.id ?? null;
@@ -1313,6 +1456,11 @@ export default function App() {
     recentToastsRef.current.clear();
     setTemplates([]);
     setWorkspaceMode('project');
+    setActiveMode('core');
+    setEnabledModes(['core']);
+    setIsManageModesOpen(false);
+    setReligiousSubView('today');
+    setHighlightedGuidanceDate(null);
     setIsModalOpen(false);
     setIsCollaboratorsOpen(false);
     setIsCommandPaletteOpen(false);
@@ -1327,6 +1475,7 @@ export default function App() {
 
   const handleSelectProject = useCallback(
     (projectId) => {
+      setActiveMode('core');
       setWorkspaceMode('project');
       setActiveProjectId(projectId);
       if (autoResetFilters) {
@@ -2574,16 +2723,31 @@ export default function App() {
     }
   }, [confirmDialog, confirmBusy]);
 
-  const handleMarkNotificationRead = useCallback(async (id) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read_at: n.read_at || new Date().toISOString() } : n)),
-    );
-    try {
-      await markNotificationRead(id);
-    } catch {
-      // Non-blocking.
-    }
-  }, []);
+  const handleMarkNotificationRead = useCallback(
+    async (id) => {
+      if (
+        typeof id === 'string' &&
+        (id.startsWith('guidance-') ||
+          id.startsWith('waqt_started-') ||
+          id.startsWith('masjid_reminder-'))
+      ) {
+        const targetId = id.startsWith('guidance-') ? id.slice('guidance-'.length) : id;
+        await religious.handleMarkGuidanceRead(targetId);
+        return;
+      }
+      setNotifications((prev) =>
+        prev.map((n) =>
+          n.id === id ? { ...n, read_at: n.read_at || new Date().toISOString() } : n,
+        ),
+      );
+      try {
+        await markNotificationRead(id);
+      } catch {
+        // Non-blocking.
+      }
+    },
+    [religious],
+  );
 
   const handleMarkAllNotificationsRead = useCallback(async () => {
     const now = new Date().toISOString();
@@ -2593,7 +2757,29 @@ export default function App() {
     } catch {
       // Non-blocking.
     }
-  }, []);
+    if (religiousEnabled) {
+      await religious.handleMarkAllGuidanceRead();
+    }
+  }, [religiousEnabled, religious]);
+
+  const handleOpenNotificationGuidance = useCallback(
+    (notification) => {
+      if (!enabledModes.includes('religious')) return;
+      handleSelectMode('religious');
+      if (
+        notification?.type === 'waqt_started' ||
+        notification?.type === 'masjid_reminder'
+      ) {
+        setReligiousSubView('today');
+        return;
+      }
+      setReligiousSubView('vault');
+      if (notification?.log_date) {
+        setHighlightedGuidanceDate(notification.log_date);
+      }
+    },
+    [enabledModes, handleSelectMode],
+  );
 
   const handleOpenNotificationTask = useCallback(
     (notificationOrTaskId) => {
@@ -2606,6 +2792,7 @@ export default function App() {
         return;
       }
       if (match.projectId) {
+        setActiveMode('core');
         setWorkspaceMode('project');
         setActiveProjectId(match.projectId);
       }
@@ -2762,6 +2949,8 @@ export default function App() {
       isCollaboratorsOpen ||
       isCommandPaletteOpen ||
       isTemplatesOpen ||
+      isManageModesOpen ||
+      Boolean(pendingSettingsNav) ||
       shortcutsOpen ||
       Boolean(confirmDialog) ||
       isAdminRoute ||
@@ -2930,11 +3119,16 @@ export default function App() {
         onOpenAdmin={() => navigateTo('/admin')}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
-        notifications={notifications}
+        notifications={mergedNotifications}
         unreadNotificationCount={unreadNotificationCount}
         onMarkNotificationRead={handleMarkNotificationRead}
         onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
         onOpenNotificationTask={handleOpenNotificationTask}
+        onOpenNotificationGuidance={handleOpenNotificationGuidance}
+        activeMode={activeMode}
+        religiousSummary={religious.summary}
+        religiousSubView={religiousSubView}
+        onSelectReligiousSubView={handleSafeSelectReligiousSubView}
       />
 
       <div
@@ -2968,9 +3162,41 @@ export default function App() {
           stats={stats}
           viewFilter={viewFilter}
           onChangeViewFilter={setViewFilter}
+          activeMode={activeMode}
+          enabledModes={enabledModes}
+          onSelectMode={handleSelectMode}
+          onOpenManageModes={() => setIsManageModesOpen(true)}
+          religiousSubView={religiousSubView}
+          onSelectReligiousSubView={handleSafeSelectReligiousSubView}
+          religiousSummary={religious.summary}
         />
 
-        {workspaceMode === 'focus' ? (
+        {activeMode === 'religious' ? (
+          <main className="board-container" aria-label="Religious Mode">
+            <Suspense
+              fallback={
+                <section className="religious-shell">
+                  <div className="religious-panel religious-loading-card">
+                    <p className="religious-empty-copy">Loading Religious Mode…</p>
+                  </div>
+                </section>
+              }
+            >
+              <ReligiousModeView
+                userId={userId}
+                userEmail={userEmail}
+                subView={religiousSubView}
+                onChangeSubView={handleSafeSelectReligiousSubView}
+                religious={religious}
+                todayISO={todayISO}
+                highlightedGuidanceDate={highlightedGuidanceDate}
+                onClearHighlightedDate={() => setHighlightedGuidanceDate(null)}
+                onSettingsGuardRef={settingsGuardRef}
+                showToast={showToast}
+              />
+            </Suspense>
+          </main>
+        ) : workspaceMode === 'focus' ? (
           <main className="board-container" aria-label="My Focus">
             <MyFocusView
               allTasks={tasks}
@@ -2985,6 +3211,20 @@ export default function App() {
               todayISO={todayISO}
               onEditTask={handleOpenEditTask}
               onToggleDone={handleToggleDone}
+              prayerStrip={
+                religiousEnabled && religious.settings.showFocusStrip ? (
+                  <MyFocusPrayerStrip
+                    schedule={religious.schedule}
+                    todayLogs={religious.todayLogs}
+                    todayISO={todayISO}
+                    onSetPrayerStatus={religious.handleSetPrayerStatus}
+                    onOpenReligiousMode={(sub = 'today') => {
+                      handleSelectMode('religious');
+                      setReligiousSubView(sub);
+                    }}
+                  />
+                ) : null
+              }
             />
           </main>
         ) : workspaceMode === 'delegated' ? (
@@ -3108,6 +3348,42 @@ export default function App() {
         onOpenNewTask={() => handleOpenNewTask('todo')}
         onSelectTask={handleOpenEditTask}
         onApplyTemplate={handleUseTemplate}
+        enabledModes={enabledModes}
+        onSelectMode={handleSelectMode}
+        onOpenManageModes={() => setIsManageModesOpen(true)}
+        onSelectReligiousSubView={setReligiousSubView}
+      />
+
+      <ManageModesModal
+        isOpen={isManageModesOpen}
+        enabledModes={enabledModes}
+        activeMode={activeMode}
+        onClose={() => setIsManageModesOpen(false)}
+        onToggleMode={handleToggleMode}
+        onOpenMode={handleSelectMode}
+      />
+
+      <SettingsUnsavedModal
+        isOpen={Boolean(pendingSettingsNav)}
+        onKeepEditing={() => setPendingSettingsNav(null)}
+        onKeepAsDraft={() => {
+          settingsGuardRef.current?.keepAsDraft?.();
+          const action = pendingSettingsNav;
+          setPendingSettingsNav(null);
+          action?.();
+        }}
+        onDiscard={() => {
+          settingsGuardRef.current?.discard?.();
+          const action = pendingSettingsNav;
+          setPendingSettingsNav(null);
+          action?.();
+        }}
+        onSaveAndLeave={async () => {
+          await settingsGuardRef.current?.saveAll?.();
+          const action = pendingSettingsNav;
+          setPendingSettingsNav(null);
+          action?.();
+        }}
       />
 
       <TaskTemplatesModal

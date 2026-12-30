@@ -605,12 +605,21 @@ button {
   padding: 0.95rem 0.85rem;
   background: var(--surface-sidebar);
   border-right: 1px solid var(--border);
+  overflow-x: hidden;
 }
 
 .sidebar-section {
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sidebar-section .project-list,
+.sidebar-section .filter-list {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sidebar-heading {
@@ -2520,6 +2529,7 @@ body.is-resizing-sidebar {
   position: relative;
   width: 100%;
   min-width: 0;
+  overflow-x: hidden;
   container-type: inline-size;
 }
 
@@ -2532,9 +2542,9 @@ body.is-resizing-sidebar {
 .sidebar-resize-handle {
   position: absolute;
   top: 0;
-  right: -4px;
+  right: 0;
   bottom: 0;
-  width: 8px;
+  width: 6px;
   cursor: col-resize;
   z-index: 15;
 }
@@ -2544,7 +2554,8 @@ body.is-resizing-sidebar {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 3px;
+  right: 0;
+  left: auto;
   width: 2px;
   background: transparent;
   transition: background-color 140ms ease;
@@ -7128,6 +7139,7 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
     height: 100%;
     max-height: 100%;
     overflow-y: auto;
+    overflow-x: hidden;
   }
 
   .board-container {

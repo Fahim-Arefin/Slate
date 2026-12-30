@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
+  BookOpen,
   Camera,
   Keyboard,
   LogOut,
@@ -7,6 +8,7 @@ import {
   MailX,
   Menu,
   Moon,
+  MoonStar,
   Plus,
   Search,
   Shield,
@@ -100,6 +102,11 @@ export default function Header({
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
   onOpenNotificationTask,
+  onOpenNotificationGuidance,
+  activeMode = 'core',
+  religiousSummary = null,
+  religiousSubView = 'today',
+  onSelectReligiousSubView,
 }) {
   const isDark = theme === 'dark';
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -164,36 +171,90 @@ export default function Header({
         </div>
       </div>
 
-      {/* Zone 2: Centered Command Palette Trigger */}
+      {/* Zone 2: Mode-Adapted Center Zone */}
       <div className="header-center">
-        {userEmail && onOpenCommandPalette && (
-          <button
-            type="button"
-            className="btn btn-ghost v2-cmdk-trigger"
-            onClick={onOpenCommandPalette}
-            aria-label="Open command palette (Cmd+K)"
-            title="Search or jump… (Cmd/Ctrl+K)"
-          >
-            <Search size={15} aria-hidden="true" />
-            <span className="v2-cmdk-placeholder">Search or jump…</span>
-            <kbd className="v2-kbd">⌘K</kbd>
-          </button>
+        {activeMode === 'religious' && userEmail ? (
+          <div className="rel-header-status-bar" aria-label="Religious Mode status">
+            <span className="rel-header-hijri">
+              <MoonStar size={13} aria-hidden="true" />
+              <span>{religiousSummary?.hijriDate || 'Religious Mode'}</span>
+            </span>
+            {religiousSummary?.nextPrayer && (
+              <span className="rel-header-next">
+                Next: <strong>{religiousSummary.nextPrayer.label}</strong> in{' '}
+                {religiousSummary.countdownText}
+              </span>
+            )}
+            {onSelectReligiousSubView && (
+              <button
+                type="button"
+                className="rel-header-vault-btn"
+                onClick={() => onSelectReligiousSubView('vault')}
+                title="Search Guidance Vault"
+              >
+                <Search size={13} aria-hidden="true" />
+                <span>Vault</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          userEmail &&
+          onOpenCommandPalette && (
+            <button
+              type="button"
+              className="btn btn-ghost v2-cmdk-trigger"
+              onClick={onOpenCommandPalette}
+              aria-label="Open command palette (Cmd+K)"
+              title="Search or jump… (Cmd/Ctrl+K)"
+            >
+              <Search size={15} aria-hidden="true" />
+              <span className="v2-cmdk-placeholder">Search or jump…</span>
+              <kbd className="v2-kbd">⌘K</kbd>
+            </button>
+          )
         )}
       </div>
 
-      {/* Zone 3: Ultra-clean 5-item Right Rail */}
+      {/* Zone 3: Mode-Adapted Right Rail */}
       <div className="header-actions">
-        {!isViewingCollabProject && (
-          <button
-            type="button"
-            className="btn btn-primary header-new-task-btn"
-            onClick={onNewTask}
-            title={hasNewTaskDraft ? 'Resume unsaved New Task draft' : 'Create a new task (N)'}
-          >
-            <Plus size={17} aria-hidden="true" />
-            <span className="btn-label">New Task</span>
-            {hasNewTaskDraft && <span className="header-draft-pill">Draft</span>}
-          </button>
+        {activeMode === 'religious' ? (
+          onSelectReligiousSubView && (
+            <button
+              type="button"
+              className="btn rel-header-cta-btn"
+              onClick={() =>
+                onSelectReligiousSubView(religiousSubView === 'today' ? 'guidance' : 'today')
+              }
+            >
+              {religiousSubView === 'today' ? (
+                <>
+                  <BookOpen size={15} aria-hidden="true" />
+                  <span className="btn-label">Daily Guidance</span>
+                </>
+              ) : (
+                <>
+                  <MoonStar size={15} aria-hidden="true" />
+                  <span className="btn-label">
+                    Today&apos;s Prayers
+                    {religiousSummary ? ` (${religiousSummary.completedCount}/5)` : ''}
+                  </span>
+                </>
+              )}
+            </button>
+          )
+        ) : (
+          !isViewingCollabProject && (
+            <button
+              type="button"
+              className="btn btn-primary header-new-task-btn"
+              onClick={onNewTask}
+              title={hasNewTaskDraft ? 'Resume unsaved New Task draft' : 'Create a new task (N)'}
+            >
+              <Plus size={17} aria-hidden="true" />
+              <span className="btn-label">New Task</span>
+              {hasNewTaskDraft && <span className="header-draft-pill">Draft</span>}
+            </button>
+          )
         )}
 
         {userEmail && (
@@ -203,10 +264,11 @@ export default function Header({
             onMarkRead={onMarkNotificationRead}
             onMarkAllRead={onMarkAllNotificationsRead}
             onOpenTask={onOpenNotificationTask}
+            onOpenGuidance={onOpenNotificationGuidance}
           />
         )}
 
-        {userEmail && onToggleEmailReminders && (
+        {activeMode !== 'religious' && userEmail && onToggleEmailReminders && (
           <button
             type="button"
             className={`btn btn-icon${emailRemindersEnabled ? ' is-reminders-on' : ''}`}

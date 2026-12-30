@@ -1,22 +1,69 @@
 import { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Archive,
+  BookOpen,
+  BookOpenCheck,
+  Calendar,
   Check,
   Clock,
+  Droplets,
   FileStack,
   Folder,
   GripVertical,
   Layers,
+  MoonStar,
   Pencil,
   Plus,
+  Settings,
+  Sparkles,
   Target,
   Trash2,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
+import ModeSwitcher from '../modes/ModeSwitcher';
 import { MAX_OWNED_PROJECTS } from '../services/projectsApi';
 import CustomSelect from './CustomSelect';
+
+const RELIGIOUS_NAV_GROUPS = [
+  {
+    id: 'prayers',
+    heading: 'Prayers',
+    ariaLabel: 'Prayers navigation',
+    items: [
+      { id: 'today', label: "Today's Prayers", icon: MoonStar },
+      { id: 'timings', label: 'Prayer Timings', icon: Clock },
+      { id: 'history', label: 'Monthly History', icon: Calendar },
+    ],
+  },
+  {
+    id: 'guidance',
+    heading: 'Guidance',
+    ariaLabel: 'Daily guidance navigation',
+    items: [
+      { id: 'guidance', label: 'Daily Guidance', icon: BookOpen },
+      { id: 'vault', label: 'Guidance Vault', icon: Archive },
+    ],
+  },
+  {
+    id: 'guides',
+    heading: 'Prayer Guides',
+    ariaLabel: 'Prayer guides navigation',
+    items: [
+      { id: 'before_prayer', label: 'Before Prayer', icon: Droplets },
+      { id: 'how_to_pray', label: 'How to Pray', icon: BookOpenCheck },
+      { id: 'after_prayer', label: 'After Prayer', icon: Sparkles },
+    ],
+  },
+  {
+    id: 'preferences',
+    heading: 'Preferences',
+    ariaLabel: 'Prayer preferences navigation',
+    items: [{ id: 'settings', label: 'Prayer Settings', icon: Settings }],
+  },
+];
 
 const VIEW_OPTIONS = [
   { id: 'all', label: 'All Tasks', icon: Layers },
@@ -49,6 +96,13 @@ export default function Sidebar({
   stats = { total: 0, overdue: 0, dueToday: 0, done: 0 },
   viewFilter = 'all',
   onChangeViewFilter,
+  activeMode = 'core',
+  enabledModes = ['core'],
+  onSelectMode,
+  onOpenManageModes,
+  religiousSubView = 'today',
+  onSelectReligiousSubView,
+  religiousSummary = null,
 }) {
   const [isCreating, setIsCreating] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
@@ -164,6 +218,82 @@ export default function Sidebar({
           </button>
         </div>
 
+        <ModeSwitcher
+          activeMode={activeMode}
+          enabledModes={enabledModes}
+          onSelectMode={(modeId) => {
+            onSelectMode?.(modeId);
+            onCloseMobile?.();
+          }}
+          onOpenManageModes={() => {
+            onOpenManageModes?.();
+            onCloseMobile?.();
+          }}
+          religiousSummary={religiousSummary}
+        />
+
+        {activeMode === 'religious' ? (
+          <>
+            {RELIGIOUS_NAV_GROUPS.map((group) => (
+              <section
+                key={group.id}
+                className="sidebar-section"
+                aria-label={group.ariaLabel}
+              >
+                <h2 className="sidebar-heading">{group.heading}</h2>
+                <nav className="filter-list" aria-label={group.heading}>
+                  {group.items.map(({ id, label, icon: Icon }) => {
+                    const isActive = religiousSubView === id;
+                    const count =
+                      id === 'today' && religiousSummary
+                        ? `${religiousSummary.completedCount}/5`
+                        : id === 'vault' && religiousSummary?.vaultCount
+                          ? religiousSummary.vaultCount
+                          : id === 'guidance' && religiousSummary?.hasUnreadGuidance
+                            ? 'New'
+                            : null;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`filter-item v2-workspace-item${isActive ? ' is-active' : ''}`}
+                        aria-current={isActive ? 'page' : undefined}
+                        onClick={() => {
+                          onSelectReligiousSubView?.(id);
+                          onCloseMobile?.();
+                        }}
+                      >
+                        <span className="filter-item-left">
+                          <Icon size={15} aria-hidden="true" />
+                          <span>{label}</span>
+                        </span>
+                        {count && <span className="filter-count">{count}</span>}
+                      </button>
+                    );
+                  })}
+                </nav>
+              </section>
+            ))}
+
+            {religiousSummary && (
+              <div className="religious-sidebar-summary" aria-label="Prayer summary">
+                <span className="religious-sidebar-summary-hijri">
+                  {religiousSummary.hijriDate}
+                </span>
+                {religiousSummary.nextPrayer && (
+                  <span className="religious-sidebar-summary-next">
+                    Next: <strong>{religiousSummary.nextPrayer.label}</strong> in{' '}
+                    {religiousSummary.countdownText}
+                  </span>
+                )}
+                <span className="religious-sidebar-summary-progress">
+                  {religiousSummary.completedCount}/5 logged today
+                </span>
+              </div>
+            )}
+          </>
+        ) : (
+        <>
         {/* Section 1: Workspace */}
         <section className="sidebar-section v2-sidebar-workspace" aria-label="Workspace views">
           <h2 className="sidebar-heading">Workspace</h2>
@@ -521,6 +651,8 @@ export default function Sidebar({
               })}
             </nav>
           </section>
+        )}
+        </>
         )}
 
         {onStartResize && (

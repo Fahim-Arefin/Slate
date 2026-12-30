@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Ban,
   Bell,
+  BookOpen,
+  Building2,
   CheckCheck,
   CheckCircle2,
   CheckSquare,
+  Clock,
   MessageSquare,
   Pencil,
   Unlock,
@@ -38,6 +41,9 @@ const TYPE_META = {
   task_unblocked: { icon: Unlock, tone: 'unblocked' },
   task_updated: { icon: Pencil, tone: 'updated' },
   subtask_updated: { icon: CheckSquare, tone: 'checklist' },
+  daily_guidance: { icon: BookOpen, tone: 'guidance' },
+  waqt_started: { icon: Clock, tone: 'waqt' },
+  masjid_reminder: { icon: Building2, tone: 'masjid' },
 };
 
 export default function NotificationsPopover({
@@ -46,6 +52,7 @@ export default function NotificationsPopover({
   onMarkRead,
   onMarkAllRead,
   onOpenTask,
+  onOpenGuidance,
 }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
@@ -77,7 +84,13 @@ export default function NotificationsPopover({
     if (!notification.read_at) {
       onMarkRead?.(notification.id);
     }
-    if (notification.task_id) {
+    if (
+      notification.type === 'daily_guidance' ||
+      notification.type === 'waqt_started' ||
+      notification.type === 'masjid_reminder'
+    ) {
+      onOpenGuidance?.(notification);
+    } else if (notification.task_id) {
       onOpenTask?.(notification);
     }
     setOpen(false);
@@ -152,6 +165,12 @@ export default function NotificationsPopover({
                       <div className="v2-notif-meta">
                         {n.actor_email && <span className="v2-notif-actor">{n.actor_email}</span>}
                         <span className="v2-notif-time">{formatRelativeTime(n.created_at)}</span>
+                        {n.type === 'daily_guidance' && (
+                          <span className="v2-notif-vault-tag">View in Vault</span>
+                        )}
+                        {(n.type === 'waqt_started' || n.type === 'masjid_reminder') && (
+                          <span className="v2-notif-vault-tag">Open Prayers</span>
+                        )}
                       </div>
                     </div>
 
