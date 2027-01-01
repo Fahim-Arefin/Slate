@@ -1,23 +1,75 @@
 import { useMemo, useState } from 'react';
 import {
   BookOpenCheck,
-  Check,
   CheckCircle2,
   Copy,
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
-import { POST_SALAH_ADHKAR, THREE_QULS } from './prayerGuidesData';
+import {
+  POST_SALAH_ADHKAR,
+  THREE_QULS,
+  THREE_QULS_SOURCES,
+} from './prayerGuidesData';
+import {
+  AuthenticRecitationCard,
+  AuthenticityTrustStrip,
+  BilingualText,
+  CollapsibleGuideSection,
+  GuideControlsBar,
+  SourceVerificationChips,
+  pickGuideText,
+} from './PrayerGuideShared';
 
-export default function AfterPrayerView({ onCopy, onNavigate }) {
+const SECTIONS = [
+  {
+    id: 'immediate-adhkar',
+    number: '01',
+    shortTitle: { en: 'Immediate', bn: 'সালামের পর' },
+    title: { en: 'Immediate Post-Salah Adhkar', bn: 'সালাম ফেরানোর পরপরই যিকিরসমূহ' },
+  },
+  {
+    id: 'tasbih-fatimah',
+    number: '02',
+    shortTitle: { en: 'Tasbih 33·33·33', bn: 'তাসবীহ' },
+    title: { en: 'Tasbih Fatimah (33 · 33 · 33 + 1)', bn: 'তাসবীহে ফাতেমী (৩৩ · ৩৩ · ৩৩ + ১)' },
+  },
+  {
+    id: 'protective-surahs',
+    number: '03',
+    shortTitle: { en: 'Protective Surahs', bn: 'সুরক্ষামূলক সূরা' },
+    title: {
+      en: 'Protective Surahs (Ayat al-Kursi & Three Quls)',
+      bn: 'সুরক্ষামূলক আয়াত ও সূরা (আয়াতুল কুরসী ও তিন কুল)',
+    },
+  },
+  {
+    id: 'special-duas',
+    number: '04',
+    shortTitle: { en: 'Special Duas', bn: 'বিশেষ দোয়া' },
+    title: {
+      en: 'Special Prophetic Duas (General, Fajr & Maghrib)',
+      bn: 'বিশেষ মাসনূন দোয়া (সাধারণ, ফজর ও মাগরিব)',
+    },
+  },
+];
+
+export default function AfterPrayerView({
+  guideLangs = ['en', 'bn'],
+  onChangeGuideLangs,
+  onCopy,
+  onNavigate,
+}) {
   const [dhikrCounts, setDhikrCounts] = useState({});
+  const [openSections, setOpenSections] = useState(() => new Set(['immediate-adhkar']));
 
   const immediateAdhkar = useMemo(
     () => POST_SALAH_ADHKAR.filter((item) => item.group === 'immediate'),
     [],
   );
   const tasbihItems = useMemo(
-    () => POST_SALAH_ADHKAR.filter((item) => item.group === 'tasbih' && item.id !== 'tasbih_closing'),
+    () =>
+      POST_SALAH_ADHKAR.filter((item) => item.group === 'tasbih' && item.id !== 'tasbih_closing'),
     [],
   );
   const tasbihClosing = useMemo(
@@ -43,6 +95,37 @@ export default function AfterPrayerView({ onCopy, onNavigate }) {
     return done;
   }, [dhikrCounts]);
 
+  const progressPct = Math.round((completedDhikrCount / Math.max(1, totalTrackableDhikr)) * 100);
+
+  const handleToggleSection = (id, isOpen) => {
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      if (isOpen) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const handleToggleAll = () => {
+    if (openSections.size === SECTIONS.length) {
+      setOpenSections(new Set());
+    } else {
+      setOpenSections(new Set(SECTIONS.map((s) => s.id)));
+    }
+  };
+
+  const handleJumpToSection = (id) => {
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(`guide-section-${id}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
   const incrementDhikr = (id, target) => {
     setDhikrCounts((prev) => {
       const current = prev[id] || 0;
@@ -62,8 +145,15 @@ export default function AfterPrayerView({ onCopy, onNavigate }) {
     setDhikrCounts((prev) => ({ ...prev, [id]: 0 }));
   };
 
-  const copyEntry = (title, arabic, transliteration, translation, source) => {
-    const text = [title, arabic, transliteration, translation, source ? `— ${source}` : '']
+  const copyQul = (qul) => {
+    const title = pickGuideText(qul.name, guideLangs).primary;
+    const text = [
+      title,
+      qul.arabic,
+      guideLangs.map((c) => `[${c === 'bn' ? 'বাংলা উচ্চারণ' : 'EN Pronunciation'}] ${qul.pronunciation[c]}`).join('\n'),
+      guideLangs.map((c) => `[${c === 'bn' ? 'বাংলা অর্থ' : 'EN Meaning'}] ${qul.translation[c]}`).join('\n'),
+      '— Quran',
+    ]
       .filter(Boolean)
       .join('\n\n');
     onCopy?.(text, `Copied ${title}`);
@@ -78,7 +168,13 @@ export default function AfterPrayerView({ onCopy, onNavigate }) {
         </div>
         <div className="timings-header-right">
           <span className="project-context-owner">
-            Authentic Dhikr, Tasbih &amp; protective Azkar after Salam
+            {pickGuideText(
+              {
+                en: 'Authentic Dhikr, Tasbih & protective Azkar after Salam',
+                bn: 'সালামের পর সহীহ যিকির, তাসবীহ ও সুরক্ষামূলক সূরা',
+              },
+              guideLangs,
+            ).primary}
           </span>
           <button
             type="button"
@@ -91,15 +187,30 @@ export default function AfterPrayerView({ onCopy, onNavigate }) {
         </div>
       </div>
 
-      {/* Progress Toolbar */}
+      <GuideControlsBar
+        langs={guideLangs}
+        onChangeLangs={onChangeGuideLangs}
+        sections={SECTIONS}
+        openIds={openSections}
+        onToggleAll={handleToggleAll}
+        onJumpToSection={handleJumpToSection}
+      />
+
+      <AuthenticityTrustStrip langs={guideLangs} />
+
+      {/* Live Progress Toolbar */}
       <div className="religious-panel dhikr-toolbar">
         <div className="dhikr-toolbar-copy">
-          <strong>
-            {completedDhikrCount} / {totalTrackableDhikr} adhkar completed
-          </strong>
-          <span className="religious-card-hint">
-            Tap counters gently after Salam to keep track during your post-prayer moment.
-          </span>
+          <div className="dhikr-toolbar-top">
+            <strong>
+              {completedDhikrCount} / {totalTrackableDhikr}{' '}
+              {guideLangs[0] === 'bn' ? 'টি যিকির সম্পন্ন' : 'adhkar completed'}
+            </strong>
+            <span className="mode-pill mode-pill--free">{progressPct}%</span>
+          </div>
+          <div className="prayer-progress-track" aria-hidden="true">
+            <div className="prayer-progress-fill" style={{ width: `${progressPct}%` }} />
+          </div>
         </div>
         <button
           type="button"
@@ -112,402 +223,312 @@ export default function AfterPrayerView({ onCopy, onNavigate }) {
         </button>
       </div>
 
-      {/* 1. Immediate Post-Salah Adhkar */}
-      <section className="religious-panel" aria-labelledby="immediate-dhikr-heading">
-        <div className="settings-panel-header">
-          <div>
-            <h2 id="immediate-dhikr-heading" className="religious-card-title">
-              <Sparkles size={15} className="religious-accent-icon" aria-hidden="true" />
-              <span>Immediate Post-Salah Adhkar</span>
-            </h2>
-            <p className="religious-card-hint">
-              Recited calmly right after concluding prayer with Salam.
-            </p>
-          </div>
-        </div>
-
-        <div className="dhikr-cards-stack">
-          {immediateAdhkar.map((item) => {
-            const count = dhikrCounts[item.id] || 0;
-            const isDone = count >= item.targetCount;
-            return (
-              <article
+      <div className="guide-sections-stack">
+        {/* Section 01: Immediate Post-Salah Adhkar */}
+        <CollapsibleGuideSection
+          id="immediate-adhkar"
+          number="01"
+          icon={Sparkles}
+          title={SECTIONS[0].title}
+          subtitle={{
+            en: 'Istighfar ×3, Opening Peace Supplication & Tahlil.',
+            bn: 'ইস্তিগফার ৩ বার, শান্তির দোয়া ও তাওহীদের সাক্ষ্য।',
+          }}
+          badges={<span className="mode-pill mode-pill--free">3 Items</span>}
+          open={openSections.has('immediate-adhkar')}
+          onToggle={handleToggleSection}
+          langs={guideLangs}
+        >
+          <div className="dhikr-cards-stack">
+            {immediateAdhkar.map((item) => (
+              <AuthenticRecitationCard
                 key={item.id}
-                className={`dhikr-card${isDone ? ' is-done' : ''}`}
-              >
-                <div className="dhikr-card-head">
-                  <div>
-                    <h3 className="dhikr-card-title">{item.title}</h3>
-                    <span className="dhikr-timing-note">
-                      {item.timingNote} · {item.source}
+                title={item.title}
+                timingNote={item.timingNote}
+                arabic={item.arabic}
+                pronunciation={item.pronunciation}
+                translation={item.translation}
+                virtue={item.virtue}
+                grade={item.grade}
+                sources={item.sources}
+                count={dhikrCounts[item.id] || 0}
+                targetCount={item.targetCount}
+                onIncrement={() => incrementDhikr(item.id, item.targetCount)}
+                onMarkDone={() => markDhikrDone(item.id, item.targetCount)}
+                onCopy={onCopy}
+                langs={guideLangs}
+              />
+            ))}
+          </div>
+        </CollapsibleGuideSection>
+
+        {/* Section 02: Tasbih Fatimah */}
+        <CollapsibleGuideSection
+          id="tasbih-fatimah"
+          number="02"
+          icon={CheckCircle2}
+          title={SECTIONS[1].title}
+          subtitle={{
+            en: 'Tap each card gently to count 33 · 33 · 33, then close with the 100th.',
+            bn: 'প্রতিটি কার্ডে ট্যাপ করে ৩৩·৩৩·৩৩ গুনে ১০০তম যিকির দিয়ে শেষ করুন।',
+          }}
+          badges={<span className="mode-pill mode-pill--neutral">Muslim 597</span>}
+          open={openSections.has('tasbih-fatimah')}
+          onToggle={handleToggleSection}
+          langs={guideLangs}
+        >
+          <div className="tasbih-grid">
+            {tasbihItems.map((item) => {
+              const count = dhikrCounts[item.id] || 0;
+              const isDone = count >= item.targetCount;
+              const pct = Math.min(100, Math.round((count / item.targetCount) * 100));
+
+              return (
+                <div key={item.id} className={`tasbih-card${isDone ? ' is-done' : ''}`}>
+                  <button
+                    type="button"
+                    className="tasbih-tap-area"
+                    onClick={() => incrementDhikr(item.id, item.targetCount)}
+                    aria-label={`Tap to count ${pickGuideText(item.title, guideLangs).primary}: ${count} of ${item.targetCount}`}
+                  >
+                    <span className="arabic-text tasbih-arabic" dir="rtl" lang="ar">
+                      {item.arabic}
                     </span>
-                  </div>
-                  <div className="dhikr-card-actions">
+                    <BilingualText
+                      value={item.title}
+                      langs={guideLangs}
+                      as="span"
+                      primaryClass="tasbih-title"
+                      secondaryClass="tasbih-title-sec"
+                    />
+                    <BilingualText
+                      value={item.translation}
+                      langs={guideLangs}
+                      as="span"
+                      primaryClass="tasbih-meaning"
+                      secondaryClass="tasbih-meaning-sec"
+                    />
+                    <strong className="tasbih-count">
+                      {isDone ? 'Completed' : `${count} / ${item.targetCount}`}
+                    </strong>
+                    <div className="tasbih-progress-track" aria-hidden="true">
+                      <div className="tasbih-progress-fill" style={{ width: `${pct}%` }} />
+                    </div>
+                  </button>
+                  {count > 0 && (
                     <button
                       type="button"
-                      className={`dhikr-counter-pill${isDone ? ' is-done' : ''}`}
-                      onClick={() => incrementDhikr(item.id, item.targetCount)}
-                      aria-label={`${item.title}: ${count} of ${item.targetCount}. Click to increment`}
+                      className="tasbih-reset-btn"
+                      aria-label={`Reset ${pickGuideText(item.title, guideLangs).primary} counter`}
+                      title="Reset"
+                      onClick={() => resetDhikr(item.id)}
                     >
-                      {isDone ? (
-                        <>
-                          <Check size={13} aria-hidden="true" />
-                          <span>Done ({item.targetCount})</span>
-                        </>
-                      ) : (
-                        <span>
-                          {count} / {item.targetCount}
-                        </span>
-                      )}
+                      <RotateCcw size={13} aria-hidden="true" />
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm guide-copy-btn"
-                      onClick={() =>
-                        copyEntry(
-                          item.title,
-                          item.arabic,
-                          item.transliteration,
-                          item.translation,
-                          item.source,
-                        )
-                      }
-                    >
-                      <Copy size={12} aria-hidden="true" />
-                      <span>Copy</span>
-                    </button>
-                  </div>
+                  )}
                 </div>
-                <p className="arabic-text guide-arabic-lg" dir="rtl" lang="ar">
-                  {item.arabic}
-                </p>
-                <p className="guide-translit">{item.transliteration}</p>
-                <p className="guide-translation">{item.translation}</p>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 2. Tasbih Fatimah (33 · 33 · 33 + 1) */}
-      <section className="religious-panel" aria-labelledby="tasbih-heading">
-        <div className="settings-panel-header">
-          <div>
-            <h2 id="tasbih-heading" className="religious-card-title">
-              <CheckCircle2 size={15} className="religious-accent-icon" aria-hidden="true" />
-              <span>Tasbih Fatimah (33 · 33 · 33 + 1)</span>
-            </h2>
-            <p className="religious-card-hint">
-              Tap any card below to count. Complete all 99 and close with the 100th affirmation.
-            </p>
+              );
+            })}
           </div>
-        </div>
 
-        <div className="tasbih-grid">
-          {tasbihItems.map((item) => {
-            const count = dhikrCounts[item.id] || 0;
-            const isDone = count >= item.targetCount;
-            const pct = Math.min(100, Math.round((count / item.targetCount) * 100));
+          {tasbihClosing && (
+            <div className="guide-spaced-block">
+              <AuthenticRecitationCard
+                title={tasbihClosing.title}
+                timingNote={tasbihClosing.timingNote}
+                arabic={tasbihClosing.arabic}
+                pronunciation={tasbihClosing.pronunciation}
+                translation={tasbihClosing.translation}
+                virtue={tasbihClosing.virtue}
+                grade={tasbihClosing.grade}
+                sources={tasbihClosing.sources}
+                count={dhikrCounts[tasbihClosing.id] || 0}
+                targetCount={tasbihClosing.targetCount}
+                onMarkDone={() => markDhikrDone(tasbihClosing.id, tasbihClosing.targetCount)}
+                onCopy={onCopy}
+                langs={guideLangs}
+                accentTone="blue"
+              />
+            </div>
+          )}
+        </CollapsibleGuideSection>
 
-            return (
-              <div
-                key={item.id}
-                className={`tasbih-card${isDone ? ' is-done' : ''}`}
-              >
-                <button
-                  type="button"
-                  className="tasbih-tap-area"
-                  onClick={() => incrementDhikr(item.id, item.targetCount)}
-                  aria-label={`Tap to count ${item.title}: ${count} of ${item.targetCount}`}
-                >
-                  <span className="arabic-text tasbih-arabic" dir="rtl" lang="ar">
-                    {item.arabic}
-                  </span>
-                  <span className="tasbih-title">{item.title}</span>
-                  <span className="tasbih-meaning">{item.translation}</span>
-                  <strong className="tasbih-count">
-                    {isDone ? 'Completed' : `${count} / ${item.targetCount}`}
-                  </strong>
-                  <div className="tasbih-progress-track" aria-hidden="true">
-                    <div className="tasbih-progress-fill" style={{ width: `${pct}%` }} />
-                  </div>
-                </button>
-                {count > 0 && (
-                  <button
-                    type="button"
-                    className="tasbih-reset-btn"
-                    aria-label={`Reset ${item.title} counter`}
-                    title={`Reset ${item.title}`}
-                    onClick={() => resetDhikr(item.id)}
-                  >
-                    <RotateCcw size={13} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {tasbihClosing && (() => {
-          const count = dhikrCounts[tasbihClosing.id] || 0;
-          const isDone = count >= tasbihClosing.targetCount;
-          return (
-            <article className={`dhikr-card tasbih-closing-card${isDone ? ' is-done' : ''}`}>
-              <div className="dhikr-card-head">
-                <div>
-                  <h3 className="dhikr-card-title">{tasbihClosing.title}</h3>
-                  <span className="dhikr-timing-note">
-                    {tasbihClosing.timingNote} · {tasbihClosing.source}
-                  </span>
-                </div>
-                <div className="dhikr-card-actions">
-                  <button
-                    type="button"
-                    className={`dhikr-counter-pill${isDone ? ' is-done' : ''}`}
-                    onClick={() => markDhikrDone(tasbihClosing.id, tasbihClosing.targetCount)}
-                  >
-                    {isDone ? (
-                      <>
-                        <Check size={13} aria-hidden="true" />
-                        <span>Done (100th)</span>
-                      </>
-                    ) : (
-                      <span>Mark 100th Done</span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm guide-copy-btn"
-                    onClick={() =>
-                      copyEntry(
-                        tasbihClosing.title,
-                        tasbihClosing.arabic,
-                        tasbihClosing.transliteration,
-                        tasbihClosing.translation,
-                        tasbihClosing.source,
-                      )
-                    }
-                  >
-                    <Copy size={12} aria-hidden="true" />
-                    <span>Copy</span>
-                  </button>
-                </div>
-              </div>
-              <p className="arabic-text guide-arabic-lg" dir="rtl" lang="ar">
-                {tasbihClosing.arabic}
-              </p>
-              <p className="guide-translit">{tasbihClosing.transliteration}</p>
-              <p className="guide-translation">{tasbihClosing.translation}</p>
-            </article>
-          );
-        })()}
-      </section>
-
-      {/* 3. Protective Surahs & Sunnah Duas */}
-      <section className="religious-panel" aria-labelledby="surahs-duas-heading">
-        <div className="settings-panel-header">
-          <div>
-            <h2 id="surahs-duas-heading" className="religious-card-title">
-              <BookOpenCheck size={15} className="religious-accent-icon" aria-hidden="true" />
-              <span>Protective Surahs &amp; Sunnah Duas</span>
-            </h2>
-            <p className="religious-card-hint">
-              Recite Ayat al-Kursi, the Three Quls, and prophetic supplications after Fard
-              prayers.
-            </p>
-          </div>
-        </div>
-
-        <div className="guide-accordion">
-          {ayatKursi && (() => {
-            const isDone = (dhikrCounts[ayatKursi.id] || 0) >= 1;
-            return (
+        {/* Section 03: Protective Surahs */}
+        <CollapsibleGuideSection
+          id="protective-surahs"
+          number="03"
+          icon={BookOpenCheck}
+          title={SECTIONS[2].title}
+          subtitle={{
+            en: 'Ayat al-Kursi after every Fard, plus Al-Ikhlas, Al-Falaq & An-Nas.',
+            bn: 'প্রতি ফরযের পর আয়াতুল কুরসী এবং সূরা ইখলাস, ফালাক ও নাস।',
+          }}
+          badges={<span className="mode-pill mode-pill--free">Quran</span>}
+          open={openSections.has('protective-surahs')}
+          onToggle={handleToggleSection}
+          langs={guideLangs}
+        >
+          <div className="guide-accordion">
+            {ayatKursi && (
               <details className="guide-step-item" open>
                 <summary className="guide-step-summary">
-                  <span className="guide-step-title-text">{ayatKursi.title}</span>
+                  <span className="guide-step-title-text">
+                    {pickGuideText(ayatKursi.title, guideLangs).primary}
+                  </span>
                   <span className="guide-ruling-badge is-sunnah">
-                    {isDone ? 'Done' : 'After every Fard'}
+                    {(dhikrCounts[ayatKursi.id] || 0) >= 1 ? 'Done' : 'After every Fard'}
                   </span>
                 </summary>
                 <div className="guide-step-body">
-                  <div className="guide-recitation-head">
-                    <span className="dhikr-timing-note">{ayatKursi.source}</span>
-                    <div className="dhikr-card-actions">
-                      <button
-                        type="button"
-                        className={`dhikr-counter-pill${isDone ? ' is-done' : ''}`}
-                        onClick={() => markDhikrDone(ayatKursi.id, 1)}
-                      >
-                        {isDone ? (
-                          <>
-                            <Check size={13} aria-hidden="true" />
-                            <span>Recited</span>
-                          </>
-                        ) : (
-                          <span>Mark Done</span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm guide-copy-btn"
-                        onClick={() =>
-                          copyEntry(
-                            ayatKursi.title,
-                            ayatKursi.arabic,
-                            ayatKursi.transliteration,
-                            ayatKursi.translation,
-                            ayatKursi.source,
-                          )
-                        }
-                      >
-                        <Copy size={12} aria-hidden="true" />
-                        <span>Copy</span>
-                      </button>
-                    </div>
-                  </div>
-                  <p className="arabic-text guide-arabic-lg" dir="rtl" lang="ar">
-                    {ayatKursi.arabic}
-                  </p>
-                  <p className="guide-translit">{ayatKursi.transliteration}</p>
-                  <p className="guide-translation">{ayatKursi.translation}</p>
+                  <AuthenticRecitationCard
+                    title={ayatKursi.title}
+                    timingNote={ayatKursi.timingNote}
+                    arabic={ayatKursi.arabic}
+                    pronunciation={ayatKursi.pronunciation}
+                    translation={ayatKursi.translation}
+                    virtue={ayatKursi.virtue}
+                    grade={ayatKursi.grade}
+                    sources={ayatKursi.sources}
+                    count={dhikrCounts[ayatKursi.id] || 0}
+                    targetCount={1}
+                    onMarkDone={() => markDhikrDone(ayatKursi.id, 1)}
+                    onCopy={onCopy}
+                    langs={guideLangs}
+                  />
                 </div>
               </details>
-            );
-          })()}
+            )}
 
-          {(() => {
-            const isDone = (dhikrCounts.three_quls || 0) >= 1;
-            return (
-              <details className="guide-step-item">
-                <summary className="guide-step-summary">
-                  <span className="guide-step-title-text">
-                    The Three Quls (Al-Ikhlas, Al-Falaq, An-Nas)
-                  </span>
-                  <span className="guide-ruling-badge is-sunnah">
-                    {isDone ? 'Done' : '1× (3× Fajr & Maghrib)'}
-                  </span>
-                </summary>
-                <div className="guide-step-body">
-                  <div className="guide-recitation-head">
-                    <span className="dhikr-timing-note">
-                      Sunan Abi Dawud 1523 · Repeat 3× after Fajr &amp; Maghrib
-                    </span>
-                    <div className="dhikr-card-actions">
-                      <button
-                        type="button"
-                        className={`dhikr-counter-pill${isDone ? ' is-done' : ''}`}
-                        onClick={() => markDhikrDone('three_quls', 1)}
-                      >
-                        {isDone ? (
-                          <>
-                            <Check size={13} aria-hidden="true" />
-                            <span>Recited</span>
-                          </>
-                        ) : (
-                          <span>Mark Done</span>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="quls-grid">
-                    {THREE_QULS.map((qul) => (
-                      <article key={qul.id} className="qul-card">
-                        <div className="dhikr-card-head">
-                          <h3 className="wudu-step-title">{qul.name}</h3>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm guide-copy-btn"
-                            onClick={() =>
-                              copyEntry(
-                                qul.name,
-                                qul.arabic,
-                                qul.transliteration,
-                                qul.translation,
-                                'Quran',
-                              )
-                            }
-                          >
-                            <Copy size={12} aria-hidden="true" />
-                            <span>Copy</span>
-                          </button>
-                        </div>
+            <details className="guide-step-item">
+              <summary className="guide-step-summary">
+                <span className="guide-step-title-text">
+                  {pickGuideText(
+                    {
+                      en: 'The Three Quls (Al-Ikhlas, Al-Falaq, An-Nas)',
+                      bn: 'তিন কুল (সূরা আল-ইখলাস, আল-ফালাক, আন-নাস)',
+                    },
+                    guideLangs,
+                  ).primary}
+                </span>
+                <span className="guide-ruling-badge is-sunnah">
+                  {(dhikrCounts.three_quls || 0) >= 1 ? 'Done' : '1× (3× Fajr & Maghrib)'}
+                </span>
+              </summary>
+              <div className="guide-step-body">
+                <div className="guide-section-toolbar">
+                  <SourceVerificationChips
+                    sources={THREE_QULS_SOURCES}
+                    grade={{ en: 'Sahih', bn: 'সহীহ' }}
+                    langs={guideLangs}
+                  />
+                  <button
+                    type="button"
+                    className={`dhikr-counter-pill${(dhikrCounts.three_quls || 0) >= 1 ? ' is-done' : ''}`}
+                    onClick={() => markDhikrDone('three_quls', 1)}
+                  >
+                    {(dhikrCounts.three_quls || 0) >= 1 ? 'Recited ✓' : 'Mark All Done'}
+                  </button>
+                </div>
+
+                <div className="quls-grid">
+                  {THREE_QULS.map((qul) => (
+                    <article key={qul.id} className="qul-card">
+                      <div className="dhikr-card-head">
+                        <BilingualText
+                          value={qul.name}
+                          langs={guideLangs}
+                          as="h3"
+                          primaryClass="wudu-step-title"
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm guide-copy-btn"
+                          onClick={() => copyQul(qul)}
+                        >
+                          <Copy size={12} aria-hidden="true" />
+                          <span>Copy</span>
+                        </button>
+                      </div>
+                      <div className="guidance-arabic-panel guidance-arabic-panel--ayah">
                         <p className="arabic-text guide-arabic-md" dir="rtl" lang="ar">
                           {qul.arabic}
                         </p>
-                        <p className="guide-translit">{qul.transliteration}</p>
-                        <p className="guide-translation">{qul.translation}</p>
-                      </article>
-                    ))}
-                  </div>
+                      </div>
+                      <div className="guidance-pronunciation-box">
+                        <div className="guidance-pronunciation-list">
+                          {guideLangs.map((code) => (
+                            <div key={code} className="guidance-pronunciation-item">
+                              <span className="guidance-pronunciation-lang">
+                                {code === 'bn' ? 'বাংলা উচ্চারণ' : 'EN Pronunciation'}
+                              </span>
+                              <p className="guidance-pronunciation-text">
+                                {qul.pronunciation[code]}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="guide-translations-box">
+                        {guideLangs.map((code) => (
+                          <div key={code} className="guide-translation-item">
+                            <span className="rel-trans-lang-pill">
+                              {code === 'bn' ? 'বাংলা অর্থ' : 'EN Meaning'}
+                            </span>
+                            <p className="guide-translation-copy">{qul.translation[code]}</p>
+                          </div>
+                        ))}
+                      </div>
+                      <SourceVerificationChips
+                        sources={qul.sources}
+                        grade={qul.grade}
+                        langs={guideLangs}
+                      />
+                    </article>
+                  ))}
                 </div>
-              </details>
-            );
-          })()}
-        </div>
+              </div>
+            </details>
+          </div>
+        </CollapsibleGuideSection>
 
-        <div className="dhikr-cards-stack dhikr-special-stack">
-          {specialDuas.map((item) => {
-            const count = dhikrCounts[item.id] || 0;
-            const isDone = count >= item.targetCount;
-            return (
-              <article
+        {/* Section 04: Special Prophetic Duas */}
+        <CollapsibleGuideSection
+          id="special-duas"
+          number="04"
+          icon={Sparkles}
+          title={SECTIONS[3].title}
+          subtitle={{
+            en: 'Remembrance & gratitude, Fajr morning dua, and Tahlil ×10 morning & evening.',
+            bn: 'যিকির ও শোকর, ফজরের পরের দোয়া ও ফজর-মাগরিবের ১০ বার তাহলীল।',
+          }}
+          badges={<span className="mode-pill mode-pill--neutral">3 Duas</span>}
+          open={openSections.has('special-duas')}
+          onToggle={handleToggleSection}
+          langs={guideLangs}
+        >
+          <div className="dhikr-cards-stack">
+            {specialDuas.map((item) => (
+              <AuthenticRecitationCard
                 key={item.id}
-                className={`dhikr-card${isDone ? ' is-done' : ''}`}
-              >
-                <div className="dhikr-card-head">
-                  <div>
-                    <h3 className="dhikr-card-title">{item.title}</h3>
-                    <span className="dhikr-timing-note">
-                      {item.timingNote} · {item.source}
-                    </span>
-                  </div>
-                  <div className="dhikr-card-actions">
-                    <button
-                      type="button"
-                      className={`dhikr-counter-pill${isDone ? ' is-done' : ''}`}
-                      onClick={() => incrementDhikr(item.id, item.targetCount)}
-                    >
-                      {isDone ? (
-                        <>
-                          <Check size={13} aria-hidden="true" />
-                          <span>Done</span>
-                        </>
-                      ) : item.targetCount === 1 ? (
-                        <span>Mark Done</span>
-                      ) : (
-                        <span>
-                          {count} / {item.targetCount}
-                        </span>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm guide-copy-btn"
-                      onClick={() =>
-                        copyEntry(
-                          item.title,
-                          item.arabic,
-                          item.transliteration,
-                          item.translation,
-                          item.source,
-                        )
-                      }
-                    >
-                      <Copy size={12} aria-hidden="true" />
-                      <span>Copy</span>
-                    </button>
-                  </div>
-                </div>
-                <p className="arabic-text guide-arabic-lg" dir="rtl" lang="ar">
-                  {item.arabic}
-                </p>
-                <p className="guide-translit">{item.transliteration}</p>
-                <p className="guide-translation">{item.translation}</p>
-              </article>
-            );
-          })}
-        </div>
-      </section>
+                title={item.title}
+                timingNote={item.timingNote}
+                arabic={item.arabic}
+                pronunciation={item.pronunciation}
+                translation={item.translation}
+                virtue={item.virtue}
+                grade={item.grade}
+                sources={item.sources}
+                count={dhikrCounts[item.id] || 0}
+                targetCount={item.targetCount}
+                onIncrement={() => incrementDhikr(item.id, item.targetCount)}
+                onMarkDone={() => markDhikrDone(item.id, item.targetCount)}
+                onCopy={onCopy}
+                langs={guideLangs}
+              />
+            ))}
+          </div>
+        </CollapsibleGuideSection>
+      </div>
     </div>
   );
 }

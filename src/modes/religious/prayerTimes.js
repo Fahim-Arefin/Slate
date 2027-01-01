@@ -40,33 +40,241 @@ export const ALADHAN_METHOD_IDS = {
   Dubai: 16,
 };
 
-export const PRAYER_WAQT_DETAILS = {
-  fajr: {
-    sunnah: '2 Sunnah before · 2 Fard',
-    tip: 'Praying Fajr on time places you under Allah’s protection for the entire day. The two Sunnah rak’ahs before Fajr are better than the world and everything in it.',
-    source: 'Sahih Muslim 657 & 725',
+export const EXCUSE_QUICK_REASON_GROUPS = [
+  {
+    id: 'common',
+    label: "Common & Shar'i Reasons",
+    reasons: [
+      'Illness / Health',
+      'Travel (Safar)',
+      "Valid Shar'i Excuse",
+      'Medical / Emergency',
+      'Menstruation / Postnatal (Hayd / Nifas)',
+      'Overslept (Unintentional)',
+      'Forgot / Lost Track of Time',
+      'Stuck in Traffic / Commute',
+      'Work / Exam / Urgent Meeting',
+      'No Suitable Place / Wudu Access',
+    ],
   },
-  dhuhr: {
-    sunnah: '4 Sunnah before · 4 Fard · 2 Sunnah after',
-    tip: 'Dhuhr is a peaceful mid-day reset when the gates of heaven are opened. Step away from screens for a few minutes to renew your intention.',
-    source: 'Sahih al-Bukhari & Muslim',
+  {
+    id: 'struggles',
+    label: 'Personal Struggles (Honest Self-Check)',
+    reasons: [
+      'Laziness / Low Motivation',
+      "Shaytan's Waswasa / Distraction",
+      'Exhaustion / Burnout',
+      'Procrastination / Phone Distraction',
+    ],
   },
-  asr: {
-    sunnah: '4 optional Sunnah before · 4 Fard',
-    tip: 'Guard the middle prayer (Asr) with extra care. Praying Asr on time brings the witnessing of angels and guards your deeds.',
-    source: 'Quran 2:238 · Sahih al-Bukhari 555',
-  },
-  maghrib: {
-    sunnah: '3 Fard · 2 Sunnah after',
-    tip: 'Maghrib marks the close of the day and a golden window for evening adhkar and quiet dua as you transition to night.',
-    source: 'Sunnah Practice',
-  },
-  isha: {
-    sunnah: '4 Fard · 2 Sunnah after · Witr',
-    tip: 'Praying Isha in congregation carries immense reward—like standing half the night in prayer. End your evening with Witr and gratitude.',
-    source: 'Sahih Muslim 656',
-  },
+];
+
+export const EXCUSE_QUICK_REASONS = EXCUSE_QUICK_REASON_GROUPS.flatMap((group) => group.reasons);
+
+export const PRAYER_DAILY_TIPS = {
+  fajr: [
+    {
+      sunnah: '2 Sunnah before · 2 Fard',
+      tip: 'Praying Fajr on time places you under Allah’s protection for the entire day. The two Sunnah rak’ahs before Fajr are better than the world and everything in it.',
+      source: 'Sahih Muslim 657 & 725',
+    },
+    {
+      sunnah: 'Light recitation & calm presence',
+      tip: 'The Prophet ﷺ kept the two Sunnah rak’ahs of Fajr light and focused, often reciting Surah Al-Kafirun and Surah Al-Ikhlas to begin the day with pure tawhid.',
+      source: 'Sahih Muslim 726',
+    },
+    {
+      sunnah: 'Morning witness of angels',
+      tip: 'The angels of the night and day gather together at Fajr prayer. Offering it within its waqt ensures your name is witnessed in good standing.',
+      source: 'Sahih al-Bukhari 555 · Quran 17:78',
+    },
+    {
+      sunnah: 'Morning protection (Sayyid al-Istighfar)',
+      tip: 'After Fajr, recite morning adhkar and Sayyid al-Istighfar while the world is still quiet—it shields your heart and work throughout the morning.',
+      source: 'Sahih al-Bukhari 6306',
+    },
+    {
+      sunnah: 'Two brief Sunnahs before stepping out',
+      tip: 'Even when rushed, guard the two Sunnah rak’ahs before Fajr—the Prophet ﷺ was never more consistent with any voluntary prayer than these two.',
+      source: 'Sahih al-Bukhari 1169',
+    },
+    {
+      sunnah: 'Brief rest / transition after Sunnah',
+      tip: 'Take a calm breath between the Sunnah and Fard of Fajr to settle your heart and renew your intention solely for Allah.',
+      source: 'Sahih al-Bukhari 1161',
+    },
+    {
+      sunnah: 'First light of the believer',
+      tip: 'Praying Fajr in congregation is equivalent to standing half the night—and beginning your morning with Salah sets a barakah-filled rhythm for every task.',
+      source: 'Sahih Muslim 656',
+    },
+  ],
+  dhuhr: [
+    {
+      sunnah: '4 Sunnah before · 4 Fard · 2 Sunnah after',
+      tip: 'Dhuhr is a peaceful mid-day reset when the gates of heaven are opened. Step away from screens for a few minutes to renew your intention.',
+      source: 'Sunan at-Tirmidhi 478 (Sahih)',
+    },
+    {
+      sunnah: 'Guard the 4 Sunnah before Dhuhr',
+      tip: 'The Prophet ﷺ encouraged offering four Sunnah rak’ahs before Dhuhr—a quiet pause between morning demands and afternoon focus.',
+      source: 'Sahih al-Bukhari 1182',
+    },
+    {
+      sunnah: 'Mid-day dua before work resumes',
+      tip: 'Because the gates of heaven open after the sun passes zenith, pause right after Dhuhr for a sincere dua asking for barakah in your afternoon.',
+      source: 'Sunan at-Tirmidhi 478',
+    },
+    {
+      sunnah: 'Silent recitation for inward reflection',
+      tip: 'Dhuhr is prayed silently—use its calm stillness to listen to your own recitation of Al-Fatihah and slow down your breathing.',
+      source: 'Sahih al-Bukhari 759',
+    },
+    {
+      sunnah: '2 Sunnah after Fard',
+      tip: 'Completing the two Sunnah rak’ahs after Dhuhr seals your mid-day prayer and builds consistency toward the twelve daily Sunnahs.',
+      source: 'Sahih Muslim 728',
+    },
+    {
+      sunnah: 'Refreshed wudu & clarity',
+      tip: 'Cool water during mid-day wudu washes away fatigue and resets mental tension before returning to study, family, or work.',
+      source: 'Sahih Muslim 244',
+    },
+    {
+      sunnah: 'Consistency during busy hours',
+      tip: 'The dearest deed to Allah is prayer at its early time. Protecting Dhuhr amid meetings keeps your whole day anchored to Allah.',
+      source: 'Sahih al-Bukhari 527',
+    },
+  ],
+  asr: [
+    {
+      sunnah: '4 optional Sunnah before · 4 Fard',
+      tip: 'Guard the middle prayer (Asr) with extra care. Praying Asr on time brings the witnessing of angels and safeguards your deeds.',
+      source: 'Quran 2:238 · Sahih al-Bukhari 555',
+    },
+    {
+      sunnah: 'Afternoon shift of angels',
+      tip: 'Just like Fajr, the angels of day and night exchange shifts during Asr. Let them ascend while finding you standing in prayer.',
+      source: 'Sahih al-Bukhari 555',
+    },
+    {
+      sunnah: 'Mercy upon the 4 Sunnah before Asr',
+      tip: 'The Prophet ﷺ made a special dua of mercy for the one who prays four voluntary rak’ahs before Asr—even two calm rak’ahs is a beautiful start.',
+      source: 'Sunan Abi Dawud 1271 (Hasan)',
+    },
+    {
+      sunnah: 'Early Asr before the sun turns yellow',
+      tip: 'Try not to push Asr to the final minutes before sunset. Offering it early brings calm energy and honors its special rank.',
+      source: 'Sahih Muslim 622',
+    },
+    {
+      sunnah: 'Evening transition & gratitude',
+      tip: 'Asr is a natural checkpoint to thank Allah for the progress you made today and ask for strength to finish the day well.',
+      source: 'Quran 14:7 · Sunnah Practice',
+    },
+    {
+      sunnah: 'A promise of Paradise',
+      tip: 'Whoever faithfully prays the two cool prayers—Fajr and Asr—is promised entry into Paradise by the mercy of Allah.',
+      source: 'Sahih al-Bukhari 574',
+    },
+    {
+      sunnah: 'Keep a brief Tasbih after Salam',
+      tip: 'Pause for a quick SubhanAllah (33), Alhamdulillah (33), and Allahu Akbar (34) after Asr to unwind afternoon stress.',
+      source: 'Sahih Muslim 597',
+    },
+  ],
+  maghrib: [
+    {
+      sunnah: '3 Fard · 2 Sunnah after',
+      tip: 'Maghrib marks the close of the day and a golden window for evening adhkar and quiet dua as night begins.',
+      source: 'Sunnah Practice',
+    },
+    {
+      sunnah: 'Offer Maghrib promptly at sunset',
+      tip: 'The Maghrib window is shorter than other prayers. Offering it early after sunset honors the Prophetic habit and protects your evening.',
+      source: 'Sahih Muslim 613',
+    },
+    {
+      sunnah: 'Evening adhkar & Three Quls',
+      tip: 'Recite Surah Al-Ikhlas, Al-Falaq, and An-Nas three times after Maghrib for Allah’s protection throughout the coming night.',
+      source: 'Sunan Abi Dawud 5082 (Sahih)',
+    },
+    {
+      sunnah: '2 Sunnah Mu’akkadah after Fard',
+      tip: 'Stay a couple of calm minutes for the two Sunnah rak’ahs after Maghrib—they are among the Prophet’s ﷺ most consistently practiced Sunnahs.',
+      source: 'Sahih al-Bukhari 1172',
+    },
+    {
+      sunnah: 'First two rak’ahs recited aloud',
+      tip: 'In Maghrib, savor the audible recitation of Al-Fatihah and a short Surah—let the words soften your heart after a long day.',
+      source: 'Sahih al-Bukhari 763',
+    },
+    {
+      sunnah: 'Keep the family close at sunset',
+      tip: 'The Prophet ﷺ advised gathering children indoors briefly as night falls and remembering Allah’s name—bringing calm and protection to the home.',
+      source: 'Sahih al-Bukhari 5623',
+    },
+    {
+      sunnah: 'Dua between Maghrib and Isha',
+      tip: 'Use the peaceful interval between Maghrib and Isha to make personal duas, read a few lines of Quran, or reflect on your day’s blessings.',
+      source: 'Sunnah Habit',
+    },
+  ],
+  isha: [
+    {
+      sunnah: '4 Fard · 2 Sunnah after · Witr',
+      tip: 'Praying Isha in congregation carries immense reward—like standing half the night in prayer. End your evening with Witr and gratitude.',
+      source: 'Sahih Muslim 656',
+    },
+    {
+      sunnah: 'Seal the night with Witr',
+      tip: 'The Prophet ﷺ said: “Make Witr your last prayer at night.” Even a single rak’ah of Witr completes your daily worship beautifully.',
+      source: 'Sahih al-Bukhari 998',
+    },
+    {
+      sunnah: 'Last two verses of Surah Al-Baqarah',
+      tip: 'After Isha or before sleep, recite Ayat al-Kursi and the last two verses of Al-Baqarah (2:285–286)—they will suffice you through the night.',
+      source: 'Sahih al-Bukhari 5009',
+    },
+    {
+      sunnah: 'Rest earlier with a clean heart',
+      tip: 'The Prophet ﷺ disliked idle conversation after Isha so believers could sleep calmly and wake refreshed for Fajr.',
+      source: 'Sahih al-Bukhari 568',
+    },
+    {
+      sunnah: '2 Sunnah Mu’akkadah after Fard',
+      tip: 'Take two peaceful minutes for the Sunnah after Isha—completing the 12 daily rawatib Sunnahs earns a house in Paradise.',
+      source: 'Sahih Muslim 728',
+    },
+    {
+      sunnah: 'Nightly forgiveness & release',
+      tip: 'After Isha, let go of today’s worries and forgive anyone who hurt you—sleeping with a light heart invites peaceful rest and mercy.',
+      source: 'Sunnah Character',
+    },
+    {
+      sunnah: 'Prepare for Fajr tonight',
+      tip: 'Right after Isha, set your alarm and make a quiet intention to wake for Fajr. Allah rewards sincere intentions even before dawn breaks.',
+      source: 'Sahih al-Bukhari 1 · Muslim 746',
+    },
+  ],
 };
+
+export const PRAYER_WAQT_DETAILS = Object.fromEntries(
+  Object.entries(PRAYER_DAILY_TIPS).map(([prayerId, tips]) => [prayerId, tips[0]]),
+);
+
+export function getDailyPrayerTip(prayerId, dateISO = '') {
+  const pool = PRAYER_DAILY_TIPS[prayerId];
+  if (!Array.isArray(pool) || pool.length === 0) return null;
+  const dayKey = dateISO || new Date().toISOString().slice(0, 10);
+  const match = String(dayKey).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const dayIndex = match
+    ? Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86400000)
+    : Math.floor(Date.now() / 86400000);
+  const prayerOffsets = { fajr: 0, dhuhr: 2, asr: 4, maghrib: 5, isha: 3 };
+  const offset = prayerOffsets[prayerId] ?? 0;
+  return pool[Math.abs(dayIndex + offset) % pool.length];
+}
 
 export const WAQT_MOTIVATIONAL_REMINDERS = [
   {

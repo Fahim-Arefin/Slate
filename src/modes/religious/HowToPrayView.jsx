@@ -3,7 +3,6 @@ import {
   BookOpenCheck,
   ChevronsDownUp,
   ChevronsUpDown,
-  Copy,
   Droplets,
   Info,
   Sparkles,
@@ -11,12 +10,50 @@ import {
 } from 'lucide-react';
 import {
   DAILY_PRAYERS_GUIDE,
+  DAILY_PRAYERS_SOURCES,
+  MADHAB_TRANSPARENCY_NOTE,
   PRAYER_ESSENTIALS,
   SALAH_STEPS,
 } from './prayerGuidesData';
+import {
+  AuthenticRecitationCard,
+  AuthenticityTrustStrip,
+  BilingualText,
+  CollapsibleGuideSection,
+  GuideControlsBar,
+  SourceVerificationChips,
+  pickGuideText,
+} from './PrayerGuideShared';
 
-export default function HowToPrayView({ onCopy, onNavigate }) {
+const SECTIONS = [
+  {
+    id: 'five-prayers',
+    number: '01',
+    shortTitle: { en: '5 Prayers', bn: '৫ ওয়াক্ত' },
+    title: { en: 'How the 5 Daily Prayers Work', bn: '৫ ওয়াক্ত নামাযের কাঠামো ও নিয়ম' },
+  },
+  {
+    id: 'salah-steps',
+    number: '02',
+    shortTitle: { en: '11 Steps', bn: '১১ ধাপ' },
+    title: { en: 'Step-by-Step Salah Guide (11 Steps)', bn: 'ধাপে ধাপে নামাযের নিয়ম (১১টি ধাপ)' },
+  },
+  {
+    id: 'essentials',
+    number: '03',
+    shortTitle: { en: 'Essentials', bn: 'মৌলিক বিষয়' },
+    title: { en: 'Prayer Essentials & 4 Madhabs', bn: 'মৌলিক বিষয়াবলী ও ৪ মাযহাবের নোট' },
+  },
+];
+
+export default function HowToPrayView({
+  guideLangs = ['en', 'bn'],
+  onChangeGuideLangs,
+  onCopy,
+  onNavigate,
+}) {
   const [selectedPrayerId, setSelectedPrayerId] = useState('fajr');
+  const [openSections, setOpenSections] = useState(() => new Set(['five-prayers']));
   const [openStepIds, setOpenStepIds] = useState(() => new Set(['prerequisites', 'takbir']));
 
   const selectedPrayer = useMemo(
@@ -25,10 +62,40 @@ export default function HowToPrayView({ onCopy, onNavigate }) {
     [selectedPrayerId],
   );
 
-  const allExpanded = openStepIds.size === SALAH_STEPS.length;
+  const allSectionsOpen = openSections.size === SECTIONS.length;
+  const allStepsOpen = openStepIds.size === SALAH_STEPS.length;
 
-  const handleToggleAll = () => {
-    if (allExpanded) {
+  const handleToggleSection = (id, isOpen) => {
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      if (isOpen) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
+  const handleToggleAllSections = () => {
+    if (allSectionsOpen) {
+      setOpenSections(new Set());
+    } else {
+      setOpenSections(new Set(SECTIONS.map((s) => s.id)));
+    }
+  };
+
+  const handleJumpToSection = (id) => {
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById(`guide-section-${id}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const handleToggleAllSteps = () => {
+    if (allStepsOpen) {
       setOpenStepIds(new Set());
     } else {
       setOpenStepIds(new Set(SALAH_STEPS.map((s) => s.id)));
@@ -38,25 +105,10 @@ export default function HowToPrayView({ onCopy, onNavigate }) {
   const handleStepToggle = (stepId, isOpen) => {
     setOpenStepIds((prev) => {
       const next = new Set(prev);
-      if (isOpen) {
-        next.add(stepId);
-      } else {
-        next.delete(stepId);
-      }
+      if (isOpen) next.add(stepId);
+      else next.delete(stepId);
       return next;
     });
-  };
-
-  const handleCopyStep = (step) => {
-    const text = [
-      `${step.step}. ${step.title}`,
-      step.arabic,
-      step.transliteration,
-      step.translation,
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-    onCopy?.(text, `Copied ${step.title}`);
   };
 
   return (
@@ -68,7 +120,13 @@ export default function HowToPrayView({ onCopy, onNavigate }) {
         </div>
         <div className="timings-header-right">
           <span className="project-context-owner">
-            Step-by-step Salah guide &amp; how the 5 daily prayers work
+            {pickGuideText(
+              {
+                en: 'Verified step-by-step Salah guide & 5 daily prayers',
+                bn: 'প্রামাণ্য ধাপে ধাপে সালাত গাইড ও ৫ ওয়াক্তের বিবরণ',
+              },
+              guideLangs,
+            ).primary}
           </span>
           <button
             type="button"
@@ -89,275 +147,395 @@ export default function HowToPrayView({ onCopy, onNavigate }) {
         </div>
       </div>
 
-      {/* Panel 1: How the 5 Daily Prayers Work */}
-      <section className="religious-panel" aria-labelledby="five-prayers-heading">
-        <div className="settings-panel-header">
-          <div>
-            <h2 id="five-prayers-heading" className="religious-card-title">
-              <BookOpenCheck size={15} className="religious-accent-icon" aria-hidden="true" />
-              <span>How the 5 Daily Prayers Work</span>
-            </h2>
-            <p className="religious-card-hint">
-              Select a prayer below to see its time window, Fard &amp; Sunnah structure,
-              recitation style, and Rak&apos;ah-by-Rak&apos;ah flow.
-            </p>
-          </div>
-          <span className="mode-pill mode-pill--free">17 Fard Rakats / Day</span>
-        </div>
+      <GuideControlsBar
+        langs={guideLangs}
+        onChangeLangs={onChangeGuideLangs}
+        sections={SECTIONS}
+        openIds={openSections}
+        onToggleAll={handleToggleAllSections}
+        onJumpToSection={handleJumpToSection}
+      />
 
-        <div className="guide-prayer-pills" role="tablist" aria-label="Choose a daily prayer">
-          {DAILY_PRAYERS_GUIDE.map((p) => {
-            const isActive = p.id === selectedPrayer.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                className={`guide-prayer-pill${isActive ? ' is-active' : ''}`}
-                onClick={() => setSelectedPrayerId(p.id)}
-              >
-                <span className="guide-prayer-pill-name">{p.name}</span>
-                <span className="guide-prayer-pill-meta">{p.fard} Fard</span>
-              </button>
-            );
-          })}
-        </div>
+      <AuthenticityTrustStrip langs={guideLangs} />
 
-        <div className="guide-selected-card" role="tabpanel" aria-label={`${selectedPrayer.name} breakdown`}>
-          <div className="guide-selected-head">
-            <div>
-              <div className="guide-selected-title-row">
-                <h3 className="guide-selected-title">{selectedPrayer.name}</h3>
-                <span className="arabic-text guide-selected-ar" dir="rtl" lang="ar">
-                  {selectedPrayer.arabic}
-                </span>
-                <span className="mode-pill mode-pill--neutral">{selectedPrayer.recitation}</span>
-              </div>
-              <p className="guide-selected-summary">{selectedPrayer.shortSummary}</p>
-              <p className="guide-selected-window">
-                <strong>Time window:</strong> {selectedPrayer.window}
-              </p>
-            </div>
-
-            <div className="guide-rakat-badges">
-              <div className="guide-rakat-box">
-                <span>Sunnah Before</span>
-                <strong>{selectedPrayer.sunnahBefore}</strong>
-              </div>
-              <div className="guide-rakat-box is-fard">
-                <span>Fard</span>
-                <strong>{selectedPrayer.fard} Rak&apos;ahs</strong>
-              </div>
-              <div className="guide-rakat-box">
-                <span>Sunnah After</span>
-                <strong>{selectedPrayer.sunnahAfter}</strong>
-              </div>
-              <div className="guide-rakat-box">
-                <span>Nafl / Witr</span>
-                <strong>{selectedPrayer.naflOrWitr}</strong>
-              </div>
-            </div>
+      <div className="guide-sections-stack">
+        {/* Section 01: How the 5 Daily Prayers Work */}
+        <CollapsibleGuideSection
+          id="five-prayers"
+          number="01"
+          icon={BookOpenCheck}
+          title={SECTIONS[0].title}
+          subtitle={{
+            en: 'Select any prayer to view its window, Rak’ahs, and flow.',
+            bn: 'যেকোনো ওয়াক্ত নির্বাচন করে সময়, রাকাত ও ধারাবাহিকতা দেখুন।',
+          }}
+          badges={<span className="mode-pill mode-pill--free">17 Fard / Day</span>}
+          open={openSections.has('five-prayers')}
+          onToggle={handleToggleSection}
+          langs={guideLangs}
+        >
+          <div className="guide-prayer-pills" role="tablist" aria-label="Choose a daily prayer">
+            {DAILY_PRAYERS_GUIDE.map((p) => {
+              const isActive = p.id === selectedPrayer.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  className={`guide-prayer-pill${isActive ? ' is-active' : ''}`}
+                  onClick={() => setSelectedPrayerId(p.id)}
+                >
+                  <span className="guide-prayer-pill-name">
+                    {pickGuideText(p.name, guideLangs).primary}
+                  </span>
+                  <span className="guide-prayer-pill-meta">{p.fard} Fard</span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="guide-rakah-flow">
-            {selectedPrayer.rakahFlow.map((rk) => (
-              <div key={rk.num} className="guide-rakah-item">
-                <span className="guide-rakah-num" aria-hidden="true">
-                  {rk.num}
-                </span>
-                <div className="guide-rakah-copy">
-                  <strong>{rk.label}</strong>
-                  <p>{rk.recitation}</p>
-                  <p className="guide-rakah-end">{rk.ending}</p>
+          <div
+            className="guide-selected-card"
+            role="tabpanel"
+            aria-label={`${pickGuideText(selectedPrayer.name, guideLangs).primary} breakdown`}
+          >
+            <div className="guide-selected-head">
+              <div>
+                <div className="guide-selected-title-row">
+                  <BilingualText
+                    value={selectedPrayer.name}
+                    langs={guideLangs}
+                    as="h3"
+                    inline
+                    primaryClass="guide-selected-title"
+                  />
+                  <span className="arabic-text guide-selected-ar" dir="rtl" lang="ar">
+                    {selectedPrayer.arabic}
+                  </span>
+                  <span className="mode-pill mode-pill--neutral">
+                    {pickGuideText(selectedPrayer.recitation, guideLangs).primary}
+                  </span>
+                </div>
+                <BilingualText
+                  value={selectedPrayer.shortSummary}
+                  langs={guideLangs}
+                  className="guide-selected-summary"
+                />
+                <div className="guide-selected-window">
+                  <strong>{guideLangs[0] === 'bn' ? 'সময়:' : 'Time window:'}</strong>{' '}
+                  <BilingualText value={selectedPrayer.window} langs={guideLangs} as="span" inline />
                 </div>
               </div>
+
+              <div className="guide-rakat-badges">
+                <div className="guide-rakat-box">
+                  <span>{guideLangs[0] === 'bn' ? 'আগে সুন্নাহ' : 'Sunnah Before'}</span>
+                  <strong>{pickGuideText(selectedPrayer.sunnahBefore, guideLangs).primary}</strong>
+                </div>
+                <div className="guide-rakat-box is-fard">
+                  <span>{guideLangs[0] === 'bn' ? 'ফরয' : 'Fard'}</span>
+                  <strong>{selectedPrayer.fard} Rak&apos;ahs</strong>
+                </div>
+                <div className="guide-rakat-box">
+                  <span>{guideLangs[0] === 'bn' ? 'পরে সুন্নাহ' : 'Sunnah After'}</span>
+                  <strong>{pickGuideText(selectedPrayer.sunnahAfter, guideLangs).primary}</strong>
+                </div>
+                <div className="guide-rakat-box">
+                  <span>{guideLangs[0] === 'bn' ? 'নফল / বিতর' : 'Nafl / Witr'}</span>
+                  <strong>{pickGuideText(selectedPrayer.naflOrWitr, guideLangs).primary}</strong>
+                </div>
+              </div>
+            </div>
+
+            <div className="guide-rakah-flow">
+              {selectedPrayer.rakahFlow.map((rk) => (
+                <div key={rk.num} className="guide-rakah-item">
+                  <span className="guide-rakah-num" aria-hidden="true">
+                    {rk.num}
+                  </span>
+                  <div className="guide-rakah-copy">
+                    <strong>{pickGuideText(rk.label, guideLangs).primary}</strong>
+                    <BilingualText value={rk.recitation} langs={guideLangs} />
+                    <BilingualText
+                      value={rk.ending}
+                      langs={guideLangs}
+                      className="guide-rakah-end"
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <details className="guide-step-item guide-spaced-block">
+            <summary className="guide-step-summary">
+              <span className="guide-step-title-text">
+                {pickGuideText(
+                  {
+                    en: 'Full 5-Prayer Comparison Table',
+                    bn: '৫ ওয়াক্ত নামাযের পূর্ণ তুলনামূলক তালিকা',
+                  },
+                  guideLangs,
+                ).primary}
+              </span>
+              <span className="guide-ruling-badge is-sunnah">17 Fard · 12 Rawatib</span>
+            </summary>
+            <div className="guide-step-body">
+              <div
+                tabIndex={0}
+                role="region"
+                aria-labelledby="rakat-overview-caption"
+                className="timings-table-wrapper guide-overview-wrapper"
+              >
+                <table className="timings-compare-table guide-overview-table">
+                  <caption id="rakat-overview-caption" className="sr-only">
+                    Overview of rakats and recitation style for the five daily prayers
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Prayer</th>
+                      <th scope="col">Sunnah Before</th>
+                      <th scope="col">Fard</th>
+                      <th scope="col">Sunnah After</th>
+                      <th scope="col">Nafl / Witr</th>
+                      <th scope="col">Recitation</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {DAILY_PRAYERS_GUIDE.map((p) => (
+                      <tr key={p.id} className={p.id === selectedPrayer.id ? 'is-current' : ''}>
+                        <th scope="row" className="tc-prayer-cell">
+                          <span className="ro-prayer-name">
+                            {pickGuideText(p.name, guideLangs).primary}
+                          </span>{' '}
+                          <span className="arabic-text ro-prayer-ar" dir="rtl" lang="ar">
+                            {p.arabic}
+                          </span>
+                        </th>
+                        <td>{pickGuideText(p.sunnahBefore, guideLangs).primary}</td>
+                        <td>
+                          <strong>{p.fard}</strong>
+                        </td>
+                        <td>{pickGuideText(p.sunnahAfter, guideLangs).primary}</td>
+                        <td>{pickGuideText(p.naflOrWitr, guideLangs).primary}</td>
+                        <td>{pickGuideText(p.recitation, guideLangs).primary}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+
+          <div className="guide-spaced-block">
+            <SourceVerificationChips
+              sources={DAILY_PRAYERS_SOURCES}
+              grade={{ en: 'Sahih', bn: 'সহীহ' }}
+              langs={guideLangs}
+            />
+          </div>
+        </CollapsibleGuideSection>
+
+        {/* Section 02: Step-by-Step Salah Guide (11 Steps) */}
+        <CollapsibleGuideSection
+          id="salah-steps"
+          number="02"
+          icon={Sparkles}
+          title={SECTIONS[1].title}
+          subtitle={{
+            en: 'Complete authentic postures, Arabic recitations, pronunciation, meaning & sources.',
+            bn: 'প্রতিটি ধাপের বিশুদ্ধ নিয়ম, আরবি, উচ্চারণ, অর্থ ও ক্লিকযোগ্য হাদীস সূত্র।',
+          }}
+          badges={<span className="mode-pill mode-pill--neutral">{openStepIds.size}/11 open</span>}
+          open={openSections.has('salah-steps')}
+          onToggle={handleToggleSection}
+          langs={guideLangs}
+        >
+          <div className="guide-section-toolbar">
+            <BilingualText
+              value={{
+                en: 'Open any steps side by side to review posture and authentic wording.',
+                bn: 'একাধিক ধাপ একসাথে খুলে পাশাপাশি মিলিয়ে পড়তে পারবেন।',
+              }}
+              langs={guideLangs}
+              className="guide-section-intro"
+            />
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-expanded={allStepsOpen}
+              onClick={handleToggleAllSteps}
+            >
+              {allStepsOpen ? (
+                <>
+                  <ChevronsDownUp size={14} aria-hidden="true" />
+                  <span>Collapse 11 Steps</span>
+                </>
+              ) : (
+                <>
+                  <ChevronsUpDown size={14} aria-hidden="true" />
+                  <span>Expand 11 Steps</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="guide-accordion">
+            {SALAH_STEPS.map((step) => {
+              const badgeClass =
+                step.badge === 'Pillar (Fard)'
+                  ? 'is-fard'
+                  : step.badge === 'Prerequisite'
+                    ? 'is-prereq'
+                    : 'is-sunnah';
+
+              return (
+                <details
+                  key={step.id}
+                  className="guide-step-item"
+                  open={openStepIds.has(step.id)}
+                  onToggle={(e) => handleStepToggle(step.id, e.currentTarget.open)}
+                >
+                  <summary className="guide-step-summary">
+                    <span className="guide-step-num">{step.step}</span>
+                    <span className="guide-step-title-text">
+                      {pickGuideText(step.title, guideLangs).primary}
+                    </span>
+                    <span className="arabic-text guide-step-ar-hint" dir="rtl" lang="ar">
+                      {step.arabicTitle}
+                    </span>
+                    <span className={`guide-ruling-badge ${badgeClass}`}>
+                      {pickGuideText(step.badgeLabel, guideLangs).primary}
+                    </span>
+                  </summary>
+
+                  <div className="guide-step-body">
+                    <BilingualText
+                      value={step.summary}
+                      langs={guideLangs}
+                      className="guide-step-desc"
+                    />
+                    <div className="guide-step-posture-box">
+                      <strong>{guideLangs[0] === 'bn' ? 'অবস্থান:' : 'Posture:'}</strong>{' '}
+                      <BilingualText value={step.posture} langs={guideLangs} showTags />
+                    </div>
+
+                    {step.arabic && (
+                      <div className="guide-spaced-block">
+                        <AuthenticRecitationCard
+                          title={{
+                            en: `${step.step}. ${step.title.en}`,
+                            bn: `${step.step}. ${step.title.bn}`,
+                          }}
+                          timingNote={step.repeat}
+                          arabic={step.arabic}
+                          pronunciation={step.pronunciation}
+                          translation={step.translation}
+                          grade={step.grade}
+                          sources={step.sources}
+                          onCopy={onCopy}
+                          langs={guideLangs}
+                          compact
+                        />
+                      </div>
+                    )}
+
+                    {Array.isArray(step.additionalRecitations) &&
+                      step.additionalRecitations.length > 0 && (
+                        <div className="guide-additional-recitations">
+                          {step.additionalRecitations.map((rec) => (
+                            <AuthenticRecitationCard
+                              key={rec.id}
+                              title={rec.title}
+                              timingNote={rec.timingNote}
+                              arabic={rec.arabic}
+                              pronunciation={rec.pronunciation}
+                              translation={rec.translation}
+                              virtue={rec.virtue}
+                              grade={rec.grade}
+                              sources={rec.sources}
+                              onCopy={onCopy}
+                              langs={guideLangs}
+                              accentTone="blue"
+                              compact
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                    {step.tip && (
+                      <div className="guide-tip-line">
+                        <Info size={13} aria-hidden="true" />
+                        <BilingualText value={step.tip} langs={guideLangs} />
+                      </div>
+                    )}
+
+                    {!step.arabic && (
+                      <div className="guide-spaced-block">
+                        <SourceVerificationChips
+                          sources={step.sources}
+                          grade={step.grade}
+                          langs={guideLangs}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </details>
+              );
+            })}
+          </div>
+        </CollapsibleGuideSection>
+
+        {/* Section 03: Prayer Essentials & 4 Madhabs */}
+        <CollapsibleGuideSection
+          id="essentials"
+          number="03"
+          icon={Users}
+          title={SECTIONS[2].title}
+          subtitle={{
+            en: 'Types of Rak’ahs, praying in Jama’at, making up Qada, and valid madhab differences.',
+            bn: 'রাকাতের প্রকারভেদ, জামাতে নামায, কাযা আদায় ও চার মাযহাবের মতপার্থক্য।',
+          }}
+          badges={<span className="mode-pill mode-pill--neutral">3 Guides</span>}
+          open={openSections.has('essentials')}
+          onToggle={handleToggleSection}
+          langs={guideLangs}
+        >
+          <div className="guide-essentials-grid">
+            {PRAYER_ESSENTIALS.map((card) => (
+              <article key={card.id} className="guide-essential-card">
+                <h3 className="guide-essential-title">
+                  <BilingualText value={card.title} langs={guideLangs} as="span" />
+                </h3>
+                <ul className="guide-essential-list">
+                  {card.items.map((item, idx) => (
+                    <li key={idx}>
+                      <strong>{pickGuideText(item.term, guideLangs).primary}:</strong>{' '}
+                      <BilingualText value={item.desc} langs={guideLangs} />
+                    </li>
+                  ))}
+                </ul>
+                <SourceVerificationChips
+                  sources={card.sources}
+                  grade={card.grade}
+                  langs={guideLangs}
+                />
+              </article>
             ))}
           </div>
-        </div>
 
-        {/* Compact Comparison Table */}
-        <div
-          tabIndex={0}
-          role="region"
-          aria-labelledby="rakat-overview-caption"
-          className="timings-table-wrapper guide-overview-wrapper"
-        >
-          <table className="timings-compare-table guide-overview-table">
-            <caption id="rakat-overview-caption" className="sr-only">
-              Overview of rakats and recitation style for the five daily prayers
-            </caption>
-            <thead>
-              <tr>
-                <th scope="col">Prayer</th>
-                <th scope="col">Sunnah Before</th>
-                <th scope="col">Fard</th>
-                <th scope="col">Sunnah After</th>
-                <th scope="col">Nafl / Witr</th>
-                <th scope="col">Recitation</th>
-              </tr>
-            </thead>
-            <tbody>
-              {DAILY_PRAYERS_GUIDE.map((p) => (
-                <tr key={p.id} className={p.id === selectedPrayer.id ? 'is-current' : ''}>
-                  <th scope="row" className="tc-prayer-cell">
-                    <span className="ro-prayer-name">{p.name}</span>{' '}
-                    <span className="arabic-text ro-prayer-ar" dir="rtl" lang="ar">
-                      {p.arabic}
-                    </span>
-                  </th>
-                  <td>{p.sunnahBefore}</td>
-                  <td>
-                    <strong>{p.fard}</strong>
-                  </td>
-                  <td>{p.sunnahAfter}</td>
-                  <td>{p.naflOrWitr}</td>
-                  <td>{p.recitation}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* Panel 2: Step-by-Step Salah Guide (Modern Web Guidance accordion) */}
-      <section className="religious-panel guide-accordion-section" aria-labelledby="salah-steps-heading">
-        <div className="settings-panel-header">
-          <div>
-            <h2 id="salah-steps-heading" className="religious-card-title">
-              <Sparkles size={15} className="religious-accent-icon" aria-hidden="true" />
-              <span>Step-by-Step Salah Guide (11 Steps)</span>
-            </h2>
-            <p className="religious-card-hint">
-              Expand any number of steps side by side to review posture, Arabic recitation,
-              transliteration, and practical tips.
-            </p>
+          <div className="guide-madhab-note guide-spaced-block">
+            <Info size={15} aria-hidden="true" />
+            <div>
+              <strong className="guide-madhab-title">
+                {pickGuideText(MADHAB_TRANSPARENCY_NOTE.title, guideLangs).primary}
+              </strong>
+              <BilingualText value={MADHAB_TRANSPARENCY_NOTE.body} langs={guideLangs} showTags />
+            </div>
           </div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            aria-expanded={allExpanded}
-            onClick={handleToggleAll}
-          >
-            {allExpanded ? (
-              <>
-                <ChevronsDownUp size={14} aria-hidden="true" />
-                <span>Collapse All</span>
-              </>
-            ) : (
-              <>
-                <ChevronsUpDown size={14} aria-hidden="true" />
-                <span>Expand All</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        <div className="guide-accordion">
-          {SALAH_STEPS.map((step) => {
-            const badgeClass =
-              step.badge === 'Pillar (Fard)'
-                ? 'is-fard'
-                : step.badge === 'Prerequisite'
-                  ? 'is-prereq'
-                  : 'is-sunnah';
-
-            return (
-              <details
-                key={step.id}
-                className="guide-step-item"
-                open={openStepIds.has(step.id)}
-                onToggle={(e) => handleStepToggle(step.id, e.currentTarget.open)}
-              >
-                <summary className="guide-step-summary">
-                  <span className="guide-step-num">{step.step}</span>
-                  <span className="guide-step-title-text">{step.title}</span>
-                  <span className="arabic-text guide-step-ar-hint" dir="rtl" lang="ar">
-                    {step.arabicTitle}
-                  </span>
-                  <span className={`guide-ruling-badge ${badgeClass}`}>{step.badge}</span>
-                </summary>
-
-                <div className="guide-step-body">
-                  <p className="guide-step-desc">{step.summary}</p>
-                  <p className="guide-step-posture">
-                    <strong>Posture:</strong> {step.posture}
-                  </p>
-
-                  {step.arabic && (
-                    <div className="guide-recitation-box">
-                      <div className="guide-recitation-head">
-                        <span className="guide-repeat-chip">{step.repeat}</span>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm guide-copy-btn"
-                          onClick={() => handleCopyStep(step)}
-                        >
-                          <Copy size={12} aria-hidden="true" />
-                          <span>Copy</span>
-                        </button>
-                      </div>
-                      <p className="arabic-text guide-arabic-lg" dir="rtl" lang="ar">
-                        {step.arabic}
-                      </p>
-                      <p className="guide-translit">{step.transliteration}</p>
-                      <p className="guide-translation">{step.translation}</p>
-                    </div>
-                  )}
-
-                  {step.tip && (
-                    <div className="guide-tip-line">
-                      <Info size={13} aria-hidden="true" />
-                      <span>{step.tip}</span>
-                    </div>
-                  )}
-                </div>
-              </details>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Panel 3: Prayer Essentials */}
-      <section className="religious-panel" aria-labelledby="essentials-heading">
-        <div className="settings-panel-header">
-          <div>
-            <h2 id="essentials-heading" className="religious-card-title">
-              <Users size={15} className="religious-accent-icon" aria-hidden="true" />
-              <span>Prayer Essentials</span>
-            </h2>
-            <p className="religious-card-hint">
-              Core concepts for daily consistency, praying in congregation, and making up missed
-              prayers.
-            </p>
-          </div>
-        </div>
-
-        <div className="guide-essentials-grid">
-          {PRAYER_ESSENTIALS.map((card) => (
-            <article key={card.id} className="guide-essential-card">
-              <h3 className="guide-essential-title">{card.title}</h3>
-              <ul className="guide-essential-list">
-                {card.items.map((item) => (
-                  <li key={item.term}>
-                    <strong>{item.term}:</strong> {item.desc}
-                  </li>
-                ))}
-              </ul>
-            </article>
-          ))}
-        </div>
-
-        <div className="guide-madhab-note">
-          <Info size={14} aria-hidden="true" />
-          <p>
-            <strong>Note on Schools of Thought (Madhabs):</strong> Small differences exist in hand
-            placement, raising hands (Raf&apos; al-Yadayn), Witr count, and Asr shadow timing across
-            the Hanafi, Shafi&apos;i, Maliki, and Hanbali schools. Follow the authentic guidance of
-            your local scholar or madhab consistently and peacefully.
-          </p>
-        </div>
-      </section>
+        </CollapsibleGuideSection>
+      </div>
     </div>
   );
 }

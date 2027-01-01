@@ -38,6 +38,7 @@ export default function PrayerTimingsView({
   if (!schedule) return null;
 
   const leadMinutes = clampLeadMinutes(settings?.masjidAlertLeadMinutes ?? 10);
+  const currentPrayer = schedule.currentPrayer;
   const nextPrayer = schedule.nextPrayer;
   const methodLabel = getCalculationMethodLabel(settings?.calculationMethod);
   const madhabLabel =
@@ -66,8 +67,52 @@ export default function PrayerTimingsView({
         </div>
       </div>
 
-      {/* 4-Card Summary Strip */}
+      {/* Bento Summary Grid: Row 1 = Active Waqt, Next Official Waqt, Next Local Masjid */}
       <div className="timings-summary-grid">
+        <article
+          className={`religious-panel timings-stat-card timings-stat-card--active${
+            currentPrayer ? ' is-live' : ''
+          }`}
+          aria-label="Active prayer waqt"
+        >
+          <span className="timings-stat-label">
+            <span
+              className={`prayer-live-dot${currentPrayer ? '' : ' is-idle'}`}
+              aria-hidden="true"
+            />
+            <span>Active Waqt</span>
+            {currentPrayer && <span className="tc-inline-tag is-active">Now</span>}
+          </span>
+          {currentPrayer ? (
+            <>
+              <strong className="timings-stat-value timings-stat-value--with-ar">
+                <span>{currentPrayer.label}</span>
+                <span className="arabic-text timings-stat-ar" dir="rtl" lang="ar">
+                  {currentPrayer.arabic}
+                </span>
+              </strong>
+              <span className="timings-stat-meta">
+                {currentPrayer.formattedStart} – {currentPrayer.formattedEnd} · ends in{' '}
+                <strong>{currentPrayer.remainingText}</strong>
+              </span>
+              <span className="timings-stat-submeta">
+                <Building2 size={11} aria-hidden="true" />
+                <span>Masjid: {currentPrayer.formattedMasjidTime}</span>
+              </span>
+            </>
+          ) : (
+            <>
+              <strong className="timings-stat-value timings-stat-value--compact">
+                Between Waqts
+              </strong>
+              <span className="timings-stat-meta">
+                Next obligatory waqt starts at <strong>{nextPrayer?.formattedStart}</strong> (in{' '}
+                {schedule.countdownText})
+              </span>
+            </>
+          )}
+        </article>
+
         <article className="religious-panel timings-stat-card">
           <span className="timings-stat-label">
             <ShieldCheck size={13} className="religious-accent-icon" aria-hidden="true" />
@@ -267,7 +312,7 @@ export default function PrayerTimingsView({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            onClick={() => onNavigate?.('settings')}
+            onClick={() => onNavigate?.('settings', { section: 'masjid-panel' })}
           >
             Customize Timings &amp; Alerts
           </button>

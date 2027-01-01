@@ -60,6 +60,7 @@ export async function fetchDailyAyah(excludeRefs = [], seedStr = '', langs = ['e
 
   const editionIds = [
     'quran-uthmani',
+    'en.transliteration',
     ...requestedLangs.map((code) => TRANSLATION_LANGUAGES_BY_CODE[code].quranEdition),
   ].join(',');
 
@@ -82,6 +83,8 @@ export async function fetchDailyAyah(excludeRefs = [], seedStr = '', langs = ['e
     const editions = Array.isArray(json?.data) ? json.data : [];
     const ar = editions.find((e) => e?.edition?.identifier === 'quran-uthmani');
     const en = editions.find((e) => e?.edition?.identifier === 'en.sahih');
+    const translitEd = editions.find((e) => e?.edition?.identifier === 'en.transliteration');
+    const translitEn = String(translitEd?.text || '').trim();
 
     const arabic = String(ar?.text || '').trim();
     const english = String(en?.text || '').trim();
@@ -140,6 +143,7 @@ export async function fetchDailyAyah(excludeRefs = [], seedStr = '', langs = ['e
           importance:
             catalogMatch?.details?.importance ||
             'Pause to reflect on how this verse speaks to your intentions, patience, and daily decisions.',
+          ...(translitEn ? { transliterations: { en: translitEn } } : {}),
         },
       };
     }

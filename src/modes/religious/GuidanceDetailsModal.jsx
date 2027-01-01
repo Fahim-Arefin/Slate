@@ -9,6 +9,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  PRONUNCIATION_LABELS,
+  getGuidancePronunciation,
+} from './arabicTransliteration';
+import {
   TRANSLATION_LANGUAGES_BY_CODE,
   findCatalogAyah,
   findCatalogHadith,
@@ -161,6 +165,18 @@ export default function GuidanceDetailsModal({
     })
     .filter(Boolean);
 
+  const pronunciationBlocks = selectedLangs
+    .map((code) => {
+      const text = getGuidancePronunciation({ kind, log, catalogMatch, langCode: code });
+      if (!text) return null;
+      return {
+        code,
+        label: PRONUNCIATION_LABELS[code] || `${code.toUpperCase()} Pronunciation`,
+        text,
+      };
+    })
+    .filter(Boolean);
+
   const detailBlocks = getDetailBlocks({ isAyah, log, details, selectedLangs });
   const verificationLinks = isAyah
     ? getAyahVerificationLinks(log)
@@ -214,9 +230,27 @@ export default function GuidanceDetailsModal({
 
         <div className="modes-dialog-body rel-details-body">
           {arabic && (
-            <p className="arabic-text guidance-arabic rel-details-arabic" dir="rtl" lang="ar">
-              {arabic}
-            </p>
+            <div className={`guidance-arabic-panel guidance-arabic-panel--${kind}`}>
+              <p className="arabic-text guidance-arabic rel-details-arabic" dir="rtl" lang="ar">
+                {arabic}
+              </p>
+            </div>
+          )}
+
+          {pronunciationBlocks.length > 0 && (
+            <div className="guidance-pronunciation-box" aria-label="Pronunciation and transliteration">
+              <div className="guidance-pronunciation-head">
+                <span>Pronunciation / Transliteration</span>
+              </div>
+              <div className="guidance-pronunciation-list">
+                {pronunciationBlocks.map((block) => (
+                  <div key={`det-pro-${block.code}`} className="guidance-pronunciation-item">
+                    <span className="guidance-pronunciation-lang">{block.label}</span>
+                    <p className="guidance-pronunciation-text">{block.text}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
 
           <div className="rel-details-translations">

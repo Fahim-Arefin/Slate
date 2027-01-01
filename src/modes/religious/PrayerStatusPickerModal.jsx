@@ -2,18 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, PenLine, ShieldAlert, Sparkles, Trash2, Users, X } from 'lucide-react';
 import NumericStepper from './NumericStepper';
 import {
+  EXCUSE_QUICK_REASON_GROUPS,
   PRAYER_RAKAT_PRESETS,
   getTotalRakats,
   hasLoggedRakats,
   normalizeRakats,
 } from './prayerTimes';
-
-const QUICK_REASONS = [
-  'Illness / Health',
-  'Travel (Safar)',
-  "Valid Shar'i Excuse",
-  'Medical / Emergency',
-];
 
 const STATUS_LABELS = {
   on_time: 'On Time',
@@ -466,19 +460,26 @@ export default function PrayerStatusPickerModal({
                 <span>Why is {prayerLabel} excused? (Required)</span>
               </div>
 
-              <div className="rel-quick-chips">
-                {QUICK_REASONS.map((reason) => (
-                  <button
-                    key={reason}
-                    type="button"
-                    className={`rel-quick-chip${note.trim() === reason ? ' is-active' : ''}`}
-                    onClick={() => {
-                      setNote(reason);
-                      setError('');
-                    }}
-                  >
-                    {reason}
-                  </button>
+              <div className="rel-reason-groups" aria-label="Quick reason suggestions">
+                {EXCUSE_QUICK_REASON_GROUPS.map((group) => (
+                  <div key={group.id} className="rel-reason-group">
+                    <span className="rel-reason-group-label">{group.label}</span>
+                    <div className="rel-quick-chips">
+                      {group.reasons.map((reason) => (
+                        <button
+                          key={reason}
+                          type="button"
+                          className={`rel-quick-chip${note.trim() === reason ? ' is-active' : ''}`}
+                          onClick={() => {
+                            setNote(reason);
+                            setError('');
+                          }}
+                        >
+                          {reason}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </div>
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowRight,
@@ -29,6 +29,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sunrise,
+  Target,
   Users,
 } from 'lucide-react';
 import CustomSelect from '../../components/CustomSelect';
@@ -41,6 +42,11 @@ import HowToPrayView from './HowToPrayView';
 import NumericStepper from './NumericStepper';
 import PrayerStatusPickerModal from './PrayerStatusPickerModal';
 import PrayerTimingsView from './PrayerTimingsView';
+import { readGuideLanguages, writeGuideLanguages } from './PrayerGuideShared';
+import {
+  PRONUNCIATION_LABELS,
+  getGuidancePronunciation,
+} from './arabicTransliteration';
 import {
   TRANSLATION_LANGUAGES,
   TRANSLATION_LANGUAGES_BY_CODE,
@@ -53,9 +59,11 @@ import {
   PRAYER_LIST,
   PRAYER_RAKAT_PRESETS,
   clampLeadMinutes,
+  formatCountdown,
   formatRakatSummary,
   getCalculationMethodLabel,
   getDailyPrayerSchedule,
+  getDailyPrayerTip,
   getTotalRakats,
   hasLoggedRakats,
   normalizeRakats,
@@ -165,6 +173,29 @@ function formatOffsetLabel(min) {
   return n > 0 ? `+${n} min` : `${n} min`;
 }
 
+function scrollIntoViewAsync(element, options, scroller = window) {
+  const result = element.scrollIntoView(options);
+  if (result instanceof Promise) {
+    return result;
+  }
+  return new Promise((resolve) => {
+    let timeoutId;
+    const finish = () => {
+      clearTimeout(timeoutId);
+      scroller.removeEventListener('scrollend', finish);
+      scroller.removeEventListener('scroll', onScroll);
+      resolve();
+    };
+    const onScroll = () => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(finish, 100);
+    };
+    scroller.addEventListener('scrollend', finish, { once: true });
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    timeoutId = setTimeout(finish, 100);
+  });
+}
+
 function getDaysInMonth(year, monthIdx) {
   const count = new Date(year, monthIdx + 1, 0).getDate();
   const list = [];
@@ -208,6 +239,28 @@ function GuidanceEntryCard({
 
   const savedTrans = (isAyah ? log.ayah_translations : log.hadith_translations) || {};
   const fallbackTrans = catalogMatch?.translations || {};
+  const ayahMeta = isAyah
+    ? { ...(catalogMatch?.details || {}), ...(log.ayah_details || {}) }
+    : null;
+  const hadithMeta = !isAyah
+    ? { ...(catalogMatch?.details || {}), ...(log.hadith_details || {}) }
+    : null;
+
+  const pronunciationBlocks = useMemo(
+    () =>
+      selectedLangs
+        .map((code) => {
+          const text = getGuidancePronunciation({ kind, log, catalogMatch, langCode: code });
+          if (!text) return null;
+          return {
+            code,
+            label: PRONUNCIATION_LABELS[code] || `${code.toUpperCase()} Pronunciation`,
+            text,
+          };
+        })
+        .filter(Boolean),
+    [selectedLangs, kind, log, catalogMatch],
+  );
 
   const translationBlocks = useMemo(
     () =>
@@ -247,12 +300,15 @@ function GuidanceEntryCard({
   }, [reflection, log.id]);
 
   const handleCopy = () => {
+    const proText = pronunciationBlocks
+      .map((b) => `[${b.label}] ${b.text}`)
+      .join('\n');
     const transText = translationBlocks
       .filter((b) => b.text)
       .map((b) => `[${b.label}] ${b.text}`)
       .join('\n\n');
-    const text = [arabic, transText, `— ${citation}`].filter(Boolean).join('\n\n');
-    onCopy?.(text, isAyah ? 'Ayah copied with translations' : 'Hadith copied with translations');
+    const text = [arabic, proText, transText, `— ${citation}`].filter(Boolean).join('\n\n');
+    onCopy?.(text, isAyah ? 'Ayah copied with pronunciation & translations' : 'Hadith copied with pronunciation & translations');
   };
 
   const handleSaveNote = (event) => {
@@ -263,20 +319,47 @@ function GuidanceEntryCard({
 
   return (
     <article className={`guidance-card guidance-card--${kind}${compact ? ' is-compact' : ''}`}>
-      <div className="guidance-card-header">
-        <div className="guidance-card-badges">
-          <span className={`guidance-type-pill guidance-type-pill--${kind}`}>
-            {isAyah ? 'Quranic Ayah' : 'Authentic Hadith'}
+      <div className={`guidance-spotlight-header guidance-spotlight-header--${kind}`}>
+        <div className="guidance-spotlight-main">
+          <span className={`guidance-spotlight-icon guidance-spotlight-icon--${kind}`} aria-hidden="true">
+            {isAyah ? <BookOpen size={17} /> : <ShieldCheck size={17} />}
           </span>
-          {!isAyah && (
-            <span className="guidance-grade-pill">
-              <CheckCircle2 size={11} aria-hidden="true" />
-              <span>{log.hadith_grade || 'Sahih'}</span>
-            </span>
-          )}
-          <span className="guidance-ref-meta">
-            {title} {refLabel}
-          </span>
+          <div className="guidance-spotlight-copy">
+            <div className="guidance-card-badges">
+              <span className={`guidance-type-pill guidance-type-pill--${kind}`}>
+                {isAyah ? 'Quranic Ayah' : 'Authentic Sunnah / Hadith'}
+              </span>
+              {!isAyah ? (
+                <span className="guidance-grade-pill">
+                  <CheckCircle2 size={11} aria-hidden="true" />
+                  <span>{log.hadith_grade || 'Sahih'}</span>
+                </span>
+              ) : (
+                ayahMeta?.revelationType && (
+                  <span className="guidance-meta-chip">
+                    {ayahMeta.revelationType}
+                    {ayahMeta.juz ? ` · Juz ${ayahMeta.juz}` : ''}
+                  </span>
+                )
+              )}
+            </div>
+            <h3 className="guidance-spotlight-title">
+              <span>{isAyah ? `Surah ${title}` : title}</span>
+              <span className={`guidance-ref-highlight-pill is-${kind}`}>
+                {isAyah ? `Ayah ${refLabel}` : `Hadith ${refLabel}`}
+              </span>
+            </h3>
+            {isAyah && (ayahMeta?.surahMeaning || ayahMeta?.theme) && (
+              <span className="guidance-spotlight-sub">
+                {[ayahMeta.surahMeaning, ayahMeta.theme].filter(Boolean).join(' · ')}
+              </span>
+            )}
+            {!isAyah && hadithMeta?.narrator && (
+              <span className="guidance-spotlight-sub">
+                Narrated by {hadithMeta.narrator}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="guidance-card-actions">
@@ -312,9 +395,28 @@ function GuidanceEntryCard({
       </div>
 
       {arabic && (
-        <p className="arabic-text guidance-arabic" dir="rtl" lang="ar">
-          {arabic}
-        </p>
+        <div className={`guidance-arabic-panel guidance-arabic-panel--${kind}`}>
+          <p className="arabic-text guidance-arabic" dir="rtl" lang="ar">
+            {arabic}
+          </p>
+        </div>
+      )}
+
+      {pronunciationBlocks.length > 0 && (
+        <div className="guidance-pronunciation-box" aria-label="Pronunciation and transliteration">
+          <div className="guidance-pronunciation-head">
+            <Languages size={12} aria-hidden="true" />
+            <span>Pronunciation / Transliteration</span>
+          </div>
+          <div className="guidance-pronunciation-list">
+            {pronunciationBlocks.map((block) => (
+              <div key={block.code} className="guidance-pronunciation-item">
+                <span className="guidance-pronunciation-lang">{block.label}</span>
+                <p className="guidance-pronunciation-text">{block.text}</p>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
 
       <div className="guidance-translations-stack">
@@ -441,8 +543,33 @@ function TodayPrayersView({
   }, [todayISO]);
 
   const progressPct = Math.round((completedCount / 5) * 100);
-  const featuredWaqt = schedule.nextPrayer;
-  const waqtDetails = featuredWaqt?.details || null;
+  const currentPrayer = schedule.currentPrayer;
+  const currentEntry = currentPrayer
+    ? getLogEntry(prayerLogsByDate, todayISO, currentPrayer.id)
+    : null;
+  const isCurrentLogged = Boolean(currentEntry?.status);
+  const showCurrentFocus = Boolean(currentPrayer && !isCurrentLogged && completedCount < 5);
+  const heroMode = showCurrentFocus ? 'current' : 'next';
+  const featuredWaqt = showCurrentFocus ? currentPrayer : schedule.nextPrayer;
+  const dailyTip = featuredWaqt ? getDailyPrayerTip(featuredWaqt.id, todayISO) : null;
+
+  const earlierPending = schedule.prayers.filter(
+    (p) => p.hasPassed && !p.isCurrent && !getLogEntry(prayerLogsByDate, todayISO, p.id).status,
+  );
+  const earlierPendingNames =
+    earlierPending.length <= 1
+      ? earlierPending.map((p) => p.label).join('')
+      : `${earlierPending.slice(0, -1).map((p) => p.label).join(', ')} & ${
+          earlierPending[earlierPending.length - 1].label
+        }`;
+
+  const currentMasjidUpcoming =
+    showCurrentFocus &&
+    currentPrayer?.masjidTime instanceof Date &&
+    Date.now() < currentPrayer.masjidTime.getTime();
+  const currentMasjidCountdown = currentMasjidUpcoming
+    ? formatCountdown(currentPrayer.masjidTime, new Date())
+    : '';
 
   const openRakatEditor = (prayerId, currentRakats) => {
     const preset = PRAYER_RAKAT_PRESETS[prayerId] || { fard: 2, sunnah: 2, nafl: 0 };
@@ -531,15 +658,32 @@ function TodayPrayersView({
         </div>
       </div>
 
-      {/* Enriched Next Prayer Hero Card */}
-      <section className="prayer-hero-card" aria-label="Next prayer countdown and waqt details">
+      {/* Enriched Current / Next Prayer Hero Card */}
+      <section
+        className={`prayer-hero-card${heroMode === 'current' ? ' is-current-focus' : ''}`}
+        aria-label={
+          heroMode === 'current'
+            ? 'Current prayer reminder and waqt details'
+            : 'Next prayer countdown and waqt details'
+        }
+      >
         <div className="prayer-hero-top-row">
           <div className="prayer-hero-main">
             <div className="prayer-hero-eyebrow">
-              <Clock size={13} aria-hidden="true" />
-              <span>
-                Next Prayer{featuredWaqt?.isTomorrow ? ' (Tomorrow)' : ''}
-              </span>
+              {heroMode === 'current' ? (
+                <>
+                  <span className="prayer-live-dot" aria-hidden="true" />
+                  <span>Current Prayer</span>
+                  <span className="tc-inline-tag is-active">Running Now</span>
+                </>
+              ) : (
+                <>
+                  <Clock size={13} aria-hidden="true" />
+                  <span>
+                    Next Prayer{featuredWaqt?.isTomorrow ? ' (Tomorrow)' : ''}
+                  </span>
+                </>
+              )}
               {schedule.timingSource === 'aladhan' && (
                 <span className="rel-source-pill">Online API</span>
               )}
@@ -554,22 +698,56 @@ function TodayPrayersView({
               </span>
             </div>
             <div className="prayer-hero-meta">
-              <span className="prayer-hero-countdown">Waqt in {schedule.countdownText}</span>
-              <span className="religious-dot-sep">·</span>
-              <span className="prayer-hero-masjid-badge">
-                <Building2 size={12} aria-hidden="true" />
-                Masjid: <strong>{featuredWaqt?.formattedMasjidTime}</strong> (alert{' '}
-                {featuredWaqt?.masjidAlertLeadMinutes || schedule.settings.masjidAlertLeadMinutes}m
-                before at {featuredWaqt?.formattedMasjidAlertTime})
-              </span>
+              {heroMode === 'current' ? (
+                <>
+                  <span className="prayer-hero-countdown is-current">
+                    Waqt ends in {featuredWaqt?.remainingText}
+                  </span>
+                  <span className="religious-dot-sep">·</span>
+                  <span className="prayer-hero-masjid-badge">
+                    <Building2 size={12} aria-hidden="true" />
+                    {currentMasjidUpcoming ? (
+                      <>
+                        Masjid: <strong>{featuredWaqt?.formattedMasjidTime}</strong> (in{' '}
+                        {currentMasjidCountdown}, alert {featuredWaqt?.formattedMasjidAlertTime})
+                      </>
+                    ) : (
+                      <>
+                        Masjid Jama&apos;at: <strong>{featuredWaqt?.formattedMasjidTime}</strong> ·
+                        Waqt open until {featuredWaqt?.formattedEnd}
+                      </>
+                    )}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="prayer-hero-countdown">Waqt in {schedule.countdownText}</span>
+                  <span className="religious-dot-sep">·</span>
+                  <span className="prayer-hero-masjid-badge">
+                    <Building2 size={12} aria-hidden="true" />
+                    Masjid: <strong>{featuredWaqt?.formattedMasjidTime}</strong> (alert{' '}
+                    {featuredWaqt?.masjidAlertLeadMinutes ||
+                      schedule.settings.masjidAlertLeadMinutes}
+                    m before at {featuredWaqt?.formattedMasjidAlertTime})
+                  </span>
+                </>
+              )}
             </div>
             <div className="prayer-hero-submeta">
-              {schedule.currentPrayer && (
-                <span className="prayer-current-chip">
-                  Current waqt: <strong>{schedule.currentPrayer.label}</strong> ends in{' '}
-                  {schedule.currentPrayer.remainingText}
+              {heroMode === 'next' && completedCount === 5 ? (
+                <span className="prayer-all-done-chip">
+                  <CheckCircle2 size={12} aria-hidden="true" />
+                  <span>Alhamdulillah · All 5 prayers logged today</span>
                 </span>
-              )}
+              ) : heroMode === 'next' && currentPrayer && isCurrentLogged ? (
+                <span className="prayer-current-chip is-done">
+                  <Check size={11} aria-hidden="true" />
+                  <span>
+                    {currentPrayer.label} logged ({STATUS_LABELS[currentEntry.status]}) · ends in{' '}
+                    {currentPrayer.remainingText}
+                  </span>
+                </span>
+              ) : null}
               <span className="prayer-hero-sunrise">
                 <Sunrise size={13} aria-hidden="true" />
                 Sunrise {schedule.sunriseFormatted}
@@ -597,15 +775,56 @@ function TodayPrayersView({
           </div>
         </div>
 
-        {waqtDetails && (
+        {heroMode === 'current' && featuredWaqt && (
+          <div className="prayer-hero-active-reminder" role="status">
+            <div className="prayer-hero-reminder-copy">
+              <Clock size={14} aria-hidden="true" />
+              <span>
+                Time is open — pause for a few calm minutes to offer{' '}
+                <strong>{featuredWaqt.label}</strong> before {featuredWaqt.formattedEnd}.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onSetPrayerStatus(todayISO, featuredWaqt.id, 'on_time')}
+            >
+              <Check size={13} aria-hidden="true" />
+              <span>Mark {featuredWaqt.label} On Time</span>
+            </button>
+          </div>
+        )}
+
+        {earlierPending.length > 0 && (
+          <div className="prayer-hero-pending-strip" role="note">
+            <Info size={14} aria-hidden="true" />
+            <span>
+              <strong>Gentle reminder:</strong> {earlierPendingNames} from earlier today{' '}
+              {earlierPending.length === 1 ? 'is' : 'are'} still unlogged.{' '}
+              {heroMode === 'current' ? (
+                <>
+                  Focus on <strong>{featuredWaqt?.label}</strong> first, then offer Qada or update{' '}
+                  {earlierPending.length === 1 ? 'its' : 'their'} status below whenever you can.
+                </>
+              ) : (
+                <>
+                  Offer Qada with ease or update {earlierPending.length === 1 ? 'its' : 'their'}{' '}
+                  status below — every sincere step counts.
+                </>
+              )}
+            </span>
+          </div>
+        )}
+
+        {dailyTip && featuredWaqt && (
           <div className="prayer-hero-tip-strip">
             <Sparkles size={14} className="religious-accent-icon" aria-hidden="true" />
             <div className="prayer-hero-tip-copy">
               <strong>
-                {featuredWaqt.label} Tip &amp; Sunnah ({waqtDetails.sunnah}):
+                {featuredWaqt.label} Daily Tip &amp; Sunnah ({dailyTip.sunnah}):
               </strong>{' '}
-              <span>{waqtDetails.tip}</span>{' '}
-              <span className="prayer-hero-tip-source">— {waqtDetails.source}</span>
+              <span>{dailyTip.tip}</span>{' '}
+              <span className="prayer-hero-tip-source">— {dailyTip.source}</span>
             </div>
           </div>
         )}
@@ -668,7 +887,13 @@ function TodayPrayersView({
                       </span>
                       <span
                         className={`prayer-state-badge${
-                          status ? ` is-${status}` : prayer.isCurrent ? ' is-current' : ''
+                          status
+                            ? ` is-${status}`
+                            : prayer.isCurrent
+                              ? ' is-current'
+                              : prayer.hasPassed
+                                ? ' is-pending'
+                                : ''
                         }`}
                       >
                         {stateBadge}
@@ -1661,6 +1886,14 @@ function MonthlyHistoryView({
     let excused = 0;
     let jamaatCount = 0;
     let perfectDays = 0;
+    let activeDays = 0;
+    let monthTotalRakats = 0;
+    let monthFardRakats = 0;
+    let monthSunnahRakats = 0;
+    let monthNaflRakats = 0;
+    const perPrayerStats = Object.fromEntries(
+      PRAYER_LIST.map((p) => [p.id, { id: p.id, label: p.label, logged: 0, onTime: 0 }]),
+    );
     const totalPossible = monthDays.length * 5;
 
     for (const d of monthDays) {
@@ -1672,21 +1905,54 @@ function MonthlyHistoryView({
           logged += 1;
           onTime += 1;
           dayLogged += 1;
+          perPrayerStats[p.id].logged += 1;
+          perPrayerStats[p.id].onTime += 1;
           if (entry.inJamaat) jamaatCount += 1;
+          if (typeof entry.rakats?.fard === 'number') monthFardRakats += entry.rakats.fard;
+          if (typeof entry.rakats?.sunnah === 'number') monthSunnahRakats += entry.rakats.sunnah;
+          if (typeof entry.rakats?.nafl === 'number') monthNaflRakats += entry.rakats.nafl;
+          monthTotalRakats += getTotalRakats(entry.rakats);
         } else if (s === 'qada') {
           logged += 1;
           qada += 1;
           dayLogged += 1;
+          perPrayerStats[p.id].logged += 1;
+          if (typeof entry.rakats?.fard === 'number') monthFardRakats += entry.rakats.fard;
+          if (typeof entry.rakats?.sunnah === 'number') monthSunnahRakats += entry.rakats.sunnah;
+          if (typeof entry.rakats?.nafl === 'number') monthNaflRakats += entry.rakats.nafl;
+          monthTotalRakats += getTotalRakats(entry.rakats);
         } else if (s === 'excused') {
           logged += 1;
           excused += 1;
           dayLogged += 1;
+          perPrayerStats[p.id].logged += 1;
         }
       }
+      if (dayLogged > 0) activeDays += 1;
       if (dayLogged === 5) perfectDays += 1;
     }
 
-    // Current & best streak computed across loaded history up to today
+    const prayerStatsList = Object.values(perPrayerStats);
+    const hasAnyLog = logged > 0;
+    const strongestPrayer = hasAnyLog
+      ? [...prayerStatsList].sort(
+          (a, b) => b.onTime * 100 + b.logged - (a.onTime * 100 + a.logged),
+        )[0]
+      : null;
+    const weakestPrayer = hasAnyLog
+      ? [...prayerStatsList].sort(
+          (a, b) => a.onTime * 100 + a.logged - (b.onTime * 100 + b.logged),
+        )[0]
+      : null;
+    const allPrayersTied = Boolean(
+      hasAnyLog &&
+        strongestPrayer &&
+        weakestPrayer &&
+        strongestPrayer.onTime === weakestPrayer.onTime &&
+        strongestPrayer.logged === weakestPrayer.logged,
+    );
+
+    // Current, best & perfect 5/5 streak computed across loaded history up to today
     const allDatesSorted = [];
     for (let i = 90; i >= 0; i -= 1) {
       allDatesSorted.push(addDaysISO(todayISO, -i));
@@ -1700,6 +1966,18 @@ function MonthlyHistoryView({
         return s === 'on_time' || s === 'qada' || s === 'excused';
       }).length;
       if (dayCount > 0) currentStreak += 1;
+      else if (i === allDatesSorted.length - 1) continue;
+      else break;
+    }
+
+    let perfectStreak = 0;
+    for (let i = allDatesSorted.length - 1; i >= 0; i -= 1) {
+      const d = allDatesSorted[i];
+      const dayCount = PRAYER_LIST.filter((p) => {
+        const s = getLogEntry(prayerLogsByDate, d, p.id).status;
+        return s === 'on_time' || s === 'qada' || s === 'excused';
+      }).length;
+      if (dayCount === 5) perfectStreak += 1;
       else if (i === allDatesSorted.length - 1) continue;
       else break;
     }
@@ -1727,19 +2005,45 @@ function MonthlyHistoryView({
       Math.round(((currentStreak - prevMilestone) / Math.max(1, nextMilestone - prevMilestone)) * 100),
     );
 
+    const streakMotivation =
+      currentStreak === 0
+        ? 'Every strong habit starts with one sincere prayer — begin your streak today.'
+        : currentStreak < 3
+          ? 'Great start! Keep going to unlock your 3-Day Starter badge.'
+          : currentStreak < 7
+            ? 'Steady momentum — your consistency is building real barakah!'
+            : currentStreak < 14
+              ? 'MashAllah! Over a week strong — keep protecting each waqt.'
+              : currentStreak < 30
+                ? 'Remarkable dedication — you are well on your way to a 30-day habit!'
+                : 'SubhanAllah! A deeply rooted habit of prayer — keep shining!';
+
     return {
       logged,
+      loggedPct: totalPossible > 0 ? Math.round((logged / totalPossible) * 100) : 0,
       totalPossible,
       onTime,
       qada,
       excused,
       jamaatCount,
+      jamaatRate: onTime > 0 ? Math.round((jamaatCount / onTime) * 100) : 0,
       perfectDays,
+      activeDays,
+      activeDaysPct: monthDays.length > 0 ? Math.round((activeDays / monthDays.length) * 100) : 0,
+      monthTotalRakats,
+      monthFardRakats,
+      monthSunnahRakats,
+      monthNaflRakats,
+      strongestPrayer,
+      weakestPrayer,
+      allPrayersTied,
       onTimeRate: totalPossible > 0 ? Math.round((onTime / totalPossible) * 100) : 0,
       currentStreak,
       bestStreak,
+      perfectStreak,
       nextMilestone,
       milestonePct,
+      streakMotivation,
     };
   }, [monthDays, prayerLogsByDate, todayISO]);
 
@@ -1807,6 +2111,7 @@ function MonthlyHistoryView({
     { label: '7-Day Consistent', target: 7, earned: metrics.bestStreak >= 7 },
     { label: '14-Day Fortnight', target: 14, earned: metrics.bestStreak >= 14 },
     { label: '30-Day Habit', target: 30, earned: metrics.bestStreak >= 30 },
+    { label: '60-Day Steadfast', target: 60, earned: metrics.bestStreak >= 60 },
   ];
 
   return (
@@ -1869,59 +2174,194 @@ function MonthlyHistoryView({
       {/* Engaging Streaks & Milestones Section */}
       <div className="history-streak-banner">
         <div className="history-streak-main">
-          <span className="history-streak-flame" aria-hidden="true">
-            <Flame size={24} />
+          <span
+            className={`history-streak-flame${metrics.currentStreak > 0 ? ' is-active' : ''}`}
+            aria-hidden="true"
+          >
+            <Flame size={26} />
           </span>
-          <div>
-            <div className="history-streak-value">
-              {metrics.currentStreak} {metrics.currentStreak === 1 ? 'Day' : 'Days'} Active Streak
+          <div className="history-streak-copy">
+            <div className="history-streak-headline-row">
+              <div className="history-streak-value">
+                {metrics.currentStreak} {metrics.currentStreak === 1 ? 'Day' : 'Days'} Active Streak
+              </div>
+              <div className="history-streak-pills">
+                <span className="history-mini-pill">
+                  Best: <strong>{metrics.bestStreak}d</strong>
+                </span>
+                <span className="history-mini-pill is-emerald">
+                  5/5 Streak: <strong>{metrics.perfectStreak}d</strong>
+                </span>
+              </div>
             </div>
-            <div className="history-streak-sub">
-              Next milestone: <strong>{metrics.nextMilestone} days</strong> (
-              {Math.max(0, metrics.nextMilestone - metrics.currentStreak)} days to go) · Best
-              streak: <strong>{metrics.bestStreak}d</strong>
-            </div>
-            <div className="prayer-progress-track history-milestone-track" aria-hidden="true">
-              <div className="prayer-progress-fill" style={{ width: `${metrics.milestonePct}%` }} />
+            <div className="history-streak-sub">{metrics.streakMotivation}</div>
+            <div className="history-milestone-wrap">
+              <div className="prayer-progress-track history-milestone-track" aria-hidden="true">
+                <div className="prayer-progress-fill" style={{ width: `${metrics.milestonePct}%` }} />
+              </div>
+              <span className="history-milestone-caption">
+                {metrics.milestonePct}% to <strong>{metrics.nextMilestone}-day</strong> milestone (
+                {Math.max(0, metrics.nextMilestone - metrics.currentStreak)}d left)
+              </span>
             </div>
           </div>
         </div>
 
         <div className="history-badges-row" aria-label="Streak milestones">
-          {badges.map((badge) => (
-            <span
-              key={badge.label}
-              className={`history-badge-chip${badge.earned ? ' is-earned' : ''}`}
-              title={badge.earned ? 'Milestone achieved!' : `Reach a ${badge.target}-day streak`}
-            >
-              <Award size={12} aria-hidden="true" />
-              <span>{badge.label}</span>
-            </span>
-          ))}
+          {badges.map((badge) => {
+            const isNextTarget = !badge.earned && badge.target === metrics.nextMilestone;
+            return (
+              <span
+                key={badge.label}
+                className={`history-badge-chip${badge.earned ? ' is-earned' : ''}${
+                  isNextTarget ? ' is-next-target' : ''
+                }`}
+                title={
+                  badge.earned
+                    ? 'Milestone achieved!'
+                    : `Reach a ${badge.target}-day streak to unlock`
+                }
+              >
+                <Award size={12} aria-hidden="true" />
+                <span>{badge.label}</span>
+              </span>
+            );
+          })}
         </div>
       </div>
 
+      {/* Row 1: Core Monthly Statistics */}
       <div className="religious-kpi-grid">
-        <div className="religious-kpi-card">
-          <span className="religious-kpi-label">Logged in {MONTH_NAMES[viewMonth]}</span>
+        <div className="religious-kpi-card is-accent-emerald">
+          <span className="religious-kpi-label">
+            <CheckCircle2 size={13} aria-hidden="true" />
+            <span>Logged in {MONTH_NAMES[viewMonth]}</span>
+          </span>
           <span className="religious-kpi-value">
             {metrics.logged}
             <small>/{metrics.totalPossible}</small>
           </span>
-          <span className="religious-kpi-sub">{metrics.jamaatCount} in Jama&apos;at</span>
+          <div className="kpi-progress-track" aria-hidden="true">
+            <div className="kpi-progress-fill is-emerald" style={{ width: `${metrics.loggedPct}%` }} />
+          </div>
+          <span className="religious-kpi-sub">
+            {metrics.loggedPct}% of monthly prayers recorded
+          </span>
         </div>
-        <div className="religious-kpi-card">
-          <span className="religious-kpi-label">On-Time Rate</span>
+
+        <div className="religious-kpi-card is-accent-blue">
+          <span className="religious-kpi-label">
+            <Clock size={13} aria-hidden="true" />
+            <span>On-Time Rate</span>
+          </span>
           <span className="religious-kpi-value">{metrics.onTimeRate}%</span>
+          <div className="kpi-progress-track" aria-hidden="true">
+            <div className="kpi-progress-fill is-blue" style={{ width: `${metrics.onTimeRate}%` }} />
+          </div>
+          <span className="religious-kpi-sub">
+            {metrics.onTime} prayers offered within their waqt
+          </span>
         </div>
-        <div className="religious-kpi-card">
-          <span className="religious-kpi-label">Perfect 5/5 Days</span>
-          <span className="religious-kpi-value">{metrics.perfectDays}</span>
+
+        <div className="religious-kpi-card is-accent-amber">
+          <span className="religious-kpi-label">
+            <Award size={13} aria-hidden="true" />
+            <span>Perfect 5/5 Days</span>
+          </span>
+          <span className="religious-kpi-value">
+            {metrics.perfectDays}
+            <small>/{monthDays.length}</small>
+          </span>
+          <span className="religious-kpi-sub">
+            {metrics.perfectDays > 0
+              ? 'Full days guarded — keep stacking them!'
+              : 'Log all 5 prayers in a day for your first star'}
+          </span>
         </div>
-        <div className="religious-kpi-card">
-          <span className="religious-kpi-label">Qada / Excused</span>
+
+        <div className="religious-kpi-card is-accent-neutral">
+          <span className="religious-kpi-label">
+            <ShieldCheck size={13} aria-hidden="true" />
+            <span>Qada / Excused</span>
+          </span>
           <span className="religious-kpi-value">
             {metrics.qada} <small>/ {metrics.excused}</small>
+          </span>
+          <span className="religious-kpi-sub">
+            {metrics.qada === 0
+              ? 'Zero Qada logged so far — MashAllah!'
+              : 'Tracked honestly for accountability'}
+          </span>
+        </div>
+      </div>
+
+      {/* Row 2: Engagement, Jama'at & Rakat Insights */}
+      <div className="religious-kpi-grid religious-kpi-grid--secondary">
+        <div className="religious-kpi-card is-accent-violet">
+          <span className="religious-kpi-label">
+            <Users size={13} aria-hidden="true" />
+            <span>Jama&apos;at Prayers</span>
+          </span>
+          <span className="religious-kpi-value">
+            {metrics.jamaatCount}
+            <small> ({metrics.jamaatRate}%)</small>
+          </span>
+          <div className="kpi-progress-track" aria-hidden="true">
+            <div className="kpi-progress-fill is-violet" style={{ width: `${metrics.jamaatRate}%` }} />
+          </div>
+          <span className="religious-kpi-sub">
+            {metrics.jamaatCount > 0
+              ? '27× reward in congregation (Sahih Bukhari 645)'
+              : 'Toggle Jama’at on any On-Time prayer'}
+          </span>
+        </div>
+
+        <div className="religious-kpi-card is-accent-sky">
+          <span className="religious-kpi-label">
+            <Sparkles size={13} aria-hidden="true" />
+            <span>Total Rakats Logged</span>
+          </span>
+          <span className="religious-kpi-value">{metrics.monthTotalRakats}</span>
+          <span className="religious-kpi-sub">
+            {metrics.monthTotalRakats > 0
+              ? `${metrics.monthFardRakats} Fard · ${metrics.monthSunnahRakats} Sunnah · ${metrics.monthNaflRakats} Nafl`
+              : 'Optional breakdown from logged prayers'}
+          </span>
+        </div>
+
+        <div className="religious-kpi-card is-accent-emerald">
+          <span className="religious-kpi-label">
+            <Flame size={13} aria-hidden="true" />
+            <span>Strongest Waqt</span>
+          </span>
+          <span className="religious-kpi-value religious-kpi-value--text">
+            {metrics.strongestPrayer ? metrics.strongestPrayer.label : '—'}
+          </span>
+          <span className="religious-kpi-sub">
+            {metrics.strongestPrayer
+              ? `${metrics.strongestPrayer.onTime} on-time · ${metrics.strongestPrayer.logged}/${monthDays.length} logged`
+              : 'Log prayers to reveal your strongest waqt'}
+          </span>
+        </div>
+
+        <div className="religious-kpi-card is-accent-amber">
+          <span className="religious-kpi-label">
+            <Target size={13} aria-hidden="true" />
+            <span>Weakest Waqt</span>
+          </span>
+          <span className="religious-kpi-value religious-kpi-value--text">
+            {!metrics.logged
+              ? '—'
+              : metrics.allPrayersTied
+                ? 'Balanced'
+                : metrics.weakestPrayer?.label}
+          </span>
+          <span className="religious-kpi-sub">
+            {!metrics.logged
+              ? 'Log prayers to spot where to focus'
+              : metrics.allPrayersTied
+                ? 'All 5 waqts are tied — MashAllah!'
+                : `${metrics.weakestPrayer.onTime} on-time · ${metrics.weakestPrayer.logged}/${monthDays.length} logged · Gentle focus`}
           </span>
         </div>
       </div>
@@ -2095,10 +2535,53 @@ function PrayerSettingsView({
   settings,
   schedule,
   timingsLoading,
+  focusSection = null,
+  onClearFocusSection,
   onSaveSettings,
   onSettingsGuardRef,
   showToast,
 }) {
+  const masjidPanelRef = useRef(null);
+  const masjidHeadingRef = useRef(null);
+  const scrollTokenRef = useRef(0);
+  const [highlightedPanel, setHighlightedPanel] = useState(null);
+
+  useEffect(() => {
+    if (focusSection !== 'masjid-panel') return undefined;
+    const panelEl = masjidPanelRef.current;
+    if (!panelEl) return undefined;
+
+    const token = ++scrollTokenRef.current;
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const scroller = panelEl.closest('.board-container') || window;
+
+    let rafId = 0;
+    let clearTimerId = 0;
+
+    rafId = window.requestAnimationFrame(async () => {
+      await scrollIntoViewAsync(
+        panelEl,
+        { behavior: prefersReduced ? 'auto' : 'smooth', block: 'start' },
+        scroller,
+      );
+      if (scrollTokenRef.current !== token) return;
+      setHighlightedPanel('masjid-panel');
+      masjidHeadingRef.current?.focus({ preventScroll: true });
+      onClearFocusSection?.();
+      clearTimerId = window.setTimeout(() => {
+        if (scrollTokenRef.current === token) {
+          setHighlightedPanel(null);
+        }
+      }, 2400);
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(clearTimerId);
+    };
+  }, [focusSection, onClearFocusSection]);
   const buildLocSnapshot = (s) => ({
     cityLabel: s.cityLabel,
     latitude: Number(s.latitude),
@@ -2704,7 +3187,11 @@ function PrayerSettingsView({
 
       {/* Panel 3: Local Masjid Prayer Time (Adjustable) */}
       <form
-        className={`religious-panel settings-panel${isMasjidDirty ? ' is-dirty' : ''}`}
+        id="settings-panel-masjid"
+        ref={masjidPanelRef}
+        className={`religious-panel settings-panel${isMasjidDirty ? ' is-dirty' : ''}${
+          highlightedPanel === 'masjid-panel' ? ' is-deep-linked' : ''
+        }`}
         onSubmit={async (e) => {
           e.preventDefault();
           if (!isMasjidDirty) return;
@@ -2722,7 +3209,11 @@ function PrayerSettingsView({
       >
         <div className="settings-panel-header">
           <div>
-            <h2 className="religious-card-title">
+            <h2
+              ref={masjidHeadingRef}
+              tabIndex={-1}
+              className="religious-card-title settings-focus-heading"
+            >
               <Building2 size={15} className="religious-accent-icon" aria-hidden="true" />
               <span>3. Local Masjid Prayer Time (Adjustable)</span>
             </h2>
@@ -2881,6 +3372,22 @@ export default function ReligiousModeView({
 }) {
   const [excuseDialog, setExcuseDialog] = useState(null);
   const [detailsEntry, setDetailsEntry] = useState(null);
+  const [pendingSettingsSection, setPendingSettingsSection] = useState(null);
+  const [guideLangs, setGuideLangs] = useState(() => readGuideLanguages());
+
+  const handleChangeGuideLangs = (nextLangs) => {
+    setGuideLangs(nextLangs);
+    writeGuideLanguages(nextLangs);
+  };
+
+  const handleNavigateSubView = (nextView, options = null) => {
+    if (options?.section) {
+      setPendingSettingsSection(options.section);
+    } else if (nextView !== 'settings') {
+      setPendingSettingsSection(null);
+    }
+    onChangeSubView?.(nextView);
+  };
 
   const handleCopy = async (text, successMsg) => {
     try {
@@ -2933,7 +3440,7 @@ export default function ReligiousModeView({
           todayGuidance={religious.todayGuidance}
           onSetPrayerStatus={religious.handleSetPrayerStatus}
           onRequestExcuse={handleRequestExcuse}
-          onNavigate={onChangeSubView}
+          onNavigate={handleNavigateSubView}
           showToast={showToast}
         />
       )}
@@ -2950,7 +3457,7 @@ export default function ReligiousModeView({
           onCopy={handleCopy}
           onOpenDetails={setDetailsEntry}
           onEnsureTranslations={religious.handleEnsureTranslationsForLog}
-          onNavigate={onChangeSubView}
+          onNavigate={handleNavigateSubView}
         />
       )}
 
@@ -2974,28 +3481,34 @@ export default function ReligiousModeView({
           schedule={religious.schedule}
           settings={religious.settings}
           timingsLoading={religious.timingsLoading}
-          onNavigate={onChangeSubView}
+          onNavigate={handleNavigateSubView}
         />
       )}
 
       {subView === 'before_prayer' && (
         <BeforePrayerView
+          guideLangs={guideLangs}
+          onChangeGuideLangs={handleChangeGuideLangs}
           onCopy={handleCopy}
-          onNavigate={onChangeSubView}
+          onNavigate={handleNavigateSubView}
         />
       )}
 
       {subView === 'how_to_pray' && (
         <HowToPrayView
+          guideLangs={guideLangs}
+          onChangeGuideLangs={handleChangeGuideLangs}
           onCopy={handleCopy}
-          onNavigate={onChangeSubView}
+          onNavigate={handleNavigateSubView}
         />
       )}
 
       {subView === 'after_prayer' && (
         <AfterPrayerView
+          guideLangs={guideLangs}
+          onChangeGuideLangs={handleChangeGuideLangs}
           onCopy={handleCopy}
-          onNavigate={onChangeSubView}
+          onNavigate={handleNavigateSubView}
         />
       )}
 
@@ -3016,6 +3529,8 @@ export default function ReligiousModeView({
           settings={religious.settings}
           schedule={religious.schedule}
           timingsLoading={religious.timingsLoading}
+          focusSection={pendingSettingsSection}
+          onClearFocusSection={() => setPendingSettingsSection(null)}
           onSaveSettings={religious.handleSaveSettings}
           onSettingsGuardRef={onSettingsGuardRef}
           showToast={showToast}

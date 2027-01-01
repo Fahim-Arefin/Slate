@@ -1,12 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ShieldAlert, X } from 'lucide-react';
-
-const QUICK_REASONS = [
-  'Illness / Health',
-  'Travel (Safar)',
-  "Valid Shar'i Excuse",
-  'Medical / Emergency',
-];
+import { EXCUSE_QUICK_REASON_GROUPS } from './prayerTimes';
 
 export default function ExcuseNoteModal({
   isOpen,
@@ -110,19 +104,26 @@ export default function ExcuseNoteModal({
         </header>
 
         <div className="modes-dialog-body">
-          <div className="rel-quick-chips" aria-label="Quick reason suggestions">
-            {QUICK_REASONS.map((reason) => (
-              <button
-                key={reason}
-                type="button"
-                className={`rel-quick-chip${note.trim() === reason ? ' is-active' : ''}`}
-                onClick={() => {
-                  setNote(reason);
-                  setError('');
-                }}
-              >
-                {reason}
-              </button>
+          <div className="rel-reason-groups" aria-label="Quick reason suggestions">
+            {EXCUSE_QUICK_REASON_GROUPS.map((group) => (
+              <div key={group.id} className="rel-reason-group">
+                <span className="rel-reason-group-label">{group.label}</span>
+                <div className="rel-quick-chips">
+                  {group.reasons.map((reason) => (
+                    <button
+                      key={reason}
+                      type="button"
+                      className={`rel-quick-chip${note.trim() === reason ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setNote(reason);
+                        setError('');
+                      }}
+                    >
+                      {reason}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
 
