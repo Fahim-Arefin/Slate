@@ -23,8 +23,8 @@ export const MODES = [
   {
     id: 'religious',
     name: 'Religious Mode',
-    subtitle: 'Namaz tracker, daily Ayah & Hadith',
-    description: 'Auto-synced daily prayer times, calm 1-click checkoffs, daily Quranic Ayah & authentic Sahih Hadith notifications, and a searchable Guidance Vault.',
+    subtitle: 'Namaz, Daily Ayah & Guides',
+    description: 'Daily prayer times, gentle check-offs, Daily Ayah & Sahih Hadith reminders, Prayer Guides, and a searchable Guidance Vault.',
     alwaysEnabled: false,
     available: true,
     comingSoon: false,

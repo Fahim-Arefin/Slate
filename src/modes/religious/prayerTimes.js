@@ -1,4 +1,7 @@
 import { CalculationMethod, Coordinates, Madhab, Prayer, PrayerTimes } from 'adhan';
+import { VALID_TRANSLATION_CODES } from './languages.js';
+
+export { VALID_TRANSLATION_CODES };
 
 export const PRAYER_LIST = [
   { id: 'fajr', label: 'Fajr', arabic: 'الفجر' },
@@ -7,8 +10,6 @@ export const PRAYER_LIST = [
   { id: 'maghrib', label: 'Maghrib', arabic: 'المغرب' },
   { id: 'isha', label: 'Isha', arabic: 'العشاء' },
 ];
-
-export const VALID_TRANSLATION_CODES = ['en', 'bn', 'ur', 'id', 'tr', 'fr'];
 
 export const CALCULATION_METHODS = [
   { value: 'Karachi', label: 'University of Islamic Sciences, Karachi' },
@@ -40,36 +41,30 @@ export const ALADHAN_METHOD_IDS = {
   Dubai: 16,
 };
 
-export const EXCUSE_QUICK_REASON_GROUPS = [
+export const SHARIAH_EXCUSE_REASONS = [
   {
-    id: 'common',
-    label: "Common & Shar'i Reasons",
-    reasons: [
-      'Illness / Health',
-      'Travel (Safar)',
-      "Valid Shar'i Excuse",
-      'Medical / Emergency',
-      'Menstruation / Postnatal (Hayd / Nifas)',
-      'Overslept (Unintentional)',
-      'Forgot / Lost Track of Time',
-      'Stuck in Traffic / Commute',
-      'Work / Exam / Urgent Meeting',
-      'No Suitable Place / Wudu Access',
-    ],
+    id: 'hayd',
+    label: 'Menstruation (Hayd)',
+    detail: 'Salah is waived during monthly cycle — no Qada owed (Sahih al-Bukhari 321, Sahih Muslim 335).',
   },
   {
-    id: 'struggles',
-    label: 'Personal Struggles (Honest Self-Check)',
-    reasons: [
-      'Laziness / Low Motivation',
-      "Shaytan's Waswasa / Distraction",
-      'Exhaustion / Burnout',
-      'Procrastination / Phone Distraction',
-    ],
+    id: 'nifas',
+    label: 'Postnatal Bleeding (Nifas)',
+    detail: 'Salah is waived after childbirth until bleeding stops — no Qada owed (scholarly consensus).',
+  },
+  {
+    id: 'unconscious',
+    label: 'Prolonged Unconsciousness / Coma',
+    detail: 'Extended loss of consciousness or medical coma where prayer cannot be performed.',
+  },
+  {
+    id: 'incapacity',
+    label: 'Severe Mental Incapacity / Delirium',
+    detail: 'Loss of sanity or comprehension — accountability is lifted (Sunan Abi Dawud 4403, Sahih).',
   },
 ];
 
-export const EXCUSE_QUICK_REASONS = EXCUSE_QUICK_REASON_GROUPS.flatMap((group) => group.reasons);
+export const EXCUSE_QUICK_REASONS = SHARIAH_EXCUSE_REASONS.map((r) => r.label);
 
 export const PRAYER_DAILY_TIPS = {
   fajr: [
@@ -263,6 +258,168 @@ export const PRAYER_WAQT_DETAILS = Object.fromEntries(
   Object.entries(PRAYER_DAILY_TIPS).map(([prayerId, tips]) => [prayerId, tips[0]]),
 );
 
+export const PRAYER_WAQT_BENEFITS = {
+  fajr: [
+    {
+      title: 'Under Allah’s Protection All Day',
+      body: 'Whoever offers the dawn prayer (Fajr) enters the direct protection of Allah for the entire day. Starting your morning in prayer guards your heart, mind, and efforts from harm.',
+      source: 'Sahih Muslim 657',
+    },
+    {
+      title: 'Two Sunnahs Better Than the World',
+      body: 'The two Sunnah rak’ahs before Fajr are better than the entire world and everything within it. Even on your busiest morning, these two quiet rak’ahs bring immense lasting value.',
+      source: 'Sahih Muslim 725',
+    },
+    {
+      title: 'Witnessed by Angels of Night & Day',
+      body: 'The angels of the night and day gather together during Fajr prayer and record who stands in remembrance. Your recitation at dawn is directly witnessed in the heavens.',
+      source: 'Quran 17:78 · Sahih al-Bukhari 555',
+    },
+    {
+      title: 'Reward of Standing Half the Night',
+      body: 'Whoever prays Isha in congregation is as though he stood half the night, and whoever prays Fajr in congregation is as though he prayed the entire night through.',
+      source: 'Sahih Muslim 656',
+    },
+    {
+      title: 'Complete Light on the Day of Judgment',
+      body: 'The Prophet ﷺ gave glad tidings to those who walk in the darkness to Fajr and Isha: they will be granted complete, radiant light on the Day of Judgment.',
+      source: 'Sunan Abi Dawud 561 (Sahih)',
+    },
+    {
+      title: 'Promise of Paradise',
+      body: 'Whoever faithfully guards the two cool prayers — Fajr and Asr — is promised entry into Paradise by the mercy of Allah.',
+      source: 'Sahih al-Bukhari 574',
+    },
+  ],
+  dhuhr: [
+    {
+      title: 'Gates of Heaven Are Opened',
+      body: 'After the sun passes its zenith (Zawal), the gates of heaven are opened until Asr. Offering Dhuhr and its four Sunnahs invites mercy and acceptance for your afternoon.',
+      source: 'Sunan at-Tirmidhi 478 (Sahih)',
+    },
+    {
+      title: 'Protected From the Fire',
+      body: 'Whoever consistently prays four rak’ahs before Dhuhr and four after it, Allah makes his body forbidden to the Hellfire. Even starting with the Fard + two Sunnahs brings huge reward.',
+      source: 'Sunan Abi Dawud 1269 (Sahih)',
+    },
+    {
+      title: 'A Sacred Mid-Day Reset',
+      body: 'Stepping away from screens, meetings, and noise for five minutes at Dhuhr re-centers your heart, renews your wudu, and restores barakah to the rest of your day.',
+      source: 'Sahih al-Bukhari 527',
+    },
+    {
+      title: 'Part of the 12 Daily Sunnahs',
+      body: 'Praying the four Sunnahs before Dhuhr and two after it completes half of the twelve daily rawatib Sunnahs that earn a house built in Paradise.',
+      source: 'Sahih Muslim 728',
+    },
+  ],
+  jumuah: [
+    {
+      title: 'Best Day the Sun Rises Upon',
+      body: 'Friday is the master of days — on it Adam was created, entered Paradise, and the Hour will occur. Gathering for Jumu’ah brings angels recording every attendee at the mosque door.',
+      source: 'Sahih Muslim 854 · Sahih al-Bukhari 929',
+    },
+    {
+      title: 'Forgiveness Between Two Fridays',
+      body: 'Whoever attends Jumu’ah attentively after purifying himself and listening silently to the khutbah has his minor sins forgiven between that Friday and the next, plus three more days.',
+      source: 'Sahih Muslim 857',
+    },
+    {
+      title: 'Hour of Accepted Dua',
+      body: 'On Friday there is a blessed hour in which a believer asks Allah for anything good and He grants it — especially during the final moments before Maghrib.',
+      source: 'Sahih al-Bukhari 935',
+    },
+  ],
+  asr: [
+    {
+      title: 'The Middle Prayer Guarded Above Others',
+      body: 'Allah specifically commands believers to guard the middle prayer (Asr) and stand devoutly before Him. Protecting Asr amid late-afternoon fatigue carries immense honor.',
+      source: 'Quran 2:238 · Sahih Muslim 627',
+    },
+    {
+      title: 'Angels Exchange Shifts at Asr',
+      body: 'The angels of the day and night meet during Asr prayer. When Allah asks how they left His servants, they reply: “We found them praying and we left them praying.”',
+      source: 'Sahih al-Bukhari 555',
+    },
+    {
+      title: 'Promise of Paradise With Fajr',
+      body: 'Whoever guards the two cool prayers — Fajr and Asr — will enter Paradise. Consistency at both ends of daylight is a powerful sign of sincere faith.',
+      source: 'Sahih al-Bukhari 574',
+    },
+    {
+      title: 'Mercy for the Optional 4 Sunnahs',
+      body: 'The Prophet ﷺ made a special supplication: “May Allah have mercy on a person who prays four rak’ahs before Asr.”',
+      source: 'Sunan Abi Dawud 1271 (Hasan)',
+    },
+  ],
+  maghrib: [
+    {
+      title: 'Closing the Day in Gratitude',
+      body: 'Maghrib marks the arrival of the night and a brief, precious window right after sunset. Offering it promptly locks in your day with remembrance and peace.',
+      source: 'Sahih Muslim 613',
+    },
+    {
+      title: 'Guarding the Two Sunnahs After Fard',
+      body: 'The two Sunnah rak’ahs after Maghrib are strongly emphasized (Mu’akkadah) and part of the twelve daily prayers that earn a house in Paradise.',
+      source: 'Sahih Muslim 728',
+    },
+    {
+      title: 'Golden Window for Evening Adhkar',
+      body: 'Reciting the Three Quls (Al-Ikhlas, Al-Falaq, An-Nas) three times after Maghrib suffices as protection against harm through the entire night.',
+      source: 'Sunan Abi Dawud 5082 (Sahih)',
+    },
+    {
+      title: 'A Peaceful Pause Before Night Duties',
+      body: 'Before dinner, errands, or family time accelerate, Maghrib anchors your home in calm reflection and audible Quran recitation.',
+      source: 'Sahih al-Bukhari 763',
+    },
+  ],
+  isha: [
+    {
+      title: 'Reward of Half the Night in Worship',
+      body: 'Praying Isha in congregation is equivalent in reward to standing half the entire night in voluntary prayer, even when you go straight to restful sleep afterward.',
+      source: 'Sahih Muslim 656',
+    },
+    {
+      title: 'Radiant Light on the Day of Judgment',
+      body: 'Making the effort to pray Isha despite evening exhaustion earns complete light on the Day of Judgment, illuminating your path when light is most needed.',
+      source: 'Sunan Abi Dawud 561 (Sahih)',
+    },
+    {
+      title: 'Seal the Night With Witr',
+      body: 'The Prophet ﷺ said: “Make Witr your last prayer at night.” Closing your day with even one or three rak’ahs of Witr brings serenity and gratitude before sleep.',
+      source: 'Sahih al-Bukhari 998',
+    },
+    {
+      title: 'Night-Long Sufficiency From Quran',
+      body: 'Reciting Ayat al-Kursi and the last two verses of Surah Al-Baqarah (2:285–286) after Isha or before bed suffices and protects you throughout the night.',
+      source: 'Sahih al-Bukhari 5009',
+    },
+    {
+      title: 'Rest Earlier With a Light Heart',
+      body: 'The Prophet ﷺ preferred sleeping calmly after Isha so believers wake refreshed for Fajr. Release the day’s worries and forgive others before closing your eyes.',
+      source: 'Sahih al-Bukhari 568',
+    },
+  ],
+};
+
+export function getDailyPrayerBenefit(prayerId, dateISO = '', { isJumuah = false } = {}) {
+  const poolKey = prayerId === 'dhuhr' && isJumuah ? 'jumuah' : prayerId;
+  const pool = PRAYER_WAQT_BENEFITS[poolKey] || PRAYER_WAQT_BENEFITS.fajr;
+  if (!Array.isArray(pool) || pool.length === 0) return null;
+  const dayKey = dateISO || new Date().toISOString().slice(0, 10);
+  const match = String(dayKey).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const dayIndex = match
+    ? Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86400000)
+    : Math.floor(Date.now() / 86400000);
+  const idx = Math.abs(dayIndex) % pool.length;
+  return {
+    ...pool[idx],
+    index: idx + 1,
+    total: pool.length,
+  };
+}
+
 export function getDailyPrayerTip(prayerId, dateISO = '') {
   const pool = PRAYER_DAILY_TIPS[prayerId];
   if (!Array.isArray(pool) || pool.length === 0) return null;
@@ -347,6 +504,9 @@ export const DEFAULT_OFFSETS = {
   asr: 0,
   maghrib: 0,
   isha: 0,
+  masjidModes: { fajr: 'offset', dhuhr: 'offset', asr: 'offset', maghrib: 'offset', isha: 'offset' },
+  fixedTimes: { fajr: '', dhuhr: '', asr: '', maghrib: '', isha: '' },
+  jumuahTime: '',
 };
 
 export const DEFAULT_PRAYER_SETTINGS = {
@@ -355,7 +515,16 @@ export const DEFAULT_PRAYER_SETTINGS = {
   longitude: 90.4125,
   calculationMethod: 'Karachi',
   madhab: 'hanafi',
-  offsets: { ...DEFAULT_OFFSETS },
+  offsets: {
+    fajr: 0,
+    dhuhr: 0,
+    asr: 0,
+    maghrib: 0,
+    isha: 0,
+    masjidModes: { fajr: 'offset', dhuhr: 'offset', asr: 'offset', maghrib: 'offset', isha: 'offset' },
+    fixedTimes: { fajr: '', dhuhr: '', asr: '', maghrib: '', isha: '' },
+    jumuahTime: '',
+  },
   showFocusStrip: true,
   dailyGuidanceNotif: true,
   browserNotifEnabled: false,
@@ -363,16 +532,77 @@ export const DEFAULT_PRAYER_SETTINGS = {
   masjidAlertLeadMinutes: 10,
   masjidEmailEnabled: false,
   waqtStartNotifEnabled: true,
-  translationLanguages: ['en', 'bn'],
+  translationLanguages: ['en'],
 };
 
 export const PRAYER_RAKAT_PRESETS = {
-  fajr: { fard: 2, sunnah: 2, nafl: 0, label: '2 Fard · 2 Sunnah' },
-  dhuhr: { fard: 4, sunnah: 6, nafl: 2, label: '4 Fard · 6 Sunnah · 2 Nafl' },
-  asr: { fard: 4, sunnah: 4, nafl: 0, label: '4 Fard · 4 Sunnah' },
-  maghrib: { fard: 3, sunnah: 2, nafl: 2, label: '3 Fard · 2 Sunnah · 2 Nafl' },
-  isha: { fard: 4, sunnah: 2, nafl: 2, label: '4 Fard · 2 Sunnah · 2 Nafl' },
+  fajr: { fard: 2, sunnah: 2, nafl: 0, witr: null, label: '2 Fard · 2 Sunnah' },
+  dhuhr: { fard: 4, sunnah: 6, nafl: 2, witr: null, label: '4 Fard · 6 Sunnah · 2 Nafl' },
+  asr: { fard: 4, sunnah: 4, nafl: 0, witr: null, label: '4 Fard · 4 Sunnah' },
+  maghrib: { fard: 3, sunnah: 2, nafl: 2, witr: null, label: '3 Fard · 2 Sunnah · 2 Nafl' },
+  isha: { fard: 4, sunnah: 2, nafl: 2, witr: 3, label: '4 Fard · 2 Sunnah · 2 Nafl · 3 Witr' },
 };
+
+export const JUMUAH_RAKAT_PRESET = {
+  fard: 2,
+  sunnah: 8,
+  nafl: 2,
+  witr: null,
+  label: '2 Fard · 8 Sunnah · 2 Nafl',
+};
+
+export function isFridayISO(dateISO) {
+  if (!dateISO || typeof dateISO !== 'string') return false;
+  const m = dateISO.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return false;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+  return dt.getDay() === 5;
+}
+
+export function getPrayerRakatPresets(prayerId, { isJumuah = false } = {}) {
+  switch (prayerId) {
+    case 'fajr':
+      return [
+        { id: 'fard', label: 'Fard only (2)', fard: 2, sunnah: 0, nafl: 0, witr: null },
+        { id: 'standard', label: 'Standard (2F · 2S)', fard: 2, sunnah: 2, nafl: 0, witr: null },
+      ];
+    case 'dhuhr':
+      if (isJumuah) {
+        return [
+          { id: 'fard', label: 'Fard only (2)', fard: 2, sunnah: 0, nafl: 0, witr: null },
+          { id: 'sunnah', label: 'Fard + Sunnah (2F · 4S)', fard: 2, sunnah: 4, nafl: 0, witr: null },
+          { id: 'full', label: "Full Jumu'ah (2F · 8S · 2N)", fard: 2, sunnah: 8, nafl: 2, witr: null },
+        ];
+      }
+      return [
+        { id: 'fard', label: 'Fard only (4)', fard: 4, sunnah: 0, nafl: 0, witr: null },
+        { id: 'sunnah', label: 'Fard + Sunnah (4F · 6S)', fard: 4, sunnah: 6, nafl: 0, witr: null },
+        { id: 'full', label: 'Full (4F · 6S · 2N)', fard: 4, sunnah: 6, nafl: 2, witr: null },
+      ];
+    case 'asr':
+      return [
+        { id: 'fard', label: 'Fard only (4)', fard: 4, sunnah: 0, nafl: 0, witr: null },
+        { id: 'standard', label: 'Standard (4F · 4S)', fard: 4, sunnah: 4, nafl: 0, witr: null },
+      ];
+    case 'maghrib':
+      return [
+        { id: 'fard', label: 'Fard only (3)', fard: 3, sunnah: 0, nafl: 0, witr: null },
+        { id: 'sunnah', label: 'Fard + Sunnah (3F · 2S)', fard: 3, sunnah: 2, nafl: 0, witr: null },
+        { id: 'full', label: 'Full (3F · 2S · 2N)', fard: 3, sunnah: 2, nafl: 2, witr: null },
+      ];
+    case 'isha':
+      return [
+        { id: 'fard', label: 'Fard only (4)', fard: 4, sunnah: 0, nafl: 0, witr: 0 },
+        { id: 'fard_witr', label: 'Fard + 3 Witr', fard: 4, sunnah: 0, nafl: 0, witr: 3 },
+        { id: 'standard', label: 'Standard + 3 Witr', fard: 4, sunnah: 2, nafl: 0, witr: 3 },
+        { id: 'full', label: 'Full (+ Nafl & 3 Witr)', fard: 4, sunnah: 2, nafl: 2, witr: 3 },
+      ];
+    default:
+      return [
+        { id: 'fard', label: 'Fard only (2)', fard: 2, sunnah: 0, nafl: 0, witr: null },
+      ];
+  }
+}
 
 export function clampRakatCount(value, max) {
   if (value === null || value === undefined || value === '') return null;
@@ -383,12 +613,13 @@ export function clampRakatCount(value, max) {
 
 export function normalizeRakats(raw) {
   if (!raw || typeof raw !== 'object') {
-    return { fard: null, sunnah: null, nafl: null };
+    return { fard: null, sunnah: null, nafl: null, witr: null };
   }
   return {
     fard: clampRakatCount(raw.fard ?? raw.rakat_fard, 20),
     sunnah: clampRakatCount(raw.sunnah ?? raw.rakat_sunnah, 30),
     nafl: clampRakatCount(raw.nafl ?? raw.rakat_nafl, 50),
+    witr: clampRakatCount(raw.witr ?? raw.rakat_witr, 11),
   };
 }
 
@@ -397,7 +628,8 @@ export function hasLoggedRakats(rakats) {
   return (
     typeof rakats.fard === 'number' ||
     typeof rakats.sunnah === 'number' ||
-    typeof rakats.nafl === 'number'
+    typeof rakats.nafl === 'number' ||
+    typeof rakats.witr === 'number'
   );
 }
 
@@ -406,7 +638,8 @@ export function getTotalRakats(rakats) {
   return (
     (typeof rakats.fard === 'number' ? rakats.fard : 0) +
     (typeof rakats.sunnah === 'number' ? rakats.sunnah : 0) +
-    (typeof rakats.nafl === 'number' ? rakats.nafl : 0)
+    (typeof rakats.nafl === 'number' ? rakats.nafl : 0) +
+    (typeof rakats.witr === 'number' ? rakats.witr : 0)
   );
 }
 
@@ -416,6 +649,7 @@ export function formatRakatSummary(rakats) {
   if (typeof rakats.fard === 'number' && rakats.fard > 0) parts.push(`${rakats.fard} Fard`);
   if (typeof rakats.sunnah === 'number' && rakats.sunnah > 0) parts.push(`${rakats.sunnah} Sunnah`);
   if (typeof rakats.nafl === 'number' && rakats.nafl > 0) parts.push(`${rakats.nafl} Nafl`);
+  if (typeof rakats.witr === 'number' && rakats.witr > 0) parts.push(`${rakats.witr} Witr`);
   if (parts.length === 0) {
     return `${getTotalRakats(rakats)} rakats`;
   }
@@ -435,7 +669,136 @@ const PRAYER_ENUM_TO_ID = {
 function clampOffset(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
-  return Math.max(-30, Math.min(90, Math.round(n)));
+  return Math.max(-30, Math.min(120, Math.round(n)));
+}
+
+function normalizeFixedHHMM(val) {
+  const match = String(val || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return '';
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) return '';
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function formatOffsetHuman(minutes) {
+  const n = Math.round(Number(minutes) || 0);
+  if (n === 0) return 'Exact';
+  const sign = n > 0 ? '+' : '−';
+  const abs = Math.abs(n);
+  if (abs < 60) return `${sign}${abs} min`;
+  const hrs = Math.floor(abs / 60);
+  const mins = abs % 60;
+  return mins === 0 ? `${sign}${hrs}h` : `${sign}${hrs}h ${mins}m`;
+}
+
+export function formatFriendlyDate(isoDate) {
+  if (!isoDate || typeof isoDate !== 'string') return '';
+  const m = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return isoDate;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(d);
+}
+
+export function getLocalDateISO(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatHHMM12Hour(hhmm) {
+  const norm = normalizeFixedHHMM(hhmm);
+  if (!norm) return '';
+  const [h, m] = norm.split(':').map(Number);
+  const d = new Date(2025, 0, 1, h, m, 0);
+  return new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(d);
+}
+
+export function suggestCalculationMethod(countryCode = '', lat = 0, lng = 0) {
+  const cc = String(countryCode || '').toUpperCase();
+  if (['US', 'CA'].includes(cc)) return 'NorthAmerica';
+  if (['BD', 'PK', 'IN', 'AF', 'NP', 'LK'].includes(cc)) return 'Karachi';
+  if (['SA'].includes(cc)) return 'UmmAlQura';
+  if (['AE'].includes(cc)) return 'Dubai';
+  if (['QA'].includes(cc)) return 'Qatar';
+  if (['KW'].includes(cc)) return 'Kuwait';
+  if (['TR'].includes(cc)) return 'Turkey';
+  if (['EG', 'SD', 'LY'].includes(cc)) return 'Egyptian';
+  if (['SG', 'MY', 'ID', 'BN'].includes(cc)) return 'Singapore';
+  if (['IR'].includes(cc)) return 'Tehran';
+  if (['GB', 'FR', 'DE', 'IT', 'ES', 'NL', 'BE', 'SE', 'NO', 'DK', 'AU', 'NZ'].includes(cc)) {
+    return 'MuslimWorldLeague';
+  }
+  if (lat >= 15 && lat <= 35 && lng >= 60 && lng <= 98) return 'Karachi';
+  if (lat >= 24 && lat <= 72 && lng >= -170 && lng <= -50) return 'NorthAmerica';
+  return 'MuslimWorldLeague';
+}
+
+export async function searchCities(query, signal) {
+  const q = String(query || '').trim();
+  if (q.length < 2 || typeof fetch !== 'function') return [];
+  try {
+    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`;
+    const res = await fetch(url, { signal });
+    if (!res.ok) return [];
+    const json = await res.json();
+    const list = Array.isArray(json?.results) ? json.results : [];
+    return list.map((item) => {
+      const parts = [item.name, item.admin1 && item.admin1 !== item.name ? item.admin1 : null, item.country].filter(Boolean);
+      const label = parts.slice(0, 2).join(', ');
+      const countryCode = item.country_code || '';
+      const method = suggestCalculationMethod(countryCode, item.latitude, item.longitude);
+      return {
+        label,
+        fullLabel: parts.join(', '),
+        latitude: Number(item.latitude),
+        longitude: Number(item.longitude),
+        countryCode,
+        method,
+        timezone: item.timezone || null,
+        madhab: ['BD', 'PK', 'IN', 'TR', 'AF'].includes(countryCode.toUpperCase()) ? 'hanafi' : 'shafi',
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function reverseGeocodeCity(lat, lng) {
+  if (typeof fetch !== 'function') return null;
+  try {
+    const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lng)}&localityLanguage=en`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) return null;
+      const json = await res.json();
+      const city = json?.city || json?.locality || json?.principalSubdivision || '';
+      const country = json?.countryName || '';
+      const countryCode = json?.countryCode || '';
+      if (!city && !country) return null;
+      return {
+        label: [city, country].filter(Boolean).join(', '),
+        countryCode,
+        method: suggestCalculationMethod(countryCode, lat, lng),
+        madhab: ['BD', 'PK', 'IN', 'TR', 'AF'].includes(countryCode.toUpperCase()) ? 'hanafi' : 'shafi',
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
 }
 
 export function clampLeadMinutes(value) {
@@ -454,7 +817,7 @@ export function sanitizeTranslationLanguages(raw) {
     }
     if (out.length === 2) break;
   }
-  return out.length > 0 ? out : ['en', 'bn'];
+  return out.length > 0 ? out : ['en'];
 }
 
 export function sanitizePrayerSettings(raw) {
@@ -462,6 +825,15 @@ export function sanitizePrayerSettings(raw) {
   const rawLat = Number(raw?.latitude);
   const rawLng = Number(raw?.longitude);
   const offsetsInput = raw?.offsets || {};
+  const rawModes = offsetsInput.masjidModes || {};
+  const rawFixed = offsetsInput.fixedTimes || {};
+
+  const masjidModes = {};
+  const fixedTimes = {};
+  for (const p of PRAYER_LIST) {
+    masjidModes[p.id] = rawModes[p.id] === 'fixed' ? 'fixed' : 'offset';
+    fixedTimes[p.id] = normalizeFixedHHMM(rawFixed[p.id]);
+  }
 
   return {
     cityLabel:
@@ -489,6 +861,9 @@ export function sanitizePrayerSettings(raw) {
       asr: clampOffset(offsetsInput.asr),
       maghrib: clampOffset(offsetsInput.maghrib),
       isha: clampOffset(offsetsInput.isha),
+      masjidModes,
+      fixedTimes,
+      jumuahTime: normalizeFixedHHMM(offsetsInput.jumuahTime),
     },
     showFocusStrip: raw?.showFocusStrip ?? raw?.show_focus_strip ?? true,
     dailyGuidanceNotif: raw?.dailyGuidanceNotif ?? raw?.daily_guidance_notif ?? true,
@@ -500,7 +875,7 @@ export function sanitizePrayerSettings(raw) {
     masjidEmailEnabled: false,
     waqtStartNotifEnabled: raw?.waqtStartNotifEnabled ?? raw?.waqt_start_notif_enabled ?? true,
     translationLanguages: sanitizeTranslationLanguages(
-      raw?.translationLanguages ?? raw?.translation_languages ?? ['en', 'bn'],
+      raw?.translationLanguages ?? raw?.translation_languages ?? ['en'],
     ),
   };
 }
@@ -521,15 +896,70 @@ function buildOfficialAdhanParams(settings) {
   return params;
 }
 
-function parseApiHHMM(hhmm, baseDate) {
+function getTimeZoneOffsetMs(date, timeZone) {
+  try {
+    const dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour12: false,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    const parts = dtf.formatToParts(date);
+    const map = {};
+    for (const p of parts) map[p.type] = p.value;
+    const h = map.hour === '24' ? '00' : map.hour;
+    const asUTC = Date.UTC(
+      Number(map.year),
+      Number(map.month) - 1,
+      Number(map.day),
+      Number(h),
+      Number(map.minute),
+      Number(map.second),
+    );
+    return asUTC - date.getTime();
+  } catch {
+    return null;
+  }
+}
+
+export function zonedHHMMToDate(dateISO, hhmm, timeZone = null) {
   const match = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
   if (!match) return null;
   const hours = Number(match[1]);
   const minutes = Number(match[2]);
   if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
-  const d = new Date(baseDate);
-  d.setHours(hours, minutes, 0, 0);
-  return d;
+
+  const dm = String(dateISO || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!dm) return null;
+  const y = Number(dm[1]);
+  const mo = Number(dm[2]) - 1;
+  const day = Number(dm[3]);
+
+  if (!timeZone) {
+    return new Date(y, mo, day, hours, minutes, 0, 0);
+  }
+
+  const guessUTC = new Date(Date.UTC(y, mo, day, hours, minutes, 0, 0));
+  const offset1 = getTimeZoneOffsetMs(guessUTC, timeZone);
+  if (offset1 === null) {
+    return new Date(y, mo, day, hours, minutes, 0, 0);
+  }
+  const candidate = new Date(guessUTC.getTime() - offset1);
+  // Second pass handles DST boundary transitions cleanly
+  const offset2 = getTimeZoneOffsetMs(candidate, timeZone);
+  if (offset2 !== null && offset2 !== offset1) {
+    return new Date(guessUTC.getTime() - offset2);
+  }
+  return candidate;
+}
+
+function parseApiHHMM(hhmm, baseDate, timeZone = null, dateISO = null) {
+  const iso = dateISO || getLocalDateISO(baseDate);
+  return zonedHHMMToDate(iso, hhmm, timeZone);
 }
 
 function getAladhanCacheKey(settings, dateISO) {
@@ -549,20 +979,26 @@ function toDDMMYYYY(date) {
 
 export function hydrateOnlineTimings(rawMap, baseDate = new Date(), meta = {}) {
   if (!rawMap || typeof rawMap !== 'object') return null;
-  const fajr = parseApiHHMM(rawMap.Fajr || rawMap.fajr, baseDate);
-  const sunrise = parseApiHHMM(rawMap.Sunrise || rawMap.sunrise, baseDate);
-  const dhuhr = parseApiHHMM(rawMap.Dhuhr || rawMap.dhuhr, baseDate);
-  const asr = parseApiHHMM(rawMap.Asr || rawMap.asr, baseDate);
-  const maghrib = parseApiHHMM(rawMap.Maghrib || rawMap.maghrib, baseDate);
-  const isha = parseApiHHMM(rawMap.Isha || rawMap.isha, baseDate);
-  const midnight = parseApiHHMM(rawMap.Midnight || rawMap.midnight, baseDate);
+  const timeZone = meta?.timeZone || null;
+  const dateISO = meta?.dateISO || getLocalDateISO(baseDate);
+  const fajr = parseApiHHMM(rawMap.Fajr || rawMap.fajr, baseDate, timeZone, dateISO);
+  const sunrise = parseApiHHMM(rawMap.Sunrise || rawMap.sunrise, baseDate, timeZone, dateISO);
+  const dhuhr = parseApiHHMM(rawMap.Dhuhr || rawMap.dhuhr, baseDate, timeZone, dateISO);
+  const asr = parseApiHHMM(rawMap.Asr || rawMap.asr, baseDate, timeZone, dateISO);
+  const maghrib = parseApiHHMM(rawMap.Maghrib || rawMap.maghrib, baseDate, timeZone, dateISO);
+  const isha = parseApiHHMM(rawMap.Isha || rawMap.isha, baseDate, timeZone, dateISO);
+  let midnight = parseApiHHMM(rawMap.Midnight || rawMap.midnight, baseDate, timeZone, dateISO);
+  if (midnight && midnight.getTime() < maghrib.getTime()) {
+    midnight = new Date(midnight.getTime() + 86400000);
+  }
 
   if (!fajr || !sunrise || !dhuhr || !asr || !maghrib || !isha) return null;
   return {
     source: 'aladhan',
     raw: rawMap,
     syncedAt: meta?.syncedAt || null,
-    dateISO: meta?.dateISO || null,
+    dateISO,
+    timeZone,
     timings: { fajr, sunrise, dhuhr, asr, maghrib, isha, midnight },
   };
 }
@@ -601,8 +1037,12 @@ export async function fetchAladhanTimings(rawSettings, date = new Date()) {
         const isWrapped = parsed && typeof parsed === 'object' && parsed.timings && typeof parsed.timings === 'object';
         const rawMap = isWrapped ? parsed.timings : parsed;
         const meta = isWrapped
-          ? { syncedAt: parsed.syncedAt || null, dateISO: parsed.dateISO || dateISO }
-          : { syncedAt: null, dateISO };
+          ? {
+              syncedAt: parsed.syncedAt || null,
+              dateISO: parsed.dateISO || dateISO,
+              timeZone: parsed.timeZone || null,
+            }
+          : { syncedAt: null, dateISO, timeZone: null };
         const hydrated = hydrateOnlineTimings(rawMap, date, meta);
         if (hydrated) return hydrated;
       }
@@ -628,15 +1068,16 @@ export async function fetchAladhanTimings(rawSettings, date = new Date()) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     const timingsRaw = json?.data?.timings;
+    const timeZone = json?.data?.meta?.timezone || null;
     const syncedAt = new Date().toISOString();
-    const hydrated = hydrateOnlineTimings(timingsRaw, date, { syncedAt, dateISO });
+    const hydrated = hydrateOnlineTimings(timingsRaw, date, { syncedAt, dateISO, timeZone });
     if (!hydrated) return null;
 
     if (typeof window !== 'undefined') {
       try {
         window.localStorage.setItem(
           cacheKey,
-          JSON.stringify({ timings: timingsRaw, syncedAt, dateISO }),
+          JSON.stringify({ timings: timingsRaw, syncedAt, dateISO, timeZone }),
         );
       } catch {
         // Ignore storage quota errors.
@@ -719,13 +1160,24 @@ export function getDailyPrayerSchedule(rawSettings, now = new Date(), onlineTimi
   const settings = sanitizePrayerSettings(rawSettings);
   const coordinates = new Coordinates(settings.latitude, settings.longitude);
   const params = buildOfficialAdhanParams(settings);
+  const todayISO = getLocalDateISO(now);
+  const yesterday = new Date(now.getTime() - 86400000);
+  const yesterdayISO = getLocalDateISO(yesterday);
 
+  const offlineYesterday = new PrayerTimes(
+    coordinates,
+    yesterday,
+    params,
+  );
   const offlineToday = new PrayerTimes(coordinates, now, params);
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
   const offlineTomorrow = new PrayerTimes(coordinates, tomorrow, params);
 
-  const useOnline = Boolean(onlineTimings?.timings?.fajr);
+  const useOnline = Boolean(
+    onlineTimings?.timings?.fajr && onlineTimings?.dateISO === todayISO,
+  );
+  const targetTimeZone = useOnline ? onlineTimings?.timeZone || null : null;
   const official = useOnline
     ? onlineTimings.timings
     : {
@@ -739,6 +1191,21 @@ export function getDailyPrayerSchedule(rawSettings, now = new Date(), onlineTimi
       };
 
   const tomorrowFajr = offlineTomorrow.fajr;
+  const isPostMidnightBeforeFajr = now.getTime() < official.fajr.getTime();
+  const isFriday = now.getDay() === 5;
+  const displayMidnight = isPostMidnightBeforeFajr
+    ? new Date((offlineYesterday.maghrib.getTime() + official.fajr.getTime()) / 2)
+    : official.midnight || new Date((official.maghrib.getTime() + tomorrowFajr.getTime()) / 2);
+
+  // Astronomical markers (Ishraq, Zawal, Last Third of Night / Tahajjud)
+  const ishraqTime = addMinutes(official.sunrise, 15);
+  const zawalTime = addMinutes(official.dhuhr, -10);
+  const nightBaseStart = isPostMidnightBeforeFajr ? offlineYesterday.maghrib : official.maghrib;
+  const nightBaseEnd = isPostMidnightBeforeFajr ? official.fajr : tomorrowFajr;
+  const lastThirdStart = new Date(
+    nightBaseStart.getTime() + (2 / 3) * (nightBaseEnd.getTime() - nightBaseStart.getTime()),
+  );
+
   const endTimes = {
     fajr: official.sunrise,
     dhuhr: official.asr,
@@ -747,34 +1214,63 @@ export function getDailyPrayerSchedule(rawSettings, now = new Date(), onlineTimi
     isha: tomorrowFajr,
   };
 
-  // Determine current waqt based on official start/end windows
+  // Determine current waqt based on official start/end windows (including post-midnight Isha)
   let currentPrayerId = null;
-  for (const p of PRAYER_LIST) {
-    const start = official[p.id];
-    const end = endTimes[p.id];
-    if (now.getTime() >= start.getTime() && now.getTime() < end.getTime()) {
-      currentPrayerId = p.id;
-      break;
+  if (isPostMidnightBeforeFajr) {
+    currentPrayerId = 'isha';
+  } else {
+    for (const p of PRAYER_LIST) {
+      const start = official[p.id];
+      const end = endTimes[p.id];
+      if (now.getTime() >= start.getTime() && now.getTime() < end.getTime()) {
+        currentPrayerId = p.id;
+        break;
+      }
     }
-  }
-  if (!currentPrayerId) {
-    const fallbackEnum = offlineToday.currentPrayer(now);
-    const mapped = PRAYER_ENUM_TO_ID[fallbackEnum] || null;
-    currentPrayerId = mapped === 'sunrise' ? null : mapped;
+    if (!currentPrayerId) {
+      const fallbackEnum = offlineToday.currentPrayer(now);
+      const mapped = PRAYER_ENUM_TO_ID[fallbackEnum] || null;
+      currentPrayerId = mapped === 'sunrise' ? null : mapped;
+    }
   }
 
   const leadMinutes = clampLeadMinutes(settings.masjidAlertLeadMinutes);
+  const masjidModes = settings.offsets?.masjidModes || {};
+  const fixedTimes = settings.offsets?.fixedTimes || {};
+  const jumuahFixed = normalizeFixedHHMM(settings.offsets?.jumuahTime);
+
   const prayers = PRAYER_LIST.map((p) => {
     const startTime = official[p.id];
     const endTime = endTimes[p.id];
-    const offsetMinutes = clampOffset(settings.offsets?.[p.id]);
-    const masjidTime = addMinutes(startTime, offsetMinutes);
+    const isJumuah = isFriday && p.id === 'dhuhr';
+    const useFixedMode =
+      (isJumuah && Boolean(jumuahFixed)) ||
+      (masjidModes[p.id] === 'fixed' && Boolean(normalizeFixedHHMM(fixedTimes[p.id])));
+    const fixedHHMM =
+      isJumuah && jumuahFixed ? jumuahFixed : normalizeFixedHHMM(fixedTimes[p.id]);
+
+    let masjidTime;
+    let offsetMinutes;
+    if (useFixedMode && fixedHHMM) {
+      masjidTime = zonedHHMMToDate(todayISO, fixedHHMM, targetTimeZone);
+      offsetMinutes = Math.round((masjidTime.getTime() - startTime.getTime()) / 60000);
+    } else {
+      offsetMinutes = clampOffset(settings.offsets?.[p.id]);
+      masjidTime = addMinutes(startTime, offsetMinutes);
+    }
+
     const masjidAlertTime = addMinutes(masjidTime, -leadMinutes);
     const hasPassed = startTime.getTime() <= now.getTime();
-    const isCurrent = currentPrayerId === p.id;
+    const isCurrent = !isPostMidnightBeforeFajr && currentPrayerId === p.id;
 
     return {
       ...p,
+      displayLabel: isJumuah ? "Jumu'ah" : p.label,
+      arabic: isJumuah ? 'الجمعة' : p.arabic,
+      isJumuah,
+      isNextDayEnd: p.id === 'isha',
+      masjidMode: useFixedMode ? 'fixed' : 'offset',
+      fixedTimeHHMM: fixedHHMM || '',
       time: startTime,
       startTime,
       endTime,
@@ -795,23 +1291,51 @@ export function getDailyPrayerSchedule(rawSettings, now = new Date(), onlineTimi
 
   const currentPrayerObj = prayers.find((p) => p.id === currentPrayerId) || null;
   const currentPrayer = currentPrayerObj
-    ? {
-        ...currentPrayerObj,
-        remainingText: formatCountdown(currentPrayerObj.endTime, now),
-      }
+    ? isPostMidnightBeforeFajr && currentPrayerObj.id === 'isha'
+      ? (() => {
+          const yIshaFixed =
+            masjidModes.isha === 'fixed' ? normalizeFixedHHMM(fixedTimes.isha) : '';
+          const yesterdayIshaMasjid = yIshaFixed
+            ? zonedHHMMToDate(yesterdayISO, yIshaFixed, targetTimeZone)
+            : addMinutes(offlineYesterday.isha, currentPrayerObj.offsetMinutes);
+          const yesterdayIshaMasjidAlert = addMinutes(yesterdayIshaMasjid, -leadMinutes);
+          return {
+            ...currentPrayerObj,
+            startTime: offlineYesterday.isha,
+            endTime: official.fajr,
+            formattedStart: formatPrayerTime(offlineYesterday.isha),
+            formattedEnd: formatPrayerTime(official.fajr),
+            masjidTime: yesterdayIshaMasjid,
+            formattedMasjidTime: formatPrayerTime(yesterdayIshaMasjid),
+            masjidAlertTime: yesterdayIshaMasjidAlert,
+            formattedMasjidAlertTime: formatPrayerTime(yesterdayIshaMasjidAlert),
+            isNextDayEnd: false,
+            isPostMidnight: true,
+            logDateISO: yesterdayISO,
+            remainingText: formatCountdown(official.fajr, now),
+          };
+        })()
+      : {
+          ...currentPrayerObj,
+          logDateISO: todayISO,
+          remainingText: formatCountdown(currentPrayerObj.endTime, now),
+        }
     : null;
 
   // Next obligatory prayer whose official start is after now
   let nextPrayer = prayers.find((p) => p.startTime.getTime() > now.getTime()) || null;
   if (!nextPrayer) {
-    const nextDay = new Date(now);
-    nextDay.setDate(nextDay.getDate() + 1);
     const nextFajrOffset = clampOffset(settings.offsets?.fajr);
-    const nextFajrMasjid = addMinutes(tomorrowFajr, nextFajrOffset);
+    const nextFajrFixed = masjidModes.fajr === 'fixed' ? normalizeFixedHHMM(fixedTimes.fajr) : '';
+    const tomorrowISO = getLocalDateISO(tomorrow);
+    const nextFajrMasjid = nextFajrFixed
+      ? zonedHHMMToDate(tomorrowISO, nextFajrFixed, targetTimeZone)
+      : addMinutes(tomorrowFajr, nextFajrOffset);
     const nextFajrEnd = offlineTomorrow.sunrise;
     nextPrayer = {
       id: 'fajr',
       label: 'Fajr',
+      displayLabel: 'Fajr',
       arabic: 'الفجر',
       time: tomorrowFajr,
       startTime: tomorrowFajr,
@@ -819,7 +1343,7 @@ export function getDailyPrayerSchedule(rawSettings, now = new Date(), onlineTimi
       formattedTime: formatPrayerTime(tomorrowFajr),
       formattedStart: formatPrayerTime(tomorrowFajr),
       formattedEnd: formatPrayerTime(nextFajrEnd),
-      offsetMinutes: nextFajrOffset,
+      offsetMinutes: Math.round((nextFajrMasjid.getTime() - tomorrowFajr.getTime()) / 60000),
       masjidTime: nextFajrMasjid,
       formattedMasjidTime: formatPrayerTime(nextFajrMasjid),
       masjidAlertLeadMinutes: leadMinutes,
@@ -832,9 +1356,14 @@ export function getDailyPrayerSchedule(rawSettings, now = new Date(), onlineTimi
 
   return {
     prayers,
+    isFriday,
+    isPostMidnightBeforeFajr,
     sunrise: official.sunrise,
     sunriseFormatted: formatPrayerTime(official.sunrise),
-    midnightFormatted: official.midnight ? formatPrayerTime(official.midnight) : '--:--',
+    ishraqFormatted: formatPrayerTime(ishraqTime),
+    zawalFormatted: formatPrayerTime(zawalTime),
+    lastThirdFormatted: formatPrayerTime(lastThirdStart),
+    midnightFormatted: displayMidnight ? formatPrayerTime(displayMidnight) : '--:--',
     currentPrayerId,
     currentPrayer,
     nextPrayer,
@@ -843,6 +1372,7 @@ export function getDailyPrayerSchedule(rawSettings, now = new Date(), onlineTimi
     hijriDate: formatHijriDate(now),
     gregorianDate: formatGregorianLong(now),
     timingSource: useOnline ? 'aladhan' : 'offline',
+    timeZone: targetTimeZone,
     syncedAt: useOnline ? onlineTimings?.syncedAt || null : null,
     syncedDateISO: useOnline ? onlineTimings?.dateISO || null : null,
     settings,
@@ -855,4 +1385,18 @@ export function getCalculationMethodLabel(methodValue) {
     methodValue ||
     'Karachi'
   );
+}
+
+/**
+ * Shared markability guard used across Today's Prayers, Monthly History, My Focus Strip,
+ * and handleSetPrayerStatus. Past days and current/passed prayers today are markable;
+ * future days and upcoming same-day prayers are locked until their waqt begins.
+ */
+export function isPrayerMarkable(dateISO, prayerId, todayISO, schedule) {
+  if (!dateISO || !todayISO) return true;
+  if (dateISO > todayISO) return false;
+  if (dateISO < todayISO) return true;
+  const p = schedule?.prayers?.find((item) => item.id === prayerId);
+  if (!p) return true;
+  return Boolean(p.isCurrent || p.hasPassed);
 }

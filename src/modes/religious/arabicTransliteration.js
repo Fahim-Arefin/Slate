@@ -3,15 +3,31 @@
 // transliteration (en.transliteration), and finally falls back to a clean vocalized-Arabic
 // phonetic transliterator so every Ayah & Hadith has instant pronunciation in all 6 languages.
 import { AYAH_TRANSLITERATIONS, HADITH_TRANSLITERATIONS } from './guidanceTransliterations.js';
+import { TRANSLATION_LANGUAGES_BY_CODE } from './languages.js';
 
 export const PRONUNCIATION_LABELS = {
   en: 'English Pronunciation',
   bn: 'বাংলা উচ্চারণ',
   ur: 'اردو تلفظ',
+  ar: 'النطق العربي',
+  fa: 'تلفظ فارسی',
   id: 'Pelafalan (ID)',
+  ms: 'Sebutan (MS)',
   tr: 'Okunuş (TR)',
   fr: 'Prononciation (FR)',
+  es: 'Pronunciación (ES)',
+  de: 'Aussprache (DE)',
+  hi: 'उच्चारण (HI)',
+  ru: 'Произношение (RU)',
 };
+
+export function getPronunciationLabel(code) {
+  if (!code) return 'Pronunciation';
+  if (PRONUNCIATION_LABELS[code]) return PRONUNCIATION_LABELS[code];
+  const meta = TRANSLATION_LANGUAGES_BY_CODE[code];
+  if (meta?.nativeLabel) return `${meta.nativeLabel} Pronunciation`;
+  return `${String(code).toUpperCase()} Pronunciation`;
+}
 
 const FATHA = '\u064E';
 const DAMMA = '\u064F';
@@ -263,11 +279,19 @@ function transliterateWordLatin(rawWord, langCode = 'en') {
       continue;
     }
 
+    // Skip trailing silent alif al-wiqayah after plural waw (e.g., قُولُوا -> qulu)
+    if (
+      (tok.ch === 'ا' || tok.ch === 'ٱ') &&
+      i === tokens.length - 1 &&
+      !tok.vowel &&
+      tokens[i - 1]?.ch === 'و'
+    ) {
+      continue;
+    }
+
     // Long vowel alif / alif maqsura after fatha
     if ((tok.ch === 'ا' || tok.ch === 'ٱ' || tok.ch === 'ى') && i > startIdx && !tok.vowel) {
-      if (out.endsWith('a')) {
-        out = `${out.slice(0, -1)}a`;
-      } else {
+      if (!out.endsWith('a')) {
         out += 'a';
       }
       continue;
@@ -315,7 +339,7 @@ function transliterateWordLatin(rawWord, langCode = 'en') {
     } else if (tok.vowel) {
       // Collapse trailing tanwin alif on fathatan (e.g. يُسْرًا -> yusran)
       if (tok.vowel === 'an' && next && next.ch === 'ا' && i + 1 === tokens.length - 1) {
-        out += 'a';
+        out += 'an';
         i += 1;
       } else {
         out += tok.vowel;
@@ -364,6 +388,16 @@ function transliterateWordBengali(rawWord) {
 
     if (tok.ch === 'آ' || (tok.ch === 'ا' && tok.maddah)) {
       out += i === startIdx ? 'আ' : 'া';
+      continue;
+    }
+
+    // Skip trailing silent alif al-wiqayah after plural waw (e.g., قُولُوا -> ক্বূলূ)
+    if (
+      (tok.ch === 'ا' || tok.ch === 'ٱ') &&
+      i === tokens.length - 1 &&
+      !tok.vowel &&
+      tokens[i - 1]?.ch === 'و'
+    ) {
       continue;
     }
 
@@ -417,7 +451,7 @@ function transliterateWordBengali(rawWord) {
       out += 'া';
     } else if (tok.vowel) {
       if (tok.vowel === 'an' && next && next.ch === 'ا' && i + 1 === tokens.length - 1) {
-        out += 'া';
+        out += 'ান';
         i += 1;
       } else if (tok.vowel !== 'a') {
         out += BN_VOWELS[tok.vowel] || '';
@@ -428,12 +462,19 @@ function transliterateWordBengali(rawWord) {
   return out.replace(/-+/g, '-').trim();
 }
 
+const PERSO_ARABIC_LANGS = new Set(['ur', 'fa', 'ps', 'sd', 'ug', 'ku']);
+
 export function transliterateArabic(arabicText, langCode = 'en') {
   const cleaned = cleanArabic(arabicText);
   if (!cleaned) return '';
 
-  // For Urdu readers, clean vocalized Arabic/Urdu-friendly script is the most natural pronunciation guide.
-  if (langCode === 'ur') {
+  // For Arabic readers, return clean vocalized Arabic directly.
+  if (langCode === 'ar') {
+    return cleaned;
+  }
+
+  // For Urdu & Perso-Arabic script readers, clean vocalized Arabic/Perso-Arabic script is the most natural pronunciation guide.
+  if (PERSO_ARABIC_LANGS.has(langCode)) {
     return cleaned
       .replace(/ٱ/g, 'ا')
       .replace(/ى/g, 'ی')

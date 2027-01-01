@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -8,10 +7,12 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { useNativeDialog } from '../../hooks/useNativeDialog';
 import {
-  PRONUNCIATION_LABELS,
   getGuidancePronunciation,
+  getPronunciationLabel,
 } from './arabicTransliteration';
+import { sanitizeHadithTranslation } from './dailyGuidanceService';
 import {
   TRANSLATION_LANGUAGES_BY_CODE,
   findCatalogAyah,
@@ -74,57 +75,14 @@ function getDetailBlocks({ isAyah, log, details, selectedLangs }) {
 export default function GuidanceDetailsModal({
   isOpen,
   entry,
-  selectedLangs = ['en', 'bn'],
+  selectedLangs = ['en'],
   onClose,
 }) {
-  const dialogRef = useRef(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (isOpen && entry) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [isOpen, entry]);
-
-  // Light-dismiss fallback for browsers without <dialog closedby="any">
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return undefined;
-
-    const isOutside = (event) => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const handlePointerDown = (event) => {
-      pressedOutside = isOutside(event);
-    };
-    const handlePointerUp = (event) => {
-      if (pressedOutside && isOutside(event)) {
-        dialog.close();
-      }
-      pressedOutside = false;
-    };
-
-    dialog.addEventListener('pointerdown', handlePointerDown);
-    dialog.addEventListener('pointerup', handlePointerUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', handlePointerDown);
-      dialog.removeEventListener('pointerup', handlePointerUp);
-    };
-  }, []);
+  const dialogRef = useNativeDialog({
+    isOpen: Boolean(isOpen && entry),
+    onClose: () => onClose?.(),
+    allowLightDismiss: true,
+  });
 
   if (!entry?.log) {
     return <dialog ref={dialogRef} className="modes-dialog rel-modal-dialog" />;
@@ -151,15 +109,17 @@ export default function GuidanceDetailsModal({
     .map((code) => {
       const meta = TRANSLATION_LANGUAGES_BY_CODE[code];
       if (!meta) return null;
-      const text =
+      const rawText =
         savedTrans[code] ||
         fallbackTrans[code] ||
         (code === 'en' ? (isAyah ? log.ayah_english : log.hadith_english) : '');
+      const text = isAyah ? rawText : sanitizeHadithTranslation(rawText, code);
       if (!text) return null;
       return {
         code,
         label: meta.nativeLabel || meta.label,
         source: isAyah ? meta.quranSource : meta.hadithSource,
+        rtl: Boolean(meta.rtl),
         text,
       };
     })
@@ -171,7 +131,8 @@ export default function GuidanceDetailsModal({
       if (!text) return null;
       return {
         code,
-        label: PRONUNCIATION_LABELS[code] || `${code.toUpperCase()} Pronunciation`,
+        label: getPronunciationLabel(code),
+        rtl: Boolean(TRANSLATION_LANGUAGES_BY_CODE[code]?.rtl),
         text,
       };
     })
@@ -195,7 +156,7 @@ export default function GuidanceDetailsModal({
       <div className="modes-dialog-shell">
         <header className="modes-dialog-header">
           <div className="modes-dialog-title-wrap">
-            <h1 id="guidance-details-title" className="modes-dialog-title rel-modal-title-row">
+            <h2 id="guidance-details-title" className="modes-dialog-title rel-modal-title-row">
               {isAyah ? (
                 <BookOpen size={18} className="religious-accent-icon" aria-hidden="true" />
               ) : (
@@ -206,7 +167,7 @@ export default function GuidanceDetailsModal({
                   ? `Surah ${log.ayah_surah} (${log.ayah_ref})`
                   : `${log.hadith_collection} · #${log.hadith_ref}`}
               </span>
-            </h1>
+            </h2>
             <p className="modes-dialog-subtitle">
               {isAyah
                 ? `${details.surahMeaning ? `${details.surahMeaning} · ` : ''}${
@@ -246,7 +207,9 @@ export default function GuidanceDetailsModal({
                 {pronunciationBlocks.map((block) => (
                   <div key={`det-pro-${block.code}`} className="guidance-pronunciation-item">
                     <span className="guidance-pronunciation-lang">{block.label}</span>
-                    <p className="guidance-pronunciation-text">{block.text}</p>
+                    <p className="guidance-pronunciation-text" dir={block.rtl ? 'rtl' : undefined}>
+                      {block.text}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -260,7 +223,9 @@ export default function GuidanceDetailsModal({
                   <span className="rel-trans-lang-pill">{block.label}</span>
                   <span className="rel-trans-source">{block.source}</span>
                 </div>
-                <p className="rel-details-trans-text">{block.text}</p>
+                <p className="rel-details-trans-text" dir={block.rtl ? 'rtl' : undefined}>
+                  {block.text}
+                </p>
               </div>
             ))}
           </div>
@@ -380,7 +345,7 @@ export default function GuidanceDetailsModal({
             Synced with your selected languages · 100% verified sources
           </span>
           <form method="dialog">
-            <button type="submit" className="btn btn-primary btn-sm">
+            <button type="submit" className="btn rel-btn-primary btn-sm">
               Close
             </button>
           </form>

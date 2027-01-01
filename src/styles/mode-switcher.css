@@ -1,0 +1,1506 @@
+/* ==========================================================================
+   Slate Modes System (Phase 0) & Religious Mode v2 (Phase 1)
+   Full-width layout synced with Core Tasks + Light/Dark tokens (zero harsh red).
+   ========================================================================== */
+
+:root {
+  --rel-emerald: light-dark(#059669, #34d399);
+  --rel-emerald-solid: light-dark(#047857, #10b981);
+  --rel-emerald-soft: light-dark(rgba(5, 150, 105, 0.1), rgba(52, 211, 153, 0.14));
+  --rel-emerald-border: light-dark(rgba(5, 150, 105, 0.28), rgba(52, 211, 153, 0.3));
+  --rel-amber: light-dark(#b45309, #fcd34d);
+  --rel-amber-soft: light-dark(rgba(217, 119, 6, 0.12), rgba(251, 191, 36, 0.14));
+  --rel-amber-border: light-dark(rgba(217, 119, 6, 0.28), rgba(251, 191, 36, 0.3));
+  --rel-blue: light-dark(#1d4ed8, #93c5fd);
+  --rel-blue-soft: light-dark(rgba(37, 99, 235, 0.1), rgba(96, 165, 250, 0.14));
+  --rel-blue-border: light-dark(rgba(37, 99, 235, 0.25), rgba(96, 165, 250, 0.3));
+  --rel-violet: light-dark(#9333ea, #c084fc);
+  --rel-violet-soft: light-dark(rgba(147, 51, 234, 0.11), rgba(192, 132, 252, 0.16));
+  --rel-violet-border: light-dark(rgba(147, 51, 234, 0.3), rgba(192, 132, 252, 0.35));
+  --rel-jamaat: light-dark(#ea580c, #fb923c);
+  --rel-jamaat-soft: light-dark(rgba(234, 88, 12, 0.12), rgba(251, 146, 60, 0.16));
+  --rel-jamaat-border: light-dark(rgba(234, 88, 12, 0.34), rgba(251, 146, 60, 0.42));
+  --rel-sky: light-dark(#0284c7, #38bdf8);
+  --font-arabic: 'Amiri', 'Noto Naskh Arabic', 'Traditional Arabic', serif;
+}
+
+/* ---------- Mode Accent Badges ---------- */
+.mode-badge--blue {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.mode-badge--emerald {
+  background: var(--rel-emerald-soft);
+  color: var(--rel-emerald);
+  border: 1px solid var(--rel-emerald-border);
+}
+
+.mode-badge--muted {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+/* ---------- Phase 0A: Sidebar Mode Switcher Dropdown ---------- */
+.mode-switcher {
+  position: relative;
+  margin-bottom: 0.25rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mode-switcher-trigger {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-card);
+  color: var(--text);
+  text-align: left;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.mode-switcher-trigger:hover,
+.mode-switcher-trigger.is-open {
+  border-color: var(--border-strong);
+  background: var(--surface-card-hover);
+}
+
+.mode-switcher-trigger.is-religious {
+  border-color: var(--rel-emerald-border);
+}
+
+.mode-switcher-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mode-switcher-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  flex-shrink: 0;
+}
+
+.mode-switcher-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.2;
+}
+
+.mode-switcher-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mode-switcher-sub {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mode-switcher-chevron {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: transform 160ms ease;
+}
+
+.mode-switcher-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.mode-switcher-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  padding: 0.35rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-md);
+}
+
+.mode-switcher-menu-heading {
+  padding: 0.25rem 0.5rem 0.35rem;
+  font-size: 0.67rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.mode-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.45rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.mode-switcher-item:hover {
+  background: var(--surface-muted);
+}
+
+.mode-switcher-item.is-active {
+  background: var(--accent-soft);
+}
+
+.mode-switcher-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.mode-switcher-item-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.2;
+}
+
+.mode-switcher-item-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mode-switcher-item-sub {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mode-switcher-status-pill {
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: var(--rel-emerald-soft);
+  color: var(--rel-emerald);
+  font-size: 0.68rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.mode-switcher-check {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.mode-switcher-divider {
+  height: 1px;
+  margin: 0.35rem 0.25rem;
+  background: var(--border);
+}
+
+.mode-switcher-manage-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.45rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-align: left;
+}
+
+.mode-switcher-manage-btn:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.mode-ready-pill {
+  margin-left: auto;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: var(--rel-emerald-soft);
+  color: var(--rel-emerald);
+  border: 1px solid var(--rel-emerald-border);
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+/* ---------- Shared Native <dialog> Modals ---------- */
+.modes-dialog {
+  width: min(680px, calc(100vw - 2rem));
+  max-height: calc(100dvh - 3rem);
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.rel-modal-dialog {
+  width: min(520px, calc(100vw - 2rem));
+}
+
+.rel-details-dialog {
+  width: min(720px, calc(100vw - 2rem));
+}
+
+.modes-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.modes-dialog::backdrop {
+  background: rgba(5, 8, 15, 0.62);
+  backdrop-filter: blur(3px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.modes-dialog-shell {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 3rem);
+}
+
+.modes-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem 1.25rem 0.9rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.modes-dialog-title-wrap {
+  min-width: 0;
+}
+
+.modes-dialog-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.rel-modal-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.modes-dialog-subtitle {
+  margin: 0.2rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.modes-dialog-body {
+  padding: 1rem 1.25rem;
+  overflow-y: auto;
+}
+
+.modes-section-label {
+  font-size: 0.69rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-bottom: 0.6rem;
+}
+
+.modes-section-label--spaced {
+  margin-top: 1.15rem;
+}
+
+.modes-grid {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.modes-grid--compact {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.55rem;
+}
+
+.mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.mode-card.is-enabled {
+  border-color: color-mix(in srgb, var(--border-strong) 90%, transparent);
+}
+
+.mode-card.is-current {
+  border-color: var(--accent);
+}
+
+.mode-card--upcoming {
+  padding: 0.65rem 0.8rem;
+  opacity: 0.78;
+}
+
+.mode-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+}
+
+.mode-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex-shrink: 0;
+}
+
+.mode-card-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mode-card-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.mode-card-name {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.mode-card-desc {
+  margin: 0.2rem 0 0;
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.mode-pill {
+  padding: 0.1rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.67rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.mode-pill--neutral {
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+}
+
+.mode-pill--free {
+  background: var(--rel-emerald-soft);
+  color: var(--rel-emerald);
+}
+
+.mode-pill--active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mode-pill--soon {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+}
+
+.mode-switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  flex-shrink: 0;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.mode-switch.is-on {
+  background: var(--rel-emerald-solid);
+  border-color: var(--rel-emerald-solid);
+}
+
+.mode-switch-thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 150ms ease;
+}
+
+.mode-switch.is-on .mode-switch-thumb {
+  transform: translateX(18px);
+}
+
+.mode-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
+}
+
+.mode-card-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.mode-card-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.modes-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--border);
+  background: var(--surface-header);
+}
+
+.modes-footer-note {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+/* ---------- Religious Sidebar Summary Card ---------- */
+.religious-sidebar-summary {
+  margin-top: auto;
+  padding: 0.75rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--rel-emerald-border);
+  background: var(--rel-emerald-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.religious-sidebar-summary-hijri {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--rel-emerald);
+}
+
+.religious-sidebar-summary-next {
+  font-size: 0.76rem;
+  color: var(--text);
+}
+
+.religious-sidebar-summary-progress {
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+
+/* ---------- Religious Mode Sidebar Active Theme ---------- */
+.sidebar.is-religious-mode .filter-item.is-active {
+  background: var(--rel-emerald-soft);
+  color: var(--rel-emerald);
+  border-color: var(--rel-emerald-border);
+}
+
+.sidebar.is-religious-mode .filter-item.is-active .filter-count {
+  background: color-mix(in srgb, var(--rel-emerald) 16%, transparent);
+  color: var(--rel-emerald);
+}
+
+.sidebar.is-religious-mode .filter-item:hover:not(.is-active) {
+  background: color-mix(in srgb, var(--rel-emerald) 6%, var(--surface-muted));
+}
+
+.sidebar.is-religious-mode .filter-item:focus-visible,
+.sidebar.is-religious-mode .mode-switcher-trigger:focus-visible {
+  outline: 2px solid var(--rel-emerald);
+  outline-offset: 2px;
+}
+
+/* ---------- Notifications Popover Religious Items ---------- */
+.v2-notif-icon--guidance {
+  background: var(--rel-emerald-soft);
+  color: var(--rel-emerald);
+}
+
+.v2-notif-icon--waqt {
+  background: var(--rel-blue-soft);
+  color: var(--rel-blue);
+}
+
+.v2-notif-icon--masjid {
+  background: var(--rel-amber-soft);
+  color: var(--rel-amber);
+}
+
+.v2-notif-vault-tag {
+  margin-left: auto;
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--rel-emerald);
+}
+
+/* ---------- Compact Prayer Strip in My Focus ---------- */
+.focus-prayer-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.85rem;
+  margin-bottom: 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--rel-emerald-border);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-sm);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+.focus-prayer-strip-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.focus-prayer-strip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--rel-emerald-soft);
+  color: var(--rel-emerald);
+}
+
+.focus-prayer-strip-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.focus-prayer-strip-pills {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
+.focus-prayer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.24rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-secondary);
+  font-size: 0.73rem;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.focus-prayer-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.focus-prayer-pill.is-current {
+  border-color: var(--rel-blue-border);
+  background: var(--rel-blue-soft);
+  color: var(--rel-blue);
+}
+
+.focus-prayer-pill.is-on_time {
+  border-color: var(--rel-emerald-border);
+  background: var(--rel-emerald-soft);
+  color: var(--rel-emerald);
+}
+
+.focus-prayer-pill.is-qada {
+  border-color: var(--rel-blue-border);
+  background: var(--rel-blue-soft);
+  color: var(--rel-blue);
+}
+
+.focus-prayer-pill.is-excused {
+  border-color: var(--rel-violet-border);
+  background: var(--rel-violet-soft);
+  color: var(--rel-violet);
+}
+
+.focus-prayer-pill.is-missed {
+  border-color: var(--rel-amber-border);
+  background: var(--rel-amber-soft);
+  color: var(--rel-amber);
+}
+
+.focus-prayer-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1.5px solid currentColor;
+}
+
+.focus-prayer-pill.is-on_time .focus-prayer-dot {
+  background: var(--rel-emerald);
+  border-color: var(--rel-emerald);
+  color: #ffffff;
+}
+
+.focus-prayer-strip-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+.focus-prayer-next {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.focus-prayer-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.24rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--rel-emerald-soft);
+  color: var(--rel-emerald);
+  font-size: 0.73rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+
+/* ---------- Religious Mode Top Bar 3-Segment Instrument Dock ---------- */
+.rel-header-status-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.22rem;
+  border-radius: 999px;
+  border: 1px solid var(--rel-emerald-border);
+  background: var(--surface-card);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 0 0 1px color-mix(in srgb, var(--rel-emerald) 6%, transparent);
+  font-size: 0.77rem;
+  color: var(--text);
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.rel-header-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 28px;
+  padding: 0 0.62rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.rel-header-seg:hover {
+  background: var(--rel-emerald-soft);
+  color: var(--text);
+}
+
+.rel-header-seg:focus-visible {
+  outline: 2px solid var(--rel-emerald);
+  outline-offset: 1px;
+}
+
+.rel-header-hijri {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.rel-header-hijri-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--rel-emerald-soft);
+  color: var(--rel-emerald);
+  flex-shrink: 0;
+}
+
+.rel-header-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.rel-header-next {
+  gap: 0.36rem;
+}
+
+.rel-header-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--rel-emerald);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--rel-emerald) 22%, transparent);
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rel-header-live-dot {
+    animation: rel-live-pulse 2.2s ease-in-out infinite;
+  }
+}
+
+@keyframes rel-live-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--rel-emerald) 20%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--rel-emerald) 8%, transparent);
+  }
+}
+
+.rel-header-next-label {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.rel-header-next-name {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.rel-header-next-time {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.rel-header-countdown-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: var(--rel-emerald-soft);
+  border: 1px solid var(--rel-emerald-border);
+  color: var(--rel-emerald);
+  font-size: 0.71rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rel-header-vault-btn {
+  gap: 0.3rem;
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 0.73rem;
+}
+
+.rel-header-vault-btn.is-active {
+  background: var(--rel-emerald-soft);
+  color: var(--rel-emerald);
+}
+
+.rel-header-cta-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+}
+
+.settings-panel.is-dirty {
+  border-color: var(--rel-amber-border);
+}
+
+.mode-pill--dirty {
+  background: var(--rel-amber-soft);
+  color: var(--rel-amber);
+  border: 1px solid var(--rel-amber-border);
+}
+
+.settings-draft-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--rel-amber-border);
+  background: var(--rel-amber-soft);
+  color: var(--rel-amber);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.settings-alert-box--stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+
+.masjid-lead-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  padding: 0.75rem 0.95rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--rel-emerald-border);
+  background: color-mix(in srgb, var(--rel-emerald) 6%, var(--bg));
+}
+
+.masjid-lead-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.masjid-lead-inputs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.settings-panel button[type="submit"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Status Picker Modal (Note 3) */
+.status-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+@media (max-width: 640px) {
+  .status-picker-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.status-picker-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.9rem 0.65rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  text-align: center;
+  transition: all 140ms ease;
+}
+
+.status-picker-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-card-hover);
+}
+
+.status-picker-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.88rem;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+}
+
+.status-picker-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+}
+
+.status-picker-copy strong {
+  font-size: 0.85rem;
+}
+
+.status-picker-copy small {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+}
+
+.status-picker-btn.is-on_time:hover,
+.status-picker-btn.is-on_time.is-selected {
+  border-color: var(--rel-emerald);
+  background: var(--rel-emerald-soft);
+}
+
+.status-picker-btn.is-on_time .status-picker-icon {
+  background: var(--rel-emerald-solid);
+  color: #ffffff;
+}
+
+.status-picker-btn.is-qada:hover,
+.status-picker-btn.is-qada.is-selected {
+  border-color: var(--rel-blue);
+  background: var(--rel-blue-soft);
+}
+
+.status-picker-btn.is-qada .status-picker-icon {
+  background: var(--rel-blue-soft);
+  color: var(--rel-blue);
+  border: 1px solid var(--rel-blue);
+}
+
+.status-picker-btn.is-excused:hover,
+.status-picker-btn.is-excused.is-selected {
+  border-color: var(--rel-violet);
+  background: var(--rel-violet-soft);
+}
+
+.status-picker-btn.is-excused .status-picker-icon {
+  background: var(--rel-violet-soft);
+  color: var(--rel-violet);
+  border: 1px solid var(--rel-violet);
+}
+
+.status-picker-btn.is-missed:hover,
+.status-picker-btn.is-missed.is-selected {
+  border-color: var(--rel-amber);
+  background: var(--rel-amber-soft);
+}
+
+.status-picker-btn.is-missed .status-picker-icon {
+  background: var(--rel-amber-soft);
+  color: var(--rel-amber);
+  border: 1px solid var(--rel-amber);
+}
+
+.status-picker-excuse-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.9rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--rel-violet-border);
+  background: var(--bg);
+}
+
+.status-picker-excuse-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.shariah-excuse-icon {
+  color: var(--rel-violet);
+  flex-shrink: 0;
+}
+
+.shariah-excuse-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.48rem;
+}
+
+.shariah-excuse-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  width: 100%;
+  padding: 0.68rem 0.78rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-card);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 130ms ease, background-color 130ms ease;
+}
+
+.shariah-excuse-option:hover {
+  border-color: var(--rel-violet-border);
+  background: color-mix(in srgb, var(--rel-violet) 5%, var(--surface-card));
+}
+
+.shariah-excuse-option.is-selected {
+  border-color: var(--rel-violet);
+  background: var(--rel-violet-soft);
+}
+
+.shariah-excuse-option:focus-visible {
+  outline: 2px solid var(--rel-violet);
+  outline-offset: 2px;
+}
+
+.shariah-excuse-radio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+
+.shariah-excuse-option.is-selected .shariah-excuse-radio {
+  border-color: var(--rel-violet);
+}
+
+.shariah-excuse-radio-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--rel-violet);
+}
+
+.shariah-excuse-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  min-width: 0;
+}
+
+.shariah-excuse-copy strong {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.shariah-excuse-copy small {
+  font-size: 0.72rem;
+  line-height: 1.38;
+  color: var(--text-muted);
+}
+
+.shariah-excuse-note {
+  margin: 0.2rem 0 0;
+  font-size: 0.73rem;
+  line-height: 1.42;
+  color: var(--text-muted);
+}
+
+.shariah-excuse-note strong {
+  color: var(--text-secondary);
+}
+
+/* Explicit 2-option Solo / In Jama'at segmented control */
+.picker-congregation-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  flex-shrink: 0;
+}
+
+.picker-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.32rem 0.68rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+
+.picker-seg-btn:hover:not(:disabled):not(.is-active) {
+  color: var(--text);
+}
+
+.picker-seg-btn.is-active.is-solo {
+  background: var(--surface-card);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.picker-seg-btn.is-active.is-jamaat {
+  background: var(--rel-jamaat-soft);
+  color: var(--rel-jamaat);
+  box-shadow: inset 0 0 0 1px var(--rel-jamaat-border);
+}
+
+.picker-seg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.picker-seg-btn:focus-visible {
+  outline: 2px solid var(--rel-emerald);
+  outline-offset: 2px;
+}
+
+.prayer-excuse-preview-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.85rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.status-picker-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text-secondary);
+}
+
+/* Unsaved Settings Modal */
+.settings-unsaved-inline {
+  margin: 0;
+  border-radius: var(--radius-md);
+}
+
+.settings-unsaved-footer {
+  flex-wrap: wrap;
+}
+
+.settings-unsaved-right-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+/* Multilingual More Details & Verification Links (Note 4) */
+.rel-details-lang-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.rel-details-lang-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.rel-verify-section {
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--rel-blue-border);
+  background: var(--rel-blue-soft);
+}
+
+.rel-verify-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.rel-verify-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.34rem 0.68rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-card);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+.rel-verify-link-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@media (max-width: 720px) {
+  .rel-header-status-bar {
+    display: none;
+  }
+
+  .status-picker-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* === Added: Modern Web Guidance dialog scroll containment & polish === */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Unified Religious Mode Primary & Secondary Button System */
+.rel-btn-primary,
+.rel-btn-emerald,
+.religious-shell .btn-primary,
+.rel-modal-dialog .btn-primary,
+.rel-details-dialog .btn-primary,
+.rel-header-cta-btn {
+  background: light-dark(#047857, #059669);
+  border: 1px solid light-dark(#047857, #10b981);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(4, 120, 87, 0.22);
+  transition: background-color 130ms ease, border-color 130ms ease, box-shadow 130ms ease, filter 130ms ease;
+}
+
+.rel-btn-primary:hover:not(:disabled),
+.rel-btn-emerald:hover:not(:disabled),
+.religious-shell .btn-primary:hover:not(:disabled),
+.rel-modal-dialog .btn-primary:hover:not(:disabled),
+.rel-details-dialog .btn-primary:hover:not(:disabled),
+.rel-header-cta-btn:hover:not(:disabled) {
+  background: light-dark(#065f46, #10b981);
+  border-color: light-dark(#065f46, #34d399);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(5, 150, 105, 0.28);
+}
+
+.rel-btn-primary:active:not(:disabled),
+.rel-btn-emerald:active:not(:disabled),
+.religious-shell .btn-primary:active:not(:disabled),
+.rel-modal-dialog .btn-primary:active:not(:disabled),
+.rel-details-dialog .btn-primary:active:not(:disabled),
+.rel-header-cta-btn:active:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+.rel-btn-primary:focus-visible,
+.rel-btn-emerald:focus-visible,
+.religious-shell .btn-primary:focus-visible,
+.rel-modal-dialog .btn-primary:focus-visible,
+.rel-details-dialog .btn-primary:focus-visible,
+.rel-header-cta-btn:focus-visible {
+  outline: 2px solid var(--rel-emerald);
+  outline-offset: 2px;
+}
+
+.rel-btn-primary:disabled,
+.rel-btn-emerald:disabled,
+.religious-shell .btn-primary:disabled,
+.rel-modal-dialog .btn-primary:disabled,
+.rel-details-dialog .btn-primary:disabled,
+.rel-header-cta-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.rel-btn-secondary,
+.religious-shell .btn-ghost,
+.rel-modal-dialog .btn-ghost,
+.rel-details-dialog .btn-ghost {
+  background: var(--surface-card);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-weight: 500;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+
+.rel-btn-secondary:hover:not(:disabled),
+.religious-shell .btn-ghost:hover:not(:disabled),
+.rel-modal-dialog .btn-ghost:hover:not(:disabled),
+.rel-details-dialog .btn-ghost:hover:not(:disabled) {
+  background: var(--rel-emerald-soft);
+  border-color: var(--rel-emerald-border);
+  color: var(--rel-emerald);
+}
+
+.rel-btn-secondary:focus-visible,
+.religious-shell .btn-ghost:focus-visible,
+.rel-modal-dialog .btn-ghost:focus-visible,
+.rel-details-dialog .btn-ghost:focus-visible {
+  outline: 2px solid var(--rel-emerald);
+  outline-offset: 2px;
+}
+
+.rel-btn-secondary:disabled,
+.religious-shell .btn-ghost:disabled,
+.rel-modal-dialog .btn-ghost:disabled,
+.rel-details-dialog .btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Notification bell filter tabs */
+.v2-notif-tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.45rem 0.75rem;
+  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  background: rgba(255, 255, 255, 0.02);
+}
+.v2-notif-tab {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.28rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary, #94a3b8);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.v2-notif-tab:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary, #f1f5f9);
+}
+.v2-notif-tab.is-active {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #34d399;
+}
+
+/* Responsive Top Status Dock */
+@media (max-width: 1080px) {
+  .rel-header-next-time {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .rel-header-hijri-text {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (max-width: 720px) {
+  .rel-header-status-bar {
+    display: flex !important;
+    gap: 0.15rem;
+    padding: 0.16rem 0.22rem;
+  }
+  .rel-header-hijri,
+  .rel-header-vault-btn,
+  .rel-header-divider,
+  .rel-header-next-time {
+    display: none !important;
+  }
+  .rel-header-next {
+    height: 26px;
+    padding: 0 0.45rem;
+    font-size: 0.7rem;
+    white-space: nowrap;
+  }
+  .rel-header-countdown-chip {
+    padding: 0.1rem 0.36rem;
+    font-size: 0.66rem;
+  }
+}
+
+.focus-prayer-pill.is-upcoming,
+.focus-prayer-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  border-style: dashed;
+}
+
+.focus-prayer-pill:disabled:hover {
+  border-color: var(--border);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+}
+
+/* Shared focus-visible emerald rings for shell & religious controls */
+.focus-prayer-pill:focus-visible,
+.mode-switch:focus-visible,
+.v2-notif-tab:focus-visible {
+  outline: 2px solid #34d399;
+  outline-offset: 2px;
+}
+
+/* Missed status badge (canonical amber token) */
+.prayer-state-badge.is-missed {
+  background: var(--rel-amber-soft);
+  border-color: var(--rel-amber-border);
+  color: var(--rel-amber);
+}
+.rel-header-cmdk-btn {
+  padding: 0.18rem 0.42rem;
+}

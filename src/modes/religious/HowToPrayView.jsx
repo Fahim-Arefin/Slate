@@ -14,7 +14,7 @@ import {
   MADHAB_TRANSPARENCY_NOTE,
   PRAYER_ESSENTIALS,
   SALAH_STEPS,
-} from './prayerGuidesData';
+} from './data/howToPrayData';
 import {
   AuthenticRecitationCard,
   AuthenticityTrustStrip,
@@ -47,14 +47,15 @@ const SECTIONS = [
 ];
 
 export default function HowToPrayView({
-  guideLangs = ['en', 'bn'],
+  guideLangs = ['en'],
   onChangeGuideLangs,
   onCopy,
   onNavigate,
 }) {
   const [selectedPrayerId, setSelectedPrayerId] = useState('fajr');
-  const [openSections, setOpenSections] = useState(() => new Set(['five-prayers']));
-  const [openStepIds, setOpenStepIds] = useState(() => new Set(['prerequisites', 'takbir']));
+  const [showPronunciation, setShowPronunciation] = useState(true);
+  const [openSections, setOpenSections] = useState(() => new Set());
+  const [openStepIds, setOpenStepIds] = useState(() => new Set());
 
   const selectedPrayer = useMemo(
     () =>
@@ -150,6 +151,8 @@ export default function HowToPrayView({
       <GuideControlsBar
         langs={guideLangs}
         onChangeLangs={onChangeGuideLangs}
+        showPronunciation={showPronunciation}
+        onTogglePronunciation={() => setShowPronunciation((p) => !p)}
         sections={SECTIONS}
         openIds={openSections}
         onToggleAll={handleToggleAllSections}
@@ -174,7 +177,22 @@ export default function HowToPrayView({
           onToggle={handleToggleSection}
           langs={guideLangs}
         >
-          <div className="guide-prayer-pills" role="tablist" aria-label="Choose a daily prayer">
+          <div
+            className="guide-prayer-pills"
+            role="tablist"
+            aria-label="Choose a daily prayer"
+            onKeyDown={(e) => {
+              const ids = DAILY_PRAYERS_GUIDE.map((p) => p.id);
+              const idx = ids.indexOf(selectedPrayer.id);
+              if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                setSelectedPrayerId(ids[(idx + 1) % ids.length]);
+              } else if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                setSelectedPrayerId(ids[(idx - 1 + ids.length) % ids.length]);
+              }
+            }}
+          >
             {DAILY_PRAYERS_GUIDE.map((p) => {
               const isActive = p.id === selectedPrayer.id;
               return (
@@ -213,7 +231,10 @@ export default function HowToPrayView({
                   <span className="arabic-text guide-selected-ar" dir="rtl" lang="ar">
                     {selectedPrayer.arabic}
                   </span>
-                  <span className="mode-pill mode-pill--neutral">
+                  <span
+                    className="mode-pill mode-pill--neutral"
+                    title="Jahri = recited aloud by Imam · Sirri = recited silently"
+                  >
                     {pickGuideText(selectedPrayer.recitation, guideLangs).primary}
                   </span>
                 </div>
@@ -229,7 +250,7 @@ export default function HowToPrayView({
               </div>
 
               <div className="guide-rakat-badges">
-                <div className="guide-rakat-box">
+                <div className="guide-rakat-box" title="Mu'akkadah = strongly emphasized Sunnah practiced regularly">
                   <span>{guideLangs[0] === 'bn' ? 'আগে সুন্নাহ' : 'Sunnah Before'}</span>
                   <strong>{pickGuideText(selectedPrayer.sunnahBefore, guideLangs).primary}</strong>
                 </div>
@@ -436,6 +457,7 @@ export default function HowToPrayView({
                           sources={step.sources}
                           onCopy={onCopy}
                           langs={guideLangs}
+                          showPronunciation={showPronunciation}
                           compact
                         />
                       </div>
@@ -457,6 +479,7 @@ export default function HowToPrayView({
                               sources={rec.sources}
                               onCopy={onCopy}
                               langs={guideLangs}
+                              showPronunciation={showPronunciation}
                               accentTone="blue"
                               compact
                             />

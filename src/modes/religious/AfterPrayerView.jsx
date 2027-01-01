@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BookOpenCheck,
   CheckCircle2,
@@ -10,7 +10,9 @@ import {
   POST_SALAH_ADHKAR,
   THREE_QULS,
   THREE_QULS_SOURCES,
-} from './prayerGuidesData';
+} from './data/afterPrayerData';
+import { getPronunciationLabel, transliterateArabic } from './arabicTransliteration';
+import { TRANSLATION_LANGUAGES_BY_CODE } from './languages';
 import {
   AuthenticRecitationCard,
   AuthenticityTrustStrip,
@@ -55,13 +57,45 @@ const SECTIONS = [
 ];
 
 export default function AfterPrayerView({
-  guideLangs = ['en', 'bn'],
+  userId = '',
+  todayISO = '',
+  currentPrayerId = '',
+  guideLangs = ['en'],
   onChangeGuideLangs,
   onCopy,
   onNavigate,
 }) {
-  const [dhikrCounts, setDhikrCounts] = useState({});
-  const [openSections, setOpenSections] = useState(() => new Set(['immediate-adhkar']));
+  const storageKey = `slate-after-prayer-${userId || 'anon'}-${todayISO || 'today'}-${currentPrayerId || 'general'}`;
+  const [dhikrCounts, setDhikrCounts] = useState(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.sessionStorage.getItem(storageKey);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [showPronunciation, setShowPronunciation] = useState(true);
+  const [openSections, setOpenSections] = useState(() => new Set());
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = window.sessionStorage.getItem(storageKey);
+      setDhikrCounts(raw ? JSON.parse(raw) : {});
+    } catch {
+      setDhikrCounts({});
+    }
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(storageKey, JSON.stringify(dhikrCounts));
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [storageKey, dhikrCounts]);
 
   const immediateAdhkar = useMemo(
     () => POST_SALAH_ADHKAR.filter((item) => item.group === 'immediate'),
@@ -127,6 +161,9 @@ export default function AfterPrayerView({
   };
 
   const incrementDhikr = (id, target) => {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try { navigator.vibrate(10); } catch {}
+    }
     setDhikrCounts((prev) => {
       const current = prev[id] || 0;
       const nextVal = current >= target ? 0 : current + 1;
@@ -150,8 +187,24 @@ export default function AfterPrayerView({
     const text = [
       title,
       qul.arabic,
-      guideLangs.map((c) => `[${c === 'bn' ? 'বাংলা উচ্চারণ' : 'EN Pronunciation'}] ${qul.pronunciation[c]}`).join('\n'),
-      guideLangs.map((c) => `[${c === 'bn' ? 'বাংলা অর্থ' : 'EN Meaning'}] ${qul.translation[c]}`).join('\n'),
+      guideLangs
+        .map(
+          (c) =>
+            `[${getPronunciationLabel(c)}] ${qul.pronunciation[c] || transliterateArabic(qul.arabic, c)}`,
+        )
+        .join('\n'),
+      guideLangs
+        .map((c) => {
+          const meta = TRANSLATION_LANGUAGES_BY_CODE[c];
+          const lbl =
+            c === 'bn'
+              ? 'বাংলা অর্থ'
+              : c === 'en'
+                ? 'EN Meaning'
+                : `${meta?.nativeLabel || c.toUpperCase()} Meaning`;
+          return `[${lbl}] ${qul.translation[c] || qul.translation.en}`;
+        })
+        .join('\n'),
       '— Quran',
     ]
       .filter(Boolean)
@@ -190,6 +243,8 @@ export default function AfterPrayerView({
       <GuideControlsBar
         langs={guideLangs}
         onChangeLangs={onChangeGuideLangs}
+        showPronunciation={showPronunciation}
+        onTogglePronunciation={() => setShowPronunciation((p) => !p)}
         sections={SECTIONS}
         openIds={openSections}
         onToggleAll={handleToggleAll}
@@ -257,6 +312,7 @@ export default function AfterPrayerView({
                 onMarkDone={() => markDhikrDone(item.id, item.targetCount)}
                 onCopy={onCopy}
                 langs={guideLangs}
+                showPronunciation={showPronunciation}
               />
             ))}
           </div>
@@ -347,6 +403,7 @@ export default function AfterPrayerView({
                 onMarkDone={() => markDhikrDone(tasbihClosing.id, tasbihClosing.targetCount)}
                 onCopy={onCopy}
                 langs={guideLangs}
+                showPronunciation={showPronunciation}
                 accentTone="blue"
               />
             </div>
@@ -370,7 +427,7 @@ export default function AfterPrayerView({
         >
           <div className="guide-accordion">
             {ayatKursi && (
-              <details className="guide-step-item" open>
+              <details className="guide-step-item">
                 <summary className="guide-step-summary">
                   <span className="guide-step-title-text">
                     {pickGuideText(ayatKursi.title, guideLangs).primary}
@@ -394,6 +451,7 @@ export default function AfterPrayerView({
                     onMarkDone={() => markDhikrDone(ayatKursi.id, 1)}
                     onCopy={onCopy}
                     langs={guideLangs}
+                    showPronunciation={showPronunciation}
                   />
                 </div>
               </details>
@@ -454,29 +512,38 @@ export default function AfterPrayerView({
                           {qul.arabic}
                         </p>
                       </div>
-                      <div className="guidance-pronunciation-box">
-                        <div className="guidance-pronunciation-list">
-                          {guideLangs.map((code) => (
-                            <div key={code} className="guidance-pronunciation-item">
-                              <span className="guidance-pronunciation-lang">
-                                {code === 'bn' ? 'বাংলা উচ্চারণ' : 'EN Pronunciation'}
-                              </span>
-                              <p className="guidance-pronunciation-text">
-                                {qul.pronunciation[code]}
-                              </p>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="guide-translations-box">
-                        {guideLangs.map((code) => (
-                          <div key={code} className="guide-translation-item">
-                            <span className="rel-trans-lang-pill">
-                              {code === 'bn' ? 'বাংলা অর্থ' : 'EN Meaning'}
-                            </span>
-                            <p className="guide-translation-copy">{qul.translation[code]}</p>
+                      {showPronunciation && (
+                        <div className="guidance-pronunciation-box">
+                          <div className="guidance-pronunciation-list">
+                            {guideLangs.map((code) => {
+                              const text =
+                                qul.pronunciation[code] || transliterateArabic(qul.arabic, code);
+                              const meta = TRANSLATION_LANGUAGES_BY_CODE[code];
+                              return (
+                                <div key={code} className="guidance-pronunciation-item">
+                                  <span className="guidance-pronunciation-lang">
+                                    {getPronunciationLabel(code)}
+                                  </span>
+                                  <p
+                                    className="guidance-pronunciation-text"
+                                    dir={meta?.rtl ? 'rtl' : undefined}
+                                  >
+                                    {text}
+                                  </p>
+                                </div>
+                              );
+                            })}
                           </div>
-                        ))}
+                        </div>
+                      )}
+                      <div className="guide-translations-box">
+                        <BilingualText
+                          value={qul.translation}
+                          langs={guideLangs}
+                          showTags
+                          primaryClass="guide-translation-copy"
+                          secondaryClass="guide-translation-copy"
+                        />
                       </div>
                       <SourceVerificationChips
                         sources={qul.sources}
@@ -501,7 +568,13 @@ export default function AfterPrayerView({
             en: 'Remembrance & gratitude, Fajr morning dua, and Tahlil ×10 morning & evening.',
             bn: 'যিকির ও শোকর, ফজরের পরের দোয়া ও ফজর-মাগরিবের ১০ বার তাহলীল।',
           }}
-          badges={<span className="mode-pill mode-pill--neutral">3 Duas</span>}
+          badges={
+            <span className="mode-pill mode-pill--neutral">
+              {currentPrayerId === 'fajr' || currentPrayerId === 'maghrib'
+                ? `${currentPrayerId === 'fajr' ? 'Fajr' : 'Maghrib'} Active · 3 Duas`
+                : '3 Duas'}
+            </span>
+          }
           open={openSections.has('special-duas')}
           onToggle={handleToggleSection}
           langs={guideLangs}
@@ -524,6 +597,7 @@ export default function AfterPrayerView({
                 onMarkDone={() => markDhikrDone(item.id, item.targetCount)}
                 onCopy={onCopy}
                 langs={guideLangs}
+                showPronunciation={showPronunciation}
               />
             ))}
           </div>

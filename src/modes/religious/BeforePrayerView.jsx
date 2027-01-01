@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   BookOpenCheck,
   CheckCircle2,
@@ -14,7 +14,7 @@ import {
   WUDU_DUAS,
   WUDU_NULLIFIERS_GROUPED,
   WUDU_STEPS,
-} from './prayerGuidesData';
+} from './data/beforePrayerData';
 import {
   AuthenticRecitationCard,
   AuthenticityTrustStrip,
@@ -56,13 +56,45 @@ const SECTIONS = [
 ];
 
 export default function BeforePrayerView({
-  guideLangs = ['en', 'bn'],
+  userId = '',
+  todayISO = '',
+  currentPrayerId = '',
+  guideLangs = ['en'],
   onChangeGuideLangs,
   onCopy,
   onNavigate,
 }) {
-  const [checkedPrepIds, setCheckedPrepIds] = useState(() => new Set());
-  const [openSections, setOpenSections] = useState(() => new Set(['prep-checklist']));
+  const storageKey = `slate-before-prayer-${userId || 'anon'}-${todayISO || 'today'}-${currentPrayerId || 'general'}`;
+  const [checkedPrepIds, setCheckedPrepIds] = useState(() => {
+    if (typeof window === 'undefined') return new Set();
+    try {
+      const raw = window.sessionStorage.getItem(storageKey);
+      return raw ? new Set(JSON.parse(raw)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+  const [showPronunciation, setShowPronunciation] = useState(true);
+  const [openSections, setOpenSections] = useState(() => new Set());
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = window.sessionStorage.getItem(storageKey);
+      setCheckedPrepIds(raw ? new Set(JSON.parse(raw)) : new Set());
+    } catch {
+      setCheckedPrepIds(new Set());
+    }
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(storageKey, JSON.stringify(Array.from(checkedPrepIds)));
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [storageKey, checkedPrepIds]);
 
   const togglePrepItem = (id) => {
     setCheckedPrepIds((prev) => {
@@ -135,6 +167,8 @@ export default function BeforePrayerView({
       <GuideControlsBar
         langs={guideLangs}
         onChangeLangs={onChangeGuideLangs}
+        showPronunciation={showPronunciation}
+        onTogglePronunciation={() => setShowPronunciation((p) => !p)}
         sections={SECTIONS}
         openIds={openSections}
         onToggleAll={handleToggleAll}
@@ -151,7 +185,7 @@ export default function BeforePrayerView({
           icon={CheckCircle2}
           title={SECTIONS[0].title}
           subtitle={{
-            en: 'Quick verification before standing for Salah (resets each session).',
+            en: 'Quick verification before standing for Salah (saved while you browse today).',
             bn: 'সালাতের জন্য দাঁড়ানোর পূর্বে দ্রুত যাচাই করে নিন।',
           }}
           badges={
@@ -251,6 +285,7 @@ export default function BeforePrayerView({
             sources={WUDU_DUAS.before.sources}
             onCopy={onCopy}
             langs={guideLangs}
+            showPronunciation={showPronunciation}
             compact
           />
 
@@ -312,6 +347,7 @@ export default function BeforePrayerView({
               sources={WUDU_DUAS.after.sources}
               onCopy={onCopy}
               langs={guideLangs}
+              showPronunciation={showPronunciation}
             />
           </div>
         </CollapsibleGuideSection>
@@ -345,6 +381,7 @@ export default function BeforePrayerView({
               sources={ADHAN_RESPONSE.hayyaReply.sources}
               onCopy={onCopy}
               langs={guideLangs}
+              showPronunciation={showPronunciation}
               accentTone="blue"
               compact
             />
@@ -361,6 +398,7 @@ export default function BeforePrayerView({
               sources={ADHAN_RESPONSE.dua.sources}
               onCopy={onCopy}
               langs={guideLangs}
+              showPronunciation={showPronunciation}
             />
           </div>
         </CollapsibleGuideSection>

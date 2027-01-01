@@ -1,27 +1,17 @@
-import { useEffect, useRef } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { useNativeDialog } from '../../hooks/useNativeDialog';
 
 export default function SettingsUnsavedModal({
   isOpen,
   onKeepEditing,
-  onKeepAsDraft,
   onSaveAndLeave,
   onDiscard,
 }) {
-  const dialogRef = useRef(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (isOpen) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [isOpen]);
+  const dialogRef = useNativeDialog({
+    isOpen,
+    onClose: () => onKeepEditing?.(),
+    allowLightDismiss: false,
+  });
 
   return (
     <dialog
@@ -37,26 +27,15 @@ export default function SettingsUnsavedModal({
       <div className="modes-dialog-shell">
         <header className="modes-dialog-header">
           <div className="modes-dialog-title-wrap">
-            <h1 id="settings-unsaved-title" className="modes-dialog-title rel-modal-title-row">
+            <h2 id="settings-unsaved-title" className="modes-dialog-title rel-modal-title-row">
               <AlertTriangle size={18} className="v2-discard-prompt-icon" aria-hidden="true" />
               <span>Unsaved Prayer Settings</span>
-            </h1>
+            </h2>
             <p className="modes-dialog-subtitle">
-              You have unsaved changes in Prayer Settings. What would you like to do?
+              Save your changes before leaving, or discard them?
             </p>
           </div>
         </header>
-
-        <div className="modes-dialog-body">
-          <div className="v2-discard-prompt settings-unsaved-inline" role="alertdialog" aria-label="Unsaved changes">
-            <div className="v2-discard-prompt-copy">
-              <AlertTriangle size={15} className="v2-discard-prompt-icon" aria-hidden="true" />
-              <span className="v2-discard-prompt-text">
-                Keep editing, save your changes now, keep a local draft for later, or discard?
-              </span>
-            </div>
-          </div>
-        </div>
 
         <footer className="modes-dialog-footer settings-unsaved-footer">
           <button
@@ -70,13 +49,6 @@ export default function SettingsUnsavedModal({
           <div className="settings-unsaved-right-actions">
             <button
               type="button"
-              className="btn btn-sm v2-discard-draft-btn"
-              onClick={onKeepAsDraft}
-            >
-              Keep as Draft
-            </button>
-            <button
-              type="button"
               className="btn btn-danger btn-sm"
               onClick={onDiscard}
             >
@@ -84,7 +56,7 @@ export default function SettingsUnsavedModal({
             </button>
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className="btn rel-btn-primary btn-sm"
               onClick={onSaveAndLeave}
             >
               Save &amp; Leave

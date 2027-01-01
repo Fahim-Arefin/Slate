@@ -6143,6 +6143,62 @@ body.is-resizing-sidebar .sidebar-resize-handle::after {
   scrollbar-color: var(--border-strong) transparent;
 }
 
+.custom-select-menu.is-searchable {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.custom-select-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0.45rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-card);
+  flex-shrink: 0;
+}
+
+.custom-select-search-icon {
+  position: absolute;
+  left: 0.9rem;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.custom-select-search-input {
+  width: 100%;
+  padding: 0.36rem 0.55rem 0.36rem 1.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-input, var(--surface-muted));
+  color: var(--text);
+  font-size: 0.8rem;
+  outline: none;
+}
+
+.custom-select-search-input:focus {
+  border-color: var(--accent);
+}
+
+.custom-select-listbox {
+  margin: 0;
+  padding: 0.25rem;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.custom-select-empty {
+  padding: 0.7rem 0.6rem;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
 @supports not (scrollbar-color: auto) {
   .custom-select-menu {
     scrollbar-width: auto;

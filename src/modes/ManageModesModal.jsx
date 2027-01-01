@@ -1,6 +1,10 @@
-import { useEffect, useRef } from 'react';
 import { ArrowRight, Lock, Sparkles, X } from 'lucide-react';
+import { useNativeDialog } from '../hooks/useNativeDialog';
 import { MODES, getModeIcon } from './registry';
+
+const isMac =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || '');
+const CMD_LABEL = isMac ? '⌘K' : 'Ctrl+K';
 
 export default function ManageModesModal({
   isOpen,
@@ -10,54 +14,11 @@ export default function ManageModesModal({
   onToggleMode,
   onOpenMode,
 }) {
-  const dialogRef = useRef(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (isOpen) {
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [isOpen]);
-
-  // Light-dismiss fallback for browsers without <dialog closedby="any"> (e.g. Safari)
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return undefined;
-
-    const isOutside = (event) => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const handlePointerDown = (event) => {
-      pressedOutside = isOutside(event);
-    };
-    const handlePointerUp = (event) => {
-      if (pressedOutside && isOutside(event)) {
-        dialog.close();
-      }
-      pressedOutside = false;
-    };
-
-    dialog.addEventListener('pointerdown', handlePointerDown);
-    dialog.addEventListener('pointerup', handlePointerUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', handlePointerDown);
-      dialog.removeEventListener('pointerup', handlePointerUp);
-    };
-  }, []);
+  const dialogRef = useNativeDialog({
+    isOpen,
+    onClose: () => onClose?.(),
+    allowLightDismiss: true,
+  });
 
   return (
     <dialog
@@ -70,12 +31,12 @@ export default function ManageModesModal({
       <div className="modes-dialog-shell">
         <header className="modes-dialog-header">
           <div className="modes-dialog-title-wrap">
-            <h1 id="manage-modes-title" className="modes-dialog-title">
+            <h2 id="manage-modes-title" className="modes-dialog-title">
               Manage Modes
-            </h1>
+            </h2>
             <p className="modes-dialog-subtitle">
-              Enable optional workspaces tailored to your routine. Everything stays private to your
-              account and 100% free.
+              Turn on optional workspaces for your routine. Changes apply right away and stay
+              private to your account.
             </p>
           </div>
           <button
@@ -146,7 +107,7 @@ export default function ManageModesModal({
                       ) : (
                         <>
                           <Lock size={12} aria-hidden="true" />
-                          <span>Private to your account · RLS protected</span>
+                          <span>Private to your account</span>
                         </>
                       )}
                     </span>
@@ -200,7 +161,7 @@ export default function ManageModesModal({
 
         <footer className="modes-dialog-footer">
           <span className="modes-footer-note">
-            Tip: Press <kbd className="v2-kbd">⌘K</kbd> anytime to switch modes fast.
+            Tip: Press <kbd className="v2-kbd">{CMD_LABEL}</kbd> anytime to switch modes fast.
           </span>
           <form method="dialog">
             <button type="submit" className="btn btn-primary btn-sm">

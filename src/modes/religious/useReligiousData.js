@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { supabase } from '../../lib/supabase';
 import { addDaysISO } from '../../utils/dates';
 import {
   ensureTodayGuidance,
@@ -7,10 +8,15 @@ import {
 } from './dailyGuidanceService';
 import {
   DEFAULT_PRAYER_SETTINGS,
+  PRAYER_LIST,
   fetchAladhanTimings,
+  formatFriendlyDate,
   getDailyPrayerSchedule,
+  getLocalDateISO,
   getMidnightCountdown,
   getTotalRakats,
+  isFridayISO,
+  isPrayerMarkable,
   normalizeRakats,
   pickMotivationalReminder,
   sanitizePrayerSettings,
@@ -19,6 +25,7 @@ import {
 import {
   deletePrayerLog,
   fetchDailyGuidanceLogs,
+  fetchGuidanceLogsForMonth,
   fetchPrayerLogs,
   fetchPrayerSettings,
   markAllGuidanceRead,
@@ -28,13 +35,8 @@ import {
 } from './religiousApi';
 
 const ALERTS_STORAGE_PREFIX = 'slate-prayer-alerts-';
-
-function getLocalDateISO(date = new Date()) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
+const GUIDANCE_PAGE_SIZE = 45;
+const MAX_CONCURRENT_TRANSLATION_FETCHES = 2;
 
 function groupLogsByDate(rows, existing = {}) {
   const map = { ...existing };
@@ -49,6 +51,7 @@ function groupLogsByDate(rows, existing = {}) {
           fard: row.rakat_fard,
           sunnah: row.rakat_sunnah,
           nafl: row.rakat_nafl,
+          witr: row.rakat_witr,
         }),
         inJamaat: Boolean(row.in_jamaat),
       },
@@ -57,10 +60,26 @@ function groupLogsByDate(rows, existing = {}) {
   return map;
 }
 
-function readStoredAlerts(userId, todayISO) {
-  if (!userId || !todayISO || typeof window === 'undefined') return [];
+function mergeGuidanceRows(prevRows, incomingRows) {
+  const byId = new Map();
+  for (const r of prevRows || []) {
+    if (r?.id) byId.set(r.id, r);
+    else if (r?.log_date) byId.set(`date:${r.log_date}`, r);
+  }
+  for (const r of incomingRows || []) {
+    if (!r) continue;
+    if (r.id) byId.set(r.id, r);
+    else if (r.log_date) byId.set(`date:${r.log_date}`, r);
+  }
+  return Array.from(byId.values()).sort((a, b) =>
+    String(b.log_date || '').localeCompare(String(a.log_date || '')),
+  );
+}
+
+function readStoredAlerts(userId, dateISO) {
+  if (!userId || !dateISO || typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(`${ALERTS_STORAGE_PREFIX}${userId}-${todayISO}`);
+    const raw = window.localStorage.getItem(`${ALERTS_STORAGE_PREFIX}${userId}-${dateISO}`);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -68,11 +87,11 @@ function readStoredAlerts(userId, todayISO) {
   }
 }
 
-function writeStoredAlerts(userId, todayISO, alerts) {
-  if (!userId || !todayISO || typeof window === 'undefined') return;
+function writeStoredAlerts(userId, dateISO, alerts) {
+  if (!userId || !dateISO || typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(
-      `${ALERTS_STORAGE_PREFIX}${userId}-${todayISO}`,
+      `${ALERTS_STORAGE_PREFIX}${userId}-${dateISO}`,
       JSON.stringify(alerts.slice(0, 30)),
     );
   } catch {
@@ -87,14 +106,20 @@ function getMonthBounds(year, monthIndexZero) {
   return { key: `${year}-${String(monthIndexZero + 1).padStart(2, '0')}`, start, end };
 }
 
-export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
+export function useReligiousData({ userId, isEnabled, showToast }) {
   const [settings, setSettings] = useState(() => ({
     ...DEFAULT_PRAYER_SETTINGS,
-    offsets: { ...DEFAULT_PRAYER_SETTINGS.offsets },
+    offsets: {
+      ...DEFAULT_PRAYER_SETTINGS.offsets,
+      masjidModes: { ...DEFAULT_PRAYER_SETTINGS.offsets.masjidModes },
+      fixedTimes: { ...DEFAULT_PRAYER_SETTINGS.offsets.fixedTimes },
+    },
     translationLanguages: [...DEFAULT_PRAYER_SETTINGS.translationLanguages],
   }));
   const [prayerLogsByDate, setPrayerLogsByDate] = useState({});
   const [guidanceLogs, setGuidanceLogs] = useState([]);
+  const [hasMoreGuidance, setHasMoreGuidance] = useState(false);
+  const [loadingMoreGuidance, setLoadingMoreGuidance] = useState(false);
   const [onlineTimings, setOnlineTimings] = useState(null);
   const [timingsLoading, setTimingsLoading] = useState(false);
   const [livePrayerAlerts, setLivePrayerAlerts] = useState([]);
@@ -103,12 +128,28 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
   const [monthLoading, setMonthLoading] = useState(false);
   const [now, setNow] = useState(() => new Date());
 
+  // Single source of truth for "today" across prayer logs, guidance, and alert storage keys
+  const effectiveTodayISO = getLocalDateISO(now);
+
   const ensuringDateRef = useRef('');
   const loadedMonthsRef = useRef(new Set());
+  const loadedGuidanceMonthsRef = useRef(new Set());
   const settingsRef = useRef(settings);
-  settingsRef.current = settings;
+  const prayerLogsRef = useRef(prayerLogsByDate);
+  const guidanceLogsRef = useRef(guidanceLogs);
+  const onlineTimingsRef = useRef(onlineTimings);
+  const scheduleRef = useRef(null);
+  const translationQueueRef = useRef([]);
+  const translationInFlightRef = useRef(new Set());
+  const translationActiveCountRef = useRef(0);
+  const initialBootDoneRef = useRef('');
 
-  // Live 30s ticker for prayer countdowns and exact waqt / masjid alerts
+  settingsRef.current = settings;
+  prayerLogsRef.current = prayerLogsByDate;
+  guidanceLogsRef.current = guidanceLogs;
+  onlineTimingsRef.current = onlineTimings;
+
+  // Live 30s ticker for prayer countdowns (isolated inside ReligiousProvider)
   useEffect(() => {
     if (!userId || !isEnabled) return undefined;
     setNow(new Date());
@@ -116,63 +157,84 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     return () => clearInterval(id);
   }, [userId, isEnabled]);
 
-  // Load persisted live alerts for today
+  // Load persisted live alerts for current day
   useEffect(() => {
     if (!userId || !isEnabled) {
       setLivePrayerAlerts([]);
       return;
     }
-    setLivePrayerAlerts(readStoredAlerts(userId, todayISO));
-  }, [userId, isEnabled, todayISO]);
+    setLivePrayerAlerts(readStoredAlerts(userId, effectiveTodayISO));
+  }, [userId, isEnabled, effectiveTodayISO]);
 
-  // Initial load: settings, recent 90 days of logs, full guidance vault archive
+  // Initial load: uses Promise.allSettled so transient errors NEVER wipe real state with defaults
   useEffect(() => {
     if (!userId || !isEnabled) {
       setLoaded(false);
       ensuringDateRef.current = '';
       loadedMonthsRef.current.clear();
+      loadedGuidanceMonthsRef.current.clear();
+      initialBootDoneRef.current = '';
       return undefined;
     }
 
     let cancelled = false;
-    setLoading(true);
-    const startISO = addDaysISO(todayISO, -95);
+    const isInitialForUser = initialBootDoneRef.current !== userId;
+    if (isInitialForUser) setLoading(true);
+    const startISO = addDaysISO(effectiveTodayISO, -95);
 
-    Promise.all([
-      fetchPrayerSettings(userId).catch(() => DEFAULT_PRAYER_SETTINGS),
-      fetchPrayerLogs(userId, startISO, todayISO).catch(() => []),
-      fetchDailyGuidanceLogs(userId, 365).catch(() => []),
+    Promise.allSettled([
+      fetchPrayerSettings(userId),
+      fetchPrayerLogs(userId, startISO, effectiveTodayISO),
+      fetchDailyGuidanceLogs(userId, GUIDANCE_PAGE_SIZE),
     ])
-      .then(async ([loadedSettings, logs, guidance]) => {
+      .then(async ([settingsRes, logsRes, guidanceRes]) => {
         if (cancelled) return;
-        const cleanSettings = sanitizePrayerSettings(loadedSettings);
-        setSettings(cleanSettings);
-        setPrayerLogsByDate(groupLogsByDate(logs, {}));
-        setGuidanceLogs(guidance);
+
+        let activeSettings = settingsRef.current;
+        if (settingsRes.status === 'fulfilled' && settingsRes.value) {
+          activeSettings = sanitizePrayerSettings(settingsRes.value);
+          setSettings(activeSettings);
+        }
+
+        if (logsRes.status === 'fulfilled' && Array.isArray(logsRes.value)) {
+          // Merge into existing map so previously loaded older months are never wiped on midnight rollover
+          setPrayerLogsByDate((prev) => groupLogsByDate(logsRes.value, prev));
+          loadedMonthsRef.current.add(effectiveTodayISO.slice(0, 7));
+        }
+
+        let activeGuidance = guidanceLogsRef.current;
+        if (guidanceRes.status === 'fulfilled' && Array.isArray(guidanceRes.value)) {
+          const rows = guidanceRes.value;
+          activeGuidance = mergeGuidanceRows(isInitialForUser ? [] : guidanceLogsRef.current, rows);
+          setGuidanceLogs(activeGuidance);
+          if (isInitialForUser) {
+            setHasMoreGuidance(rows.length >= GUIDANCE_PAGE_SIZE);
+          }
+          loadedGuidanceMonthsRef.current.add(effectiveTodayISO.slice(0, 7));
+        }
+
+        if (isInitialForUser) {
+          initialBootDoneRef.current = userId;
+        }
         setLoaded(true);
         setLoading(false);
 
-        // Record current month as loaded
-        const curKey = todayISO.slice(0, 7);
-        loadedMonthsRef.current.add(curKey);
-
-        if (ensuringDateRef.current === todayISO) return;
-        ensuringDateRef.current = todayISO;
+        if (ensuringDateRef.current === effectiveTodayISO) return;
+        // Only auto-create today's guidance if the guidance fetch actually succeeded
+        if (guidanceRes.status !== 'fulfilled') return;
+        ensuringDateRef.current = effectiveTodayISO;
 
         try {
           const { row, isNewlyCreated } = await ensureTodayGuidance(
             userId,
-            todayISO,
-            guidance,
-            cleanSettings.translationLanguages,
+            effectiveTodayISO,
+            activeGuidance,
+            activeSettings.translationLanguages,
           );
           if (cancelled || !row) return;
-          setGuidanceLogs((prev) => {
-            const others = prev.filter((item) => item.log_date !== row.log_date);
-            return [row, ...others].sort((a, b) => b.log_date.localeCompare(a.log_date));
-          });
+          setGuidanceLogs((prev) => mergeGuidanceRows(prev, [row]));
           if (isNewlyCreated) {
-            maybeFireBrowserNotification(row, cleanSettings.browserNotifEnabled);
+            maybeFireBrowserNotification(row, activeSettings.browserNotifEnabled, userId);
           }
         } catch {
           ensuringDateRef.current = '';
@@ -185,12 +247,59 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     return () => {
       cancelled = true;
     };
-  }, [userId, isEnabled, todayISO]);
+  }, [userId, isEnabled, effectiveTodayISO]);
 
-  const liveTodayISO = getLocalDateISO(now);
-  const effectiveTodayISO = liveTodayISO || todayISO;
-  const onlineTimingsRef = useRef(onlineTimings);
-  onlineTimingsRef.current = onlineTimings;
+  // Supabase Realtime sync for multi-device consistency (prayer_logs, settings, guidance)
+  useEffect(() => {
+    if (!userId || !isEnabled || !supabase) return undefined;
+
+    const channel = supabase
+      .channel(`religious-sync-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'prayer_logs', filter: `user_id=eq.${userId}` },
+        (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const oldRow = payload.old;
+            if (!oldRow?.log_date || !oldRow?.prayer_name) return;
+            setPrayerLogsByDate((prev) => {
+              const day = prev[oldRow.log_date];
+              if (!day || !(oldRow.prayer_name in day)) return prev;
+              const nextDay = { ...day };
+              delete nextDay[oldRow.prayer_name];
+              return { ...prev, [oldRow.log_date]: nextDay };
+            });
+          } else if (payload.new?.log_date && payload.new?.prayer_name) {
+            setPrayerLogsByDate((prev) => groupLogsByDate([payload.new], prev));
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_prayer_settings', filter: `user_id=eq.${userId}` },
+        (payload) => {
+          if (payload.new) {
+            setSettings(sanitizePrayerSettings(payload.new));
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'daily_guidance_logs', filter: `user_id=eq.${userId}` },
+        (payload) => {
+          if (payload.eventType === 'DELETE' && payload.old?.id) {
+            setGuidanceLogs((prev) => prev.filter((item) => item.id !== payload.old.id));
+          } else if (payload.new?.id) {
+            setGuidanceLogs((prev) => mergeGuidanceRows(prev, [payload.new]));
+          }
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [userId, isEnabled]);
 
   // Auto-sync official timings daily from Aladhan API when date/location/method/madhab changes
   useEffect(() => {
@@ -250,38 +359,36 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     };
   }, [userId, isEnabled, loaded]);
 
-  // Midnight rollover check for daily guidance
-  useEffect(() => {
-    if (!userId || !isEnabled || !loaded) return;
-    if (ensuringDateRef.current === todayISO) return;
-    if (guidanceLogs.some((g) => g.log_date === todayISO)) {
-      ensuringDateRef.current = todayISO;
-      return;
-    }
-
-    ensuringDateRef.current = todayISO;
-    ensureTodayGuidance(userId, todayISO, guidanceLogs, settingsRef.current.translationLanguages)
-      .then(({ row, isNewlyCreated }) => {
-        if (!row) return;
-        setGuidanceLogs((prev) => {
-          const others = prev.filter((item) => item.log_date !== row.log_date);
-          return [row, ...others].sort((a, b) => b.log_date.localeCompare(a.log_date));
-        });
-        if (isNewlyCreated) {
-          maybeFireBrowserNotification(row, settingsRef.current.browserNotifEnabled);
-        }
-      })
-      .catch(() => {
-        ensuringDateRef.current = '';
-      });
-  }, [userId, isEnabled, loaded, todayISO, guidanceLogs]);
-
   const schedule = useMemo(
     () => (isEnabled ? getDailyPrayerSchedule(settings, now, onlineTimings) : null),
     [isEnabled, settings, now, onlineTimings],
   );
+  scheduleRef.current = schedule;
 
-  // Live notification engine: Waqt-start + 10-min pre-Local-Masjid alerts
+  // Exact setTimeout trigger for the next upcoming waqt-start or masjid alert (zero 30s drift)
+  useEffect(() => {
+    if (!userId || !isEnabled || !loaded || !schedule) return undefined;
+    const nowMs = Date.now();
+    let soonestMs = Infinity;
+
+    for (const p of schedule.prayers) {
+      if (settings.waqtStartNotifEnabled) {
+        const sMs = p.startTime.getTime();
+        if (sMs > nowMs && sMs < soonestMs) soonestMs = sMs;
+      }
+      if (settings.masjidNotifEnabled) {
+        const aMs = p.masjidAlertTime.getTime();
+        if (aMs > nowMs && aMs < soonestMs) soonestMs = aMs;
+      }
+    }
+
+    if (!Number.isFinite(soonestMs)) return undefined;
+    const delay = Math.min(Math.max(1000, soonestMs - nowMs + 500), 60 * 60 * 1000);
+    const id = setTimeout(() => setNow(new Date()), delay);
+    return () => clearTimeout(id);
+  }, [userId, isEnabled, loaded, schedule, settings.waqtStartNotifEnabled, settings.masjidNotifEnabled]);
+
+  // Live notification engine: Waqt-start + custom lead-minute Local Masjid alerts
   useEffect(() => {
     if (!userId || !isEnabled || !loaded || !schedule) return;
 
@@ -289,17 +396,17 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     const addedAlerts = [];
 
     for (const prayer of schedule.prayers) {
-      // 1. Official waqt started (fire within 25-minute window after start)
       if (settings.waqtStartNotifEnabled) {
         const startMs = prayer.startTime.getTime();
-        const alertKey = `waqt_started-${todayISO}-${prayer.id}`;
-        const storageKey = `slate-waqt-fired-${userId}-${todayISO}-${prayer.id}`;
+        const alertKey = `waqt_started-${effectiveTodayISO}-${prayer.id}`;
+        const storageKey = `slate-waqt-fired-${userId}-${effectiveTodayISO}-${prayer.id}`;
         const alreadyFired =
           typeof window !== 'undefined' && window.localStorage.getItem(storageKey) === '1';
 
         if (!alreadyFired && nowMs >= startMs && nowMs - startMs <= 25 * 60 * 1000) {
-          const reminder = pickMotivationalReminder(`${todayISO}-${prayer.id}`);
-          const msg = `${prayer.label} has started (${prayer.formattedStart} – ${prayer.formattedEnd}). Please perform your prayer.`;
+          const reminder = pickMotivationalReminder(`${effectiveTodayISO}-${prayer.id}`);
+          const displayLabel = prayer.displayLabel || prayer.label;
+          const msg = `${displayLabel} has started (${prayer.formattedStart} – ${prayer.formattedEnd}${prayer.isNextDayEnd ? ' next day' : ''}). Please perform your prayer.`;
           const fullMsg = `${msg} ${reminder.text} (${reminder.ref})`;
 
           addedAlerts.push({
@@ -322,7 +429,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
                 'Notification' in window &&
                 window.Notification.permission === 'granted'
               ) {
-                new window.Notification(`${prayer.label} Waqt Started — Slate`, {
+                new window.Notification(`${displayLabel} Waqt Started — Slate`, {
                   body: fullMsg,
                   tag: alertKey,
                 });
@@ -334,18 +441,18 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
         }
       }
 
-      // 2. Local Masjid custom lead-minute reminder (in-app bell notification only)
       if (settings.masjidNotifEnabled) {
         const lead = Number(prayer.masjidAlertLeadMinutes || settings.masjidAlertLeadMinutes || 10);
         const alertMs = prayer.masjidAlertTime.getTime();
         const masjidMs = prayer.masjidTime.getTime();
-        const alertKey = `masjid_reminder-${todayISO}-${prayer.id}`;
-        const storageKey = `slate-masjid-fired-${userId}-${todayISO}-${prayer.id}`;
+        const alertKey = `masjid_reminder-${effectiveTodayISO}-${prayer.id}`;
+        const storageKey = `slate-masjid-fired-${userId}-${effectiveTodayISO}-${prayer.id}`;
         const alreadyFired =
           typeof window !== 'undefined' && window.localStorage.getItem(storageKey) === '1';
 
         if (!alreadyFired && nowMs >= alertMs && nowMs < masjidMs) {
-          const msg = `${prayer.label} at your local masjid starts in ${lead} ${
+          const displayLabel = prayer.displayLabel || prayer.label;
+          const msg = `${displayLabel} at your local masjid starts in ${lead} ${
             lead === 1 ? 'minute' : 'minutes'
           } (${prayer.formattedMasjidTime}).`;
 
@@ -367,7 +474,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
                 'Notification' in window &&
                 window.Notification.permission === 'granted'
               ) {
-                new window.Notification(`Local Masjid: ${prayer.label} in ${lead} min`, {
+                new window.Notification(`Local Masjid: ${displayLabel} in ${lead} min`, {
                   body: msg,
                   tag: alertKey,
                 });
@@ -386,7 +493,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
         const fresh = addedAlerts.filter((a) => !existingIds.has(a.id));
         if (fresh.length === 0) return prev;
         const next = [...fresh, ...prev].slice(0, 30);
-        writeStoredAlerts(userId, todayISO, next);
+        writeStoredAlerts(userId, effectiveTodayISO, next);
         return next;
       });
     }
@@ -396,7 +503,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     loaded,
     schedule,
     now,
-    todayISO,
+    effectiveTodayISO,
     settings.waqtStartNotifEnabled,
     settings.masjidNotifEnabled,
     settings.masjidAlertLeadMinutes,
@@ -425,22 +532,69 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     [userId, isEnabled],
   );
 
+  const loadMoreGuidance = useCallback(async () => {
+    if (!userId || !isEnabled || loadingMoreGuidance || !hasMoreGuidance) return;
+    const current = guidanceLogsRef.current;
+    const oldest = current[current.length - 1];
+    if (!oldest?.log_date) return;
+
+    setLoadingMoreGuidance(true);
+    try {
+      const older = await fetchDailyGuidanceLogs(userId, GUIDANCE_PAGE_SIZE, oldest.log_date);
+      setGuidanceLogs((prev) => mergeGuidanceRows(prev, older));
+      setHasMoreGuidance(older.length >= GUIDANCE_PAGE_SIZE);
+    } catch {
+      showToast?.({ message: 'Could not load older entries.', variant: 'error' });
+    } finally {
+      setLoadingMoreGuidance(false);
+    }
+  }, [userId, isEnabled, loadingMoreGuidance, hasMoreGuidance, showToast]);
+
+  const loadGuidanceMonth = useCallback(
+    async (year, monthIndexZero) => {
+      if (!userId || !isEnabled) return;
+      const key = `${year}-${String(monthIndexZero + 1).padStart(2, '0')}`;
+      if (loadedGuidanceMonthsRef.current.has(key)) return;
+      try {
+        const rows = await fetchGuidanceLogsForMonth(userId, year, monthIndexZero);
+        loadedGuidanceMonthsRef.current.add(key);
+        if (rows.length > 0) {
+          setGuidanceLogs((prev) => mergeGuidanceRows(prev, rows));
+        }
+      } catch {
+        // Non-blocking.
+      }
+    },
+    [userId, isEnabled],
+  );
+
   const handleSetPrayerStatus = useCallback(
     async (dateISO, prayerName, statusOrNull, excuseNote = '', rakatsArg = undefined, inJamaatArg = undefined) => {
       if (!userId || !dateISO || !prayerName) return false;
 
-      const prevEntry = prayerLogsByDate[dateISO]?.[prayerName] || null;
+      const nextStatus = statusOrNull || null;
+      if (
+        nextStatus !== null &&
+        !isPrayerMarkable(dateISO, prayerName, effectiveTodayISO, scheduleRef.current)
+      ) {
+        showToast?.({
+          message: 'You can only mark a prayer once its waqt has started.',
+        });
+        return false;
+      }
+
+      // Always read from latest ref to prevent stale-closure clobbering/rollbacks
+      const prevEntry = prayerLogsRef.current[dateISO]?.[prayerName] || null;
       const prevRakats =
         prevEntry && typeof prevEntry === 'object' ? normalizeRakats(prevEntry.rakats) : normalizeRakats(null);
       const prevInJamaat = Boolean(prevEntry && typeof prevEntry === 'object' ? prevEntry.inJamaat : false);
-      const nextStatus = statusOrNull || null;
       const cleanNote = nextStatus === 'excused' ? String(excuseNote || '').trim().slice(0, 500) : '';
       const allowDetails = nextStatus === 'on_time' || nextStatus === 'qada';
       const nextRakats = allowDetails
         ? rakatsArg === undefined
           ? prevRakats
           : normalizeRakats(rakatsArg)
-        : { fard: null, sunnah: null, nafl: null };
+        : { fard: null, sunnah: null, nafl: null, witr: null };
       const nextInJamaat =
         nextStatus === 'on_time'
           ? inJamaatArg === undefined
@@ -495,18 +649,29 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
         return false;
       }
     },
-    [userId, prayerLogsByDate, showToast],
+    [userId, effectiveTodayISO, showToast],
   );
 
+  // Returns boolean so callers only clear drafts / leave view when save succeeds!
   const handleSaveSettings = useCallback(
     async (patch, successMessage = 'Prayer settings saved') => {
-      if (!userId) return;
+      if (!userId) return false;
+      const prevOffsets = settingsRef.current.offsets || {};
+      const patchOffsets = patch?.offsets || {};
       const merged = sanitizePrayerSettings({
         ...settingsRef.current,
         ...patch,
         offsets: {
-          ...settingsRef.current.offsets,
-          ...(patch?.offsets || {}),
+          ...prevOffsets,
+          ...patchOffsets,
+          masjidModes: {
+            ...(prevOffsets.masjidModes || {}),
+            ...(patchOffsets.masjidModes || {}),
+          },
+          fixedTimes: {
+            ...(prevOffsets.fixedTimes || {}),
+            ...(patchOffsets.fixedTimes || {}),
+          },
         },
         translationLanguages: patch?.translationLanguages
           ? sanitizeTranslationLanguages(patch.translationLanguages)
@@ -518,83 +683,117 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
         const saved = await upsertPrayerSettings(userId, merged);
         setSettings(saved);
         showToast?.({ message: successMessage });
+        return true;
       } catch (err) {
         setSettings(prev);
         showToast?.({
           message: err?.message || 'Could not save prayer settings.',
           variant: 'error',
         });
+        return false;
       }
     },
-    [userId, showToast],
+    [userId, effectiveTodayISO, showToast],
   );
 
-  const handleEnsureTranslationsForLog = useCallback(async (log, langCodes = []) => {
-    if (!log?.id) return;
-    const valid = sanitizeTranslationLanguages(langCodes);
-    const missing = valid.filter(
-      (code) => !log.ayah_translations?.[code] || !log.hadith_translations?.[code],
-    );
-    if (missing.length === 0) return;
-
-    const nextAyahTrans = { ...(log.ayah_translations || {}) };
-    const nextHadithTrans = { ...(log.hadith_translations || {}) };
-    let changed = false;
-
-    for (const code of missing) {
-      const fetched = await fetchExtraTranslationForLog(log, code);
-      if (fetched.ayahText && !nextAyahTrans[code]) {
-        nextAyahTrans[code] = fetched.ayahText;
-        changed = true;
-      }
-      if (fetched.hadithText && !nextHadithTrans[code]) {
-        nextHadithTrans[code] = fetched.hadithText;
-        changed = true;
-      }
-    }
-
-    if (!changed) return;
-
-    setGuidanceLogs((prev) =>
-      prev.map((item) =>
-        item.id === log.id
-          ? {
-              ...item,
-              ayah_translations: nextAyahTrans,
-              hadith_translations: nextHadithTrans,
-            }
-          : item,
-      ),
-    );
-
-    try {
-      await updateGuidanceEntry(log.id, {
-        ayah_translations: nextAyahTrans,
-        hadith_translations: nextHadithTrans,
-      });
-    } catch {
-      // Cached in state for current view.
+  const pumpTranslationQueue = useCallback(() => {
+    while (
+      translationActiveCountRef.current < MAX_CONCURRENT_TRANSLATION_FETCHES &&
+      translationQueueRef.current.length > 0
+    ) {
+      const task = translationQueueRef.current.shift();
+      translationActiveCountRef.current += 1;
+      task()
+        .catch(() => {})
+        .finally(() => {
+          translationActiveCountRef.current -= 1;
+          pumpTranslationQueue();
+        });
     }
   }, []);
+
+  const handleEnsureTranslationsForLog = useCallback(
+    (log, langCodes = []) => {
+      if (!log?.id) return;
+      const valid = sanitizeTranslationLanguages(langCodes);
+      const missing = valid.filter(
+        (code) => !log.ayah_translations?.[code] || !log.hadith_translations?.[code],
+      );
+      if (missing.length === 0) return;
+
+      const jobKey = `${log.id}:${missing.sort().join(',')}`;
+      if (translationInFlightRef.current.has(jobKey)) return;
+      translationInFlightRef.current.add(jobKey);
+
+      translationQueueRef.current.push(async () => {
+        try {
+          const latest = guidanceLogsRef.current.find((g) => g.id === log.id) || log;
+          const nextAyahTrans = { ...(latest.ayah_translations || {}) };
+          const nextHadithTrans = { ...(latest.hadith_translations || {}) };
+          let changed = false;
+
+          for (const code of missing) {
+            if (nextAyahTrans[code] && nextHadithTrans[code]) continue;
+            const fetched = await fetchExtraTranslationForLog(latest, code);
+            if (fetched.ayahText && !nextAyahTrans[code]) {
+              nextAyahTrans[code] = fetched.ayahText;
+              changed = true;
+            }
+            if (fetched.hadithText && !nextHadithTrans[code]) {
+              nextHadithTrans[code] = fetched.hadithText;
+              changed = true;
+            }
+          }
+
+          if (!changed) return;
+
+          setGuidanceLogs((prev) =>
+            prev.map((item) =>
+              item.id === log.id
+                ? {
+                    ...item,
+                    ayah_translations: nextAyahTrans,
+                    hadith_translations: nextHadithTrans,
+                  }
+                : item,
+            ),
+          );
+
+          await updateGuidanceEntry(log.id, {
+            ayah_translations: nextAyahTrans,
+            hadith_translations: nextHadithTrans,
+          });
+        } catch {
+          // Keep cached in state for current view.
+        } finally {
+          translationInFlightRef.current.delete(jobKey);
+        }
+      });
+
+      pumpTranslationQueue();
+    },
+    [pumpTranslationQueue],
+  );
 
   const handleUpdateTranslationLanguages = useCallback(
     async (nextLangs) => {
       const clean = sanitizeTranslationLanguages(nextLangs);
       await handleSaveSettings({ translationLanguages: clean }, 'Translation languages updated');
-      const todayRow = guidanceLogs.find((g) => g.log_date === todayISO);
+      const todayRow = guidanceLogsRef.current.find((g) => g.log_date === effectiveTodayISO);
       if (todayRow) {
         handleEnsureTranslationsForLog(todayRow, clean);
       }
     },
-    [handleSaveSettings, guidanceLogs, todayISO, handleEnsureTranslationsForLog],
+    [handleSaveSettings, effectiveTodayISO, handleEnsureTranslationsForLog],
   );
 
   const handleToggleBookmark = useCallback(
     async (logId, kind) => {
       const field = kind === 'ayah' ? 'ayah_bookmarked' : 'hadith_bookmarked';
-      const target = guidanceLogs.find((g) => g.id === logId);
+      const target = guidanceLogsRef.current.find((g) => g.id === logId);
       if (!target) return;
-      const nextVal = !target[field];
+      const prevVal = Boolean(target[field]);
+      const nextVal = !prevVal;
 
       setGuidanceLogs((prev) =>
         prev.map((item) => (item.id === logId ? { ...item, [field]: nextVal } : item)),
@@ -604,7 +803,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
         setGuidanceLogs((prev) => prev.map((item) => (item.id === logId ? updated : item)));
       } catch (err) {
         setGuidanceLogs((prev) =>
-          prev.map((item) => (item.id === logId ? { ...item, [field]: !nextVal } : item)),
+          prev.map((item) => (item.id === logId ? { ...item, [field]: prevVal } : item)),
         );
         showToast?.({
           message: err?.message || 'Could not update bookmark.',
@@ -612,15 +811,16 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
         });
       }
     },
-    [guidanceLogs, showToast],
+    [showToast],
   );
 
   const handleSaveReflection = useCallback(
     async (logId, kind, text) => {
       const field = kind === 'ayah' ? 'ayah_reflection' : 'hadith_reflection';
       const cleanText = String(text || '').trim().slice(0, 2000);
-      const target = guidanceLogs.find((g) => g.id === logId);
+      const target = guidanceLogsRef.current.find((g) => g.id === logId);
       if (!target) return;
+      const prevText = target[field] || '';
 
       setGuidanceLogs((prev) =>
         prev.map((item) => (item.id === logId ? { ...item, [field]: cleanText } : item)),
@@ -631,7 +831,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
         showToast?.({ message: 'Reflection note saved to Guidance Vault' });
       } catch (err) {
         setGuidanceLogs((prev) =>
-          prev.map((item) => (item.id === logId ? { ...item, [field]: target[field] } : item)),
+          prev.map((item) => (item.id === logId ? { ...item, [field]: prevText } : item)),
         );
         showToast?.({
           message: err?.message || 'Could not save reflection.',
@@ -639,7 +839,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
         });
       }
     },
-    [guidanceLogs, showToast],
+    [showToast],
   );
 
   const handleMarkGuidanceRead = useCallback(
@@ -649,7 +849,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
       if (idOrLogId.startsWith('waqt_started-') || idOrLogId.startsWith('masjid_reminder-')) {
         setLivePrayerAlerts((prev) => {
           const next = prev.map((a) => (a.id === idOrLogId ? { ...a, read_at: a.read_at || nowIso } : a));
-          writeStoredAlerts(userId, todayISO, next);
+          writeStoredAlerts(userId, effectiveTodayISO, next);
           return next;
         });
         return;
@@ -666,7 +866,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
         // Non-blocking.
       }
     },
-    [userId, todayISO],
+    [userId, effectiveTodayISO],
   );
 
   const handleMarkAllGuidanceRead = useCallback(async () => {
@@ -674,7 +874,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     const nowIso = new Date().toISOString();
     setLivePrayerAlerts((prev) => {
       const next = prev.map((a) => ({ ...a, read_at: a.read_at || nowIso }));
-      writeStoredAlerts(userId, todayISO, next);
+      writeStoredAlerts(userId, effectiveTodayISO, next);
       return next;
     });
     setGuidanceLogs((prev) => prev.map((item) => ({ ...item, read_at: item.read_at || nowIso })));
@@ -683,7 +883,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     } catch {
       // Non-blocking.
     }
-  }, [userId, isEnabled, todayISO]);
+  }, [userId, isEnabled, effectiveTodayISO]);
 
   const midnightCountdown = useMemo(
     () => (isEnabled ? getMidnightCountdown(now) : ''),
@@ -691,8 +891,8 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
   );
 
   const todayLogs = useMemo(
-    () => prayerLogsByDate[todayISO] || {},
-    [prayerLogsByDate, todayISO],
+    () => prayerLogsByDate[effectiveTodayISO] || {},
+    [prayerLogsByDate, effectiveTodayISO],
   );
 
   const { completedCount, onTimeCount, todayTotalRakats, todayJamaatCount } = useMemo(() => {
@@ -722,9 +922,38 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     };
   }, [todayLogs]);
 
+  // Qada Make-Up Queue: all prayers explicitly marked 'missed' across ALL loaded dates
+  const missedBacklog = useMemo(() => {
+    if (!isEnabled || !loaded) return [];
+    const items = [];
+    const dates = Object.keys(prayerLogsByDate || {})
+      .filter((d) => d <= effectiveTodayISO)
+      .sort((a, b) => b.localeCompare(a));
+    for (const d of dates) {
+      const dayLogs = prayerLogsByDate[d] || {};
+      const friday = isFridayISO(d);
+      for (const p of PRAYER_LIST) {
+        const entry = dayLogs[p.id];
+        const status = typeof entry === 'string' ? entry : entry?.status || null;
+        if (status === 'missed') {
+          const isJumuah = friday && p.id === 'dhuhr';
+          items.push({
+            dateISO: d,
+            prayerId: p.id,
+            isJumuah,
+            label: isJumuah ? "Jumu'ah" : p.label,
+            arabic: isJumuah ? 'الجمعة' : p.arabic,
+            status: 'missed',
+          });
+        }
+      }
+    }
+    return items;
+  }, [isEnabled, loaded, prayerLogsByDate, effectiveTodayISO]);
+
   const todayGuidance = useMemo(
-    () => guidanceLogs.find((g) => g.log_date === todayISO) || null,
-    [guidanceLogs, todayISO],
+    () => guidanceLogs.find((g) => g.log_date === effectiveTodayISO) || null,
+    [guidanceLogs, effectiveTodayISO],
   );
 
   const guidanceNotifications = useMemo(() => {
@@ -734,9 +963,13 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
           id: `guidance-${row.id}`,
           guidanceLogId: row.id,
           log_date: row.log_date,
+          isToday: row.log_date === effectiveTodayISO,
           type: 'daily_guidance',
           message: `Daily Guidance: ${row.ayah_surah || 'Quranic Ayah'} & ${row.hadith_collection || 'Sahih Hadith'}`,
-          actor_email: row.log_date === todayISO ? "Today's Ayah & Sahih Hadith" : row.log_date,
+          actor_email:
+            row.log_date === effectiveTodayISO
+              ? "Today's Ayah & Sahih Hadith"
+              : formatFriendlyDate(row.log_date),
           created_at: row.notified_at || row.created_at,
           read_at: row.read_at,
         }))
@@ -744,7 +977,7 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     return [...livePrayerAlerts, ...guidanceItems].sort(
       (a, b) => (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0),
     );
-  }, [isEnabled, settings.dailyGuidanceNotif, guidanceLogs, livePrayerAlerts, todayISO]);
+  }, [isEnabled, settings.dailyGuidanceNotif, guidanceLogs, livePrayerAlerts, effectiveTodayISO]);
 
   const summary = useMemo(
     () =>
@@ -754,17 +987,31 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
             onTimeCount,
             todayTotalRakats,
             todayJamaatCount,
+            currentPrayer: schedule?.currentPrayer || null,
             nextPrayer: schedule?.nextPrayer || null,
             countdownText: schedule?.countdownText || '',
             hijriDate: schedule?.hijriDate || '',
             vaultCount: guidanceLogs.length,
+            missedCount: missedBacklog.length,
             hasUnreadGuidance: Boolean(todayGuidance && !todayGuidance.read_at),
           }
         : null,
-    [isEnabled, completedCount, onTimeCount, todayTotalRakats, todayJamaatCount, schedule, guidanceLogs.length, todayGuidance],
+    [
+      isEnabled,
+      completedCount,
+      onTimeCount,
+      todayTotalRakats,
+      todayJamaatCount,
+      schedule,
+      guidanceLogs.length,
+      missedBacklog.length,
+      todayGuidance,
+    ],
   );
 
   return {
+    userId,
+    todayISO: effectiveTodayISO,
     loading,
     loaded,
     timingsLoading,
@@ -772,6 +1019,9 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     settings,
     prayerLogsByDate,
     guidanceLogs,
+    hasMoreGuidance,
+    loadingMoreGuidance,
+    missedBacklog,
     schedule,
     midnightCountdown,
     todayLogs,
@@ -784,6 +1034,8 @@ export function useReligiousData({ userId, isEnabled, todayISO, showToast }) {
     religiousNotifications: guidanceNotifications,
     summary,
     loadMonthLogs,
+    loadMoreGuidance,
+    loadGuidanceMonth,
     handleSetPrayerStatus,
     handleSaveSettings,
     handleUpdateTranslationLanguages,

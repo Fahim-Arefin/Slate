@@ -7,6 +7,7 @@ import {
   findCatalogAyah,
   findCatalogHadith,
 } from './guidanceCatalog';
+import { translateTextFree } from './guideTranslationService';
 import { upsertDailyGuidanceLog } from './religiousApi';
 
 const FETCH_TIMEOUT_MS = 4500;
@@ -49,6 +50,42 @@ function isValidScriptText(text, langCode) {
   return meta.scriptRegex.test(cleaned);
 }
 
+/**
+ * Strips untranslated Arabic chapter/Quranic commentary preambles that occasionally
+ * appear at the start of CDN Hadith translations (e.g. ben-bukhari #6114) and tidies
+ * excessively repetitive bracketed book references.
+ */
+export function sanitizeHadithTranslation(text, langCode = 'en') {
+  let cleaned = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+
+  if (langCode === 'bn') {
+    const firstBanglaIdx = cleaned.search(/[\u0980-\u09FF]/);
+    if (firstBanglaIdx > 12) {
+      const prefix = cleaned.slice(0, firstBanglaIdx);
+      if (/[\u0600-\u06FF]/.test(prefix)) {
+        cleaned = cleaned.slice(firstBanglaIdx).trim();
+      }
+    }
+    cleaned = cleaned.replace(/^[\s:;.,।—–\-)\]]+/, '').trim();
+    cleaned = cleaned.replace(/(?:[\u0600-\u06FF\u064B-\u065F\u0670\s:;,.()«»ـ]{45,})/g, ' ').replace(/\s+/g, ' ').trim();
+    // If Tawheed/IFB chapter Quranic commentary precedes the numbered Hadith (e.g. "মহান আল্লাহর বাণীঃ ... ৬১১৪. আবূ হুরাইরাহ..."), jump straight to the Hadith itself
+    if (/^(?:মহান\s+)?আল্লাহর\s+বাণী/.test(cleaned)) {
+      const numMatch = cleaned.match(/[\u09E6-\u09EF]+\.\s+(?=[\u0980-\u09FF])/);
+      if (numMatch && typeof numMatch.index === 'number' && numMatch.index > 30) {
+        cleaned = cleaned.slice(numMatch.index).trim();
+      }
+    }
+    // Remove repetitive Tawheed/IFB publisher/edition tails in [] or ()
+    cleaned = cleaned
+      .replace(/\s*[\[(]\s*আধুনিক\s+প্রকাশনী[^\])]*[\])]\s*/g, ' ')
+      .replace(/\s*[\[(]\s*ইসলামিক\s+ফাউন্ডেশন[^\])]*[\])]\s*/g, ' ')
+      .trim();
+  }
+
+  return cleaned;
+}
+
 export async function fetchDailyAyah(excludeRefs = [], seedStr = '', langs = ['en', 'bn']) {
   const excludeSet = new Set(excludeRefs.filter(Boolean));
   const fallback =
@@ -58,11 +95,15 @@ export async function fetchDailyAyah(excludeRefs = [], seedStr = '', langs = ['e
   const requestedLangs = Array.from(new Set(['en', 'bn', ...(Array.isArray(langs) ? langs : [])]))
     .filter((c) => TRANSLATION_LANGUAGES_BY_CODE[c]);
 
-  const editionIds = [
-    'quran-uthmani',
-    'en.transliteration',
-    ...requestedLangs.map((code) => TRANSLATION_LANGUAGES_BY_CODE[code].quranEdition),
-  ].join(',');
+  const editionIds = Array.from(
+    new Set([
+      'quran-uthmani',
+      'en.transliteration',
+      ...requestedLangs
+        .map((code) => TRANSLATION_LANGUAGES_BY_CODE[code].quranEdition)
+        .filter(Boolean),
+    ]),
+  ).join(',');
 
   const chosenNumber =
     pickCandidate(
@@ -104,11 +145,19 @@ export async function fetchDailyAyah(excludeRefs = [], seedStr = '', langs = ['e
       const translations = {};
       for (const code of requestedLangs) {
         const meta = TRANSLATION_LANGUAGES_BY_CODE[code];
+        if (!meta?.quranEdition) continue;
         const ed = editions.find((e) => e?.edition?.identifier === meta.quranEdition);
         const txt = String(ed?.text || '').trim();
         if (txt && isValidScriptText(txt, code)) {
           translations[code] = txt;
         }
+      }
+
+      // Free translation fallback for requested languages without a native AlQuran Cloud edition
+      for (const code of requestedLangs) {
+        if (code === 'en' || translations[code]) continue;
+        const translated = await translateTextFree(english, code);
+        if (translated) translations[code] = translated;
       }
 
       const catalogMatch = findCatalogAyah(ref);
@@ -185,7 +234,7 @@ export async function fetchDailyHadith(excludeRefs = [], seedStr = '', langs = [
       fetchJsonWithTimeout(`${base}/eng-${picked.edition}/${picked.ref}.min.json`),
       fetchJsonWithTimeout(`${base}/ara-${picked.edition}/${picked.ref}.min.json`).catch(() => null),
       ...requestedLangs
-        .filter((c) => c !== 'en')
+        .filter((c) => c !== 'en' && TRANSLATION_LANGUAGES_BY_CODE[c]?.hadithPrefix)
         .map((code) => {
           const prefix = TRANSLATION_LANGUAGES_BY_CODE[code].hadithPrefix;
           return fetchJsonWithTimeout(`${base}/${prefix}-${picked.edition}/${picked.ref}.min.json`)
@@ -208,10 +257,17 @@ export async function fetchDailyHadith(excludeRefs = [], seedStr = '', langs = [
 
       for (const item of extraResults) {
         const entry = Array.isArray(item?.data?.hadiths) ? item.data.hadiths[0] : null;
-        const txt = String(entry?.text || '').replace(/\s+/g, ' ').trim();
-        if (txt && txt.length >= 15 && txt.length <= 1200 && isValidScriptText(txt, item.code)) {
+        const txt = sanitizeHadithTranslation(entry?.text, item.code);
+        if (txt && txt.length >= 15 && txt.length <= 1400 && isValidScriptText(txt, item.code)) {
           translations[item.code] = txt;
         }
+      }
+
+      // Free translation fallback for Hadith languages without a CDN edition
+      for (const code of requestedLangs) {
+        if (code === 'en' || translations[code]) continue;
+        const translated = await translateTextFree(catalogMatch?.english || english, code);
+        if (translated) translations[code] = translated;
       }
 
       return {
@@ -252,7 +308,7 @@ export async function fetchExtraTranslationForLog(log, langCode) {
     results.ayahText = log.ayah_translations[langCode];
   } else if (catalogAyah?.translations?.[langCode]) {
     results.ayahText = catalogAyah.translations[langCode];
-  } else if (log.ayah_ref) {
+  } else if (log.ayah_ref && meta.quranEdition) {
     const refPart = String(log.ayah_ref).split('-')[0].trim();
     const globalRef = log.ayah_details?.globalAyahNumber || catalogAyah?.globalAyahNumber || refPart;
     try {
@@ -264,8 +320,12 @@ export async function fetchExtraTranslationForLog(log, langCode) {
         results.ayahText = txt;
       }
     } catch {
-      // Non-blocking.
+      // Fall back to free translation below.
     }
+  }
+  if (!results.ayahText && log.ayah_english && langCode !== 'en') {
+    const translated = await translateTextFree(log.ayah_english, langCode);
+    if (translated) results.ayahText = translated;
   }
 
   // 2. Hadith translation
@@ -273,7 +333,7 @@ export async function fetchExtraTranslationForLog(log, langCode) {
     results.hadithText = log.hadith_translations[langCode];
   } else if (catalogHadith?.translations?.[langCode]) {
     results.hadithText = catalogHadith.translations[langCode];
-  } else if (log.hadith_ref) {
+  } else if (log.hadith_ref && meta.hadithPrefix) {
     const edition =
       log.hadith_details?.edition ||
       (String(log.hadith_collection || '').toLowerCase().includes('muslim') ? 'muslim' : 'bukhari');
@@ -282,13 +342,17 @@ export async function fetchExtraTranslationForLog(log, langCode) {
         `https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/${meta.hadithPrefix}-${edition}/${log.hadith_ref}.min.json`,
       );
       const entry = Array.isArray(json?.hadiths) ? json.hadiths[0] : null;
-      const txt = String(entry?.text || '').replace(/\s+/g, ' ').trim();
+      const txt = sanitizeHadithTranslation(entry?.text, langCode);
       if (txt && txt.length >= 15 && txt.length <= 1400 && isValidScriptText(txt, langCode)) {
         results.hadithText = txt;
       }
     } catch {
-      // Non-blocking.
+      // Fall back to free translation below.
     }
+  }
+  if (!results.hadithText && log.hadith_english && langCode !== 'en') {
+    const translated = await translateTextFree(log.hadith_english, langCode);
+    if (translated) results.hadithText = translated;
   }
 
   return results;
@@ -334,12 +398,12 @@ export async function ensureTodayGuidance(userId, todayISO, existingLogs = [], l
   return { row, isNewlyCreated: true };
 }
 
-export function maybeFireBrowserNotification(row, enabled = false) {
+export function maybeFireBrowserNotification(row, enabled = false, userId = '') {
   if (!enabled || !row?.log_date) return false;
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (window.Notification.permission !== 'granted') return false;
 
-  const key = `slate-guidance-notified-${row.log_date}`;
+  const key = `slate-guidance-notified-${userId || 'anon'}-${row.log_date}`;
   try {
     if (window.localStorage.getItem(key) === '1') {
       return false;

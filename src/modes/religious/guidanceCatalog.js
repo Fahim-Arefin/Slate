@@ -2,73 +2,9 @@
 // Translations: Sahih International (EN) & Muhiuddin Khan / Islamic Foundation (BN).
 // Details: Concise authentic scholarly revelation background (Asbab al-Nuzul / Ibn Kathir) & hadith context.
 import { AYAH_DETAILS_BN, HADITH_DETAILS_BN } from './guidanceDetailsBn.js';
+import { TRANSLATION_LANGUAGES, TRANSLATION_LANGUAGES_BY_CODE } from './languages.js';
 
-export const TRANSLATION_LANGUAGES = [
-  {
-    code: 'en',
-    label: 'English',
-    nativeLabel: 'English',
-    quranEdition: 'en.sahih',
-    quranSource: 'Sahih International',
-    hadithPrefix: 'eng',
-    hadithSource: 'Sahih Bukhari / Muslim (EN)',
-    scriptRegex: /[A-Za-z]/,
-  },
-  {
-    code: 'bn',
-    label: 'Bangla',
-    nativeLabel: 'বাংলা',
-    quranEdition: 'bn.bengali',
-    quranSource: 'Muhiuddin Khan (বাংলা)',
-    hadithPrefix: 'ben',
-    hadithSource: 'Tawheed / Islamic Foundation (বাংলা)',
-    scriptRegex: /[\u0980-\u09FF]/,
-  },
-  {
-    code: 'ur',
-    label: 'Urdu',
-    nativeLabel: 'اردو',
-    quranEdition: 'ur.jalandhry',
-    quranSource: 'Fateh Muhammad Jalandhry',
-    hadithPrefix: 'urd',
-    hadithSource: 'Urdu Translation',
-    scriptRegex: /[\u0600-\u06FF]/,
-  },
-  {
-    code: 'id',
-    label: 'Indonesian',
-    nativeLabel: 'Bahasa Indonesia',
-    quranEdition: 'id.indonesian',
-    quranSource: 'Kemenag RI',
-    hadithPrefix: 'ind',
-    hadithSource: 'Indonesian Translation',
-    scriptRegex: /[A-Za-z]/,
-  },
-  {
-    code: 'tr',
-    label: 'Turkish',
-    nativeLabel: 'Türkçe',
-    quranEdition: 'tr.diyanet',
-    quranSource: 'Diyanet İşleri',
-    hadithPrefix: 'tur',
-    hadithSource: 'Turkish Translation',
-    scriptRegex: /[A-Za-zÇĞİÖŞÜçğıöşü]/,
-  },
-  {
-    code: 'fr',
-    label: 'French',
-    nativeLabel: 'Français',
-    quranEdition: 'fr.hamidullah',
-    quranSource: 'Muhammad Hamidullah',
-    hadithPrefix: 'fra',
-    hadithSource: 'French Translation',
-    scriptRegex: /[A-Za-zÀ-ÿ]/,
-  },
-];
-
-export const TRANSLATION_LANGUAGES_BY_CODE = Object.fromEntries(
-  TRANSLATION_LANGUAGES.map((l) => [l.code, l]),
-);
+export { TRANSLATION_LANGUAGES, TRANSLATION_LANGUAGES_BY_CODE };
 
 export const FALLBACK_QURAN_AYAHS = [
   {

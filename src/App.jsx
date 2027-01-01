@@ -21,9 +21,8 @@ import {
   readCachedModePreferences,
   saveUserModePreferences,
 } from './modes/modesApi';
-import MyFocusPrayerStrip from './modes/religious/MyFocusPrayerStrip';
+import { ReligiousProvider, useReligious } from './modes/religious/ReligiousContext';
 import SettingsUnsavedModal from './modes/religious/SettingsUnsavedModal';
-import { useReligiousData } from './modes/religious/useReligiousData';
 import useKeyboardShortcuts from './hooks/useKeyboardShortcuts';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { fetchMyRole, logClientActivity } from './services/adminApi';
@@ -246,6 +245,117 @@ function applyThemeMeta(theme) {
   }
 }
 
+const VALID_RELIGIOUS_SUBVIEWS = new Set([
+  'today',
+  'guidance',
+  'vault',
+  'timings',
+  'before_prayer',
+  'how_to_pray',
+  'after_prayer',
+  'history',
+  'qada',
+  'settings',
+]);
+
+function getInitialReligiousSubView() {
+  if (typeof window === 'undefined') return 'today';
+  try {
+    const view = new URLSearchParams(window.location.search).get('view');
+    return view && VALID_RELIGIOUS_SUBVIEWS.has(view) ? view : 'today';
+  } catch {
+    return 'today';
+  }
+}
+
+function ReligiousHeaderBridge({
+  notifications,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
+  ...rest
+}) {
+  const religious = useReligious();
+  const mergedNotifications = useMemo(() => {
+    const combined = [...(religious?.guidanceNotifications || []), ...(notifications || [])];
+    return combined.sort(
+      (a, b) => (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0),
+    );
+  }, [religious?.guidanceNotifications, notifications]);
+  const unreadCount = useMemo(
+    () => mergedNotifications.filter((n) => !n.read_at).length,
+    [mergedNotifications],
+  );
+
+  const handleMarkRead = useCallback(
+    async (id) => {
+      if (
+        typeof id === 'string' &&
+        (id.startsWith('guidance-') ||
+          id.startsWith('waqt_started-') ||
+          id.startsWith('masjid_reminder-'))
+      ) {
+        const targetId = id.startsWith('guidance-') ? id.slice('guidance-'.length) : id;
+        await religious?.handleMarkGuidanceRead(targetId);
+        return;
+      }
+      await onMarkNotificationRead?.(id);
+    },
+    [religious, onMarkNotificationRead],
+  );
+
+  const handleMarkAll = useCallback(async () => {
+    await onMarkAllNotificationsRead?.();
+    if (religious?.handleMarkAllGuidanceRead) {
+      await religious.handleMarkAllGuidanceRead();
+    }
+  }, [religious, onMarkAllNotificationsRead]);
+
+  return (
+    <Header
+      {...rest}
+      notifications={mergedNotifications}
+      unreadNotificationCount={unreadCount}
+      onMarkNotificationRead={handleMarkRead}
+      onMarkAllNotificationsRead={handleMarkAll}
+      religiousSummary={religious?.summary || null}
+    />
+  );
+}
+
+function ReligiousSidebarBridge(props) {
+  const religious = useReligious();
+  return <Sidebar {...props} religiousSummary={religious?.summary || null} />;
+}
+
+function ReligiousFocusStripBridge({ onOpenReligiousMode, showToast }) {
+  const religious = useReligious();
+  if (!religious?.settings?.showFocusStrip) return null;
+  return (
+    <ReligiousFocusStripInner
+      schedule={religious.schedule}
+      todayLogs={religious.todayLogs}
+      todayISO={religious.todayISO}
+      onSetPrayerStatus={religious.handleSetPrayerStatus}
+      onOpenReligiousMode={onOpenReligiousMode}
+      showToast={showToast}
+    />
+  );
+}
+
+const ReligiousFocusStripInner = lazy(() => import('./modes/religious/MyFocusPrayerStrip'));
+
+function ReligiousModeViewBridge(props) {
+  const religious = useReligious();
+  if (!religious) return null;
+  return (
+    <ReligiousModeView
+      {...props}
+      religious={religious}
+      todayISO={religious.todayISO}
+    />
+  );
+}
+
 export default function App() {
   const [tasks, setTasks] = useState([]);
   const [projects, setProjects] = useState([]);
@@ -292,7 +402,7 @@ export default function App() {
   const [activeMode, setActiveMode] = useState('core');
   const [enabledModes, setEnabledModes] = useState(['core']);
   const [isManageModesOpen, setIsManageModesOpen] = useState(false);
-  const [religiousSubView, setReligiousSubView] = useState('today');
+  const [religiousSubView, setReligiousSubView] = useState(() => getInitialReligiousSubView());
   const [highlightedGuidanceDate, setHighlightedGuidanceDate] = useState(null);
   const [pendingSettingsNav, setPendingSettingsNav] = useState(null);
   const settingsGuardRef = useRef(null);
@@ -1072,12 +1182,24 @@ export default function App() {
   }, [tasks, userId, userEmail, todayISO]);
 
   const religiousEnabled = Boolean(userId && enabledModes.includes('religious'));
-  const religious = useReligiousData({
-    userId,
-    isEnabled: religiousEnabled,
-    todayISO,
-    showToast,
-  });
+
+  // Sync ?mode=religious&view=<subView> cleanly in URL without touching other params
+  useEffect(() => {
+    if (typeof window === 'undefined' || !userId) return;
+    try {
+      const url = new URL(window.location.href);
+      if (activeMode === 'religious') {
+        url.searchParams.set('mode', 'religious');
+        url.searchParams.set('view', religiousSubView);
+      } else {
+        url.searchParams.delete('mode');
+        url.searchParams.delete('view');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore history errors.
+    }
+  }, [userId, activeMode, religiousSubView]);
 
   useEffect(() => {
     if (!userId) {
@@ -1087,14 +1209,32 @@ export default function App() {
     }
 
     const cached = readCachedModePreferences(userId);
-    setActiveMode(cached.activeMode);
+    let initialMode = cached.activeMode;
+    try {
+      const urlMode = new URLSearchParams(window.location.search).get('mode');
+      if (urlMode === 'religious' && cached.enabledModes.includes('religious')) {
+        initialMode = 'religious';
+      }
+    } catch {
+      // Ignore URL errors.
+    }
+    setActiveMode(initialMode);
     setEnabledModes(cached.enabledModes);
 
     let cancelled = false;
     fetchUserModePreferences(userId)
       .then((prefs) => {
         if (cancelled) return;
-        setActiveMode(prefs.activeMode);
+        let resolvedActive = prefs.activeMode;
+        try {
+          const urlMode = new URLSearchParams(window.location.search).get('mode');
+          if (urlMode === 'religious' && prefs.enabledModes.includes('religious')) {
+            resolvedActive = 'religious';
+          }
+        } catch {
+          // Ignore URL errors.
+        }
+        setActiveMode(resolvedActive);
         setEnabledModes(prefs.enabledModes);
       })
       .catch(() => {
@@ -1161,6 +1301,8 @@ export default function App() {
   const handleToggleMode = useCallback(
     async (modeId, shouldEnable) => {
       if (modeId === 'core') return;
+      const prevEnabled = enabledModes;
+      const prevActive = activeMode;
       const nextEnabled = shouldEnable
         ? Array.from(new Set([...enabledModes, modeId]))
         : enabledModes.filter((id) => id !== modeId);
@@ -1181,6 +1323,18 @@ export default function App() {
             : 'Religious Mode hidden. Your private data remains safely saved.',
         });
       } catch (err) {
+        setEnabledModes(prevEnabled);
+        setActiveMode(prevActive);
+        if (userId) {
+          try {
+            window.localStorage.setItem(
+              `slate-mode-prefs-${userId}`,
+              JSON.stringify({ activeMode: prevActive, enabledModes: prevEnabled }),
+            );
+          } catch {
+            // Ignore storage errors.
+          }
+        }
         showToast({
           message: err?.message || 'Could not save mode preferences.',
           variant: 'error',
@@ -1188,18 +1342,6 @@ export default function App() {
       }
     },
     [userId, enabledModes, activeMode, showToast],
-  );
-
-  const mergedNotifications = useMemo(() => {
-    const combined = [...(religious.guidanceNotifications || []), ...notifications];
-    return combined.sort(
-      (a, b) => (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0),
-    );
-  }, [religious.guidanceNotifications, notifications]);
-
-  const unreadNotificationCount = useMemo(
-    () => mergedNotifications.filter((n) => !n.read_at).length,
-    [mergedNotifications],
   );
 
   const defaultOwnedProjectId = ownedProjects[0]?.id ?? null;
@@ -2670,13 +2812,22 @@ export default function App() {
   }, []);
 
   const handleShortcutNewTask = useCallback(() => {
-    if (isViewingCollabProject) return;
+    if (activeMode === 'religious' || isViewingCollabProject) return;
     handleOpenNewTask('todo');
-  }, [isViewingCollabProject, handleOpenNewTask]);
+  }, [activeMode, isViewingCollabProject, handleOpenNewTask]);
 
   const handleFocusSearch = useCallback(() => {
+    if (activeMode === 'religious') {
+      const vaultSearch = document.getElementById('vault-search-input');
+      if (vaultSearch) {
+        vaultSearch.focus();
+      } else {
+        setIsCommandPaletteOpen(true);
+      }
+      return;
+    }
     document.getElementById('slate-search-input')?.focus();
-  }, []);
+  }, [activeMode]);
 
   const handleClearSearch = useCallback(() => {
     setSearchQuery('');
@@ -2723,31 +2874,18 @@ export default function App() {
     }
   }, [confirmDialog, confirmBusy]);
 
-  const handleMarkNotificationRead = useCallback(
-    async (id) => {
-      if (
-        typeof id === 'string' &&
-        (id.startsWith('guidance-') ||
-          id.startsWith('waqt_started-') ||
-          id.startsWith('masjid_reminder-'))
-      ) {
-        const targetId = id.startsWith('guidance-') ? id.slice('guidance-'.length) : id;
-        await religious.handleMarkGuidanceRead(targetId);
-        return;
-      }
-      setNotifications((prev) =>
-        prev.map((n) =>
-          n.id === id ? { ...n, read_at: n.read_at || new Date().toISOString() } : n,
-        ),
-      );
-      try {
-        await markNotificationRead(id);
-      } catch {
-        // Non-blocking.
-      }
-    },
-    [religious],
-  );
+  const handleMarkNotificationRead = useCallback(async (id) => {
+    setNotifications((prev) =>
+      prev.map((n) =>
+        n.id === id ? { ...n, read_at: n.read_at || new Date().toISOString() } : n,
+      ),
+    );
+    try {
+      await markNotificationRead(id);
+    } catch {
+      // Non-blocking.
+    }
+  }, []);
 
   const handleMarkAllNotificationsRead = useCallback(async () => {
     const now = new Date().toISOString();
@@ -2757,28 +2895,33 @@ export default function App() {
     } catch {
       // Non-blocking.
     }
-    if (religiousEnabled) {
-      await religious.handleMarkAllGuidanceRead();
-    }
-  }, [religiousEnabled, religious]);
+  }, []);
 
   const handleOpenNotificationGuidance = useCallback(
     (notification) => {
       if (!enabledModes.includes('religious')) return;
-      handleSelectMode('religious');
-      if (
-        notification?.type === 'waqt_started' ||
-        notification?.type === 'masjid_reminder'
-      ) {
-        setReligiousSubView('today');
-        return;
-      }
-      setReligiousSubView('vault');
-      if (notification?.log_date) {
-        setHighlightedGuidanceDate(notification.log_date);
-      }
+      runWithSettingsGuard(() => {
+        if (activeMode !== 'religious') {
+          executeModeSwitch('religious');
+        }
+        if (
+          notification?.type === 'waqt_started' ||
+          notification?.type === 'masjid_reminder'
+        ) {
+          setReligiousSubView('today');
+          return;
+        }
+        if (notification?.isToday || notification?.log_date === todayISO) {
+          setReligiousSubView('guidance');
+          return;
+        }
+        setReligiousSubView('vault');
+        if (notification?.log_date) {
+          setHighlightedGuidanceDate(notification.log_date);
+        }
+      });
     },
-    [enabledModes, handleSelectMode],
+    [enabledModes, activeMode, todayISO, runWithSettingsGuard, executeModeSwitch],
   );
 
   const handleOpenNotificationTask = useCallback(
@@ -2791,41 +2934,44 @@ export default function App() {
         showToast({ message: 'That task is no longer available.', variant: 'error' });
         return;
       }
-      if (match.projectId) {
-        setActiveMode('core');
-        setWorkspaceMode('project');
-        setActiveProjectId(match.projectId);
-      }
 
-      const type = isObj ? notificationOrTaskId.type : '';
-      const targetTab = isObj ? notificationOrTaskId.target_tab : '';
-      const targetSection = isObj ? notificationOrTaskId.target_section : '';
-      const validTabs = new Set(['overview', 'plan', 'bullets', 'checklist', 'media']);
+      runWithSettingsGuard(() => {
+        if (match.projectId) {
+          setActiveMode('core');
+          setWorkspaceMode('project');
+          setActiveProjectId(match.projectId);
+        }
 
-      let options;
-      if (type === 'comment_added' || targetTab === 'comments') {
-        options = { tab: 'overview', openComments: true, section: null };
-      } else if (validTabs.has(targetTab)) {
-        options = {
-          tab: targetTab,
-          section: targetSection || null,
-          openComments: false,
-        };
-      } else if (type === 'task_blocked' || type === 'task_unblocked') {
-        options = { tab: 'plan', section: 'blocked', openComments: false };
-      } else if (type === 'subtask_updated') {
-        options = { tab: 'checklist', section: 'checklist', openComments: false };
-      } else if (type === 'task_completed') {
-        options = { tab: 'overview', section: 'status', openComments: false };
-      } else if (type === 'task_assigned') {
-        options = { tab: 'overview', section: 'title', openComments: false };
-      } else {
-        options = { tab: 'overview', section: null, openComments: false };
-      }
+        const type = isObj ? notificationOrTaskId.type : '';
+        const targetTab = isObj ? notificationOrTaskId.target_tab : '';
+        const targetSection = isObj ? notificationOrTaskId.target_section : '';
+        const validTabs = new Set(['overview', 'plan', 'bullets', 'checklist', 'media']);
 
-      handleOpenEditTask(match, options);
+        let options;
+        if (type === 'comment_added' || targetTab === 'comments') {
+          options = { tab: 'overview', openComments: true, section: null };
+        } else if (validTabs.has(targetTab)) {
+          options = {
+            tab: targetTab,
+            section: targetSection || null,
+            openComments: false,
+          };
+        } else if (type === 'task_blocked' || type === 'task_unblocked') {
+          options = { tab: 'plan', section: 'blocked', openComments: false };
+        } else if (type === 'subtask_updated') {
+          options = { tab: 'checklist', section: 'checklist', openComments: false };
+        } else if (type === 'task_completed') {
+          options = { tab: 'overview', section: 'status', openComments: false };
+        } else if (type === 'task_assigned') {
+          options = { tab: 'overview', section: 'title', openComments: false };
+        } else {
+          options = { tab: 'overview', section: null, openComments: false };
+        }
+
+        handleOpenEditTask(match, options);
+      });
     },
-    [tasks, handleOpenEditTask, showToast],
+    [tasks, handleOpenEditTask, showToast, runWithSettingsGuard],
   );
 
   const handleCreateTemplate = useCallback(
@@ -3095,8 +3241,9 @@ export default function App() {
           (searchQuery.trim() ? 1 : 0);
 
   return (
+    <ReligiousProvider userId={userId} isEnabled={religiousEnabled} showToast={showToast}>
     <div className="app-shell">
-      <Header
+      <ReligiousHeaderBridge
         theme={theme}
         onToggleTheme={handleToggleTheme}
         onNewTask={() => handleOpenNewTask('todo')}
@@ -3119,14 +3266,12 @@ export default function App() {
         onOpenAdmin={() => navigateTo('/admin')}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
-        notifications={mergedNotifications}
-        unreadNotificationCount={unreadNotificationCount}
+        notifications={notifications}
         onMarkNotificationRead={handleMarkNotificationRead}
         onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
         onOpenNotificationTask={handleOpenNotificationTask}
         onOpenNotificationGuidance={handleOpenNotificationGuidance}
         activeMode={activeMode}
-        religiousSummary={religious.summary}
         religiousSubView={religiousSubView}
         onSelectReligiousSubView={handleSafeSelectReligiousSubView}
       />
@@ -3136,7 +3281,7 @@ export default function App() {
         className="app-workspace"
         style={{ '--sidebar-width': `${sidebarWidth}px` }}
       >
-        <Sidebar
+        <ReligiousSidebarBridge
           onStartResize={handleStartSidebarResize}
           onResetSidebarWidth={handleResetSidebarWidth}
           mobileOpen={mobileSidebarOpen}
@@ -3168,7 +3313,6 @@ export default function App() {
           onOpenManageModes={() => setIsManageModesOpen(true)}
           religiousSubView={religiousSubView}
           onSelectReligiousSubView={handleSafeSelectReligiousSubView}
-          religiousSummary={religious.summary}
         />
 
         {activeMode === 'religious' ? (
@@ -3182,13 +3326,11 @@ export default function App() {
                 </section>
               }
             >
-              <ReligiousModeView
+              <ReligiousModeViewBridge
                 userId={userId}
                 userEmail={userEmail}
                 subView={religiousSubView}
                 onChangeSubView={handleSafeSelectReligiousSubView}
-                religious={religious}
-                todayISO={todayISO}
                 highlightedGuidanceDate={highlightedGuidanceDate}
                 onClearHighlightedDate={() => setHighlightedGuidanceDate(null)}
                 onSettingsGuardRef={settingsGuardRef}
@@ -3212,17 +3354,16 @@ export default function App() {
               onEditTask={handleOpenEditTask}
               onToggleDone={handleToggleDone}
               prayerStrip={
-                religiousEnabled && religious.settings.showFocusStrip ? (
-                  <MyFocusPrayerStrip
-                    schedule={religious.schedule}
-                    todayLogs={religious.todayLogs}
-                    todayISO={todayISO}
-                    onSetPrayerStatus={religious.handleSetPrayerStatus}
-                    onOpenReligiousMode={(sub = 'today') => {
-                      handleSelectMode('religious');
-                      setReligiousSubView(sub);
-                    }}
-                  />
+                religiousEnabled ? (
+                  <Suspense fallback={null}>
+                    <ReligiousFocusStripBridge
+                      onOpenReligiousMode={(sub = 'today') => {
+                        handleSelectMode('religious');
+                        setReligiousSubView(sub);
+                      }}
+                      showToast={showToast}
+                    />
+                  </Suspense>
                 ) : null
               }
             />
@@ -3349,9 +3490,10 @@ export default function App() {
         onSelectTask={handleOpenEditTask}
         onApplyTemplate={handleUseTemplate}
         enabledModes={enabledModes}
+        activeMode={activeMode}
         onSelectMode={handleSelectMode}
         onOpenManageModes={() => setIsManageModesOpen(true)}
-        onSelectReligiousSubView={setReligiousSubView}
+        onSelectReligiousSubView={handleSafeSelectReligiousSubView}
       />
 
       <ManageModesModal
@@ -3366,12 +3508,6 @@ export default function App() {
       <SettingsUnsavedModal
         isOpen={Boolean(pendingSettingsNav)}
         onKeepEditing={() => setPendingSettingsNav(null)}
-        onKeepAsDraft={() => {
-          settingsGuardRef.current?.keepAsDraft?.();
-          const action = pendingSettingsNav;
-          setPendingSettingsNav(null);
-          action?.();
-        }}
         onDiscard={() => {
           settingsGuardRef.current?.discard?.();
           const action = pendingSettingsNav;
@@ -3379,7 +3515,12 @@ export default function App() {
           action?.();
         }}
         onSaveAndLeave={async () => {
-          await settingsGuardRef.current?.saveAll?.();
+          const ok = await settingsGuardRef.current?.saveAll?.();
+          if (ok === false) {
+            // Stay on Settings and keep drafts if saving failed!
+            setPendingSettingsNav(null);
+            return;
+          }
           const action = pendingSettingsNav;
           setPendingSettingsNav(null);
           action?.();
@@ -3420,5 +3561,6 @@ export default function App() {
         onDismiss={dismissToast}
       />
     </div>
+    </ReligiousProvider>
   );
 }

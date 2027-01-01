@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, Search } from 'lucide-react';
 import {
   computeDropdownPosition,
   findSelectedOptionIndex,
@@ -34,17 +34,35 @@ export default function CustomSelect({
   className = '',
   menuClassName = '',
   maxMenuHeight = 240,
+  searchable = false,
+  searchPlaceholder = 'Search…',
 }) {
   const wrapRef = useRef(null);
   const triggerRef = useRef(null);
   const menuRef = useRef(null);
+  const searchInputRef = useRef(null);
   const listboxId = useId();
 
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [menuStyle, setMenuStyle] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
-  const selectedIndex = findSelectedOptionIndex(options, value);
+  const filteredOptions = useMemo(() => {
+    if (!searchable) return options;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((opt) => {
+      if (!opt) return false;
+      const haystack = [opt.label, opt.meta, opt.searchTerms, String(opt.value)]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [searchable, options, searchQuery]);
+
+  const selectedIndex = findSelectedOptionIndex(filteredOptions, value);
   const selectedOption = options.find((opt) => opt && opt.value === value) || null;
 
   const updateMenuPosition = useCallback(() => {
@@ -77,7 +95,19 @@ export default function CustomSelect({
       return;
     }
     updateMenuPosition();
-  }, [open, disabled, updateMenuPosition, options.length]);
+  }, [open, disabled, updateMenuPosition, filteredOptions.length]);
+
+  useEffect(() => {
+    if (!open) {
+      setSearchQuery('');
+      return;
+    }
+    if (searchable) {
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus({ preventScroll: true });
+      });
+    }
+  }, [open, searchable]);
 
   useEffect(() => {
     if (disabled && open) {
@@ -87,10 +117,11 @@ export default function CustomSelect({
 
   const closeMenu = useCallback((restoreFocus = true) => {
     setOpen(false);
+    setSearchQuery('');
     if (restoreFocus) {
       triggerRef.current?.focus({ preventScroll: true });
     }
-  }, [maxMenuHeight]);
+  }, []);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -160,8 +191,12 @@ export default function CustomSelect({
 
   const openMenu = (initialIdx = selectedIndex) => {
     if (disabled || options.length === 0) return;
-    triggerRef.current?.focus({ preventScroll: true });
-    setActiveIndex(initialIdx >= 0 ? initialIdx : 0);
+    setSearchQuery('');
+    if (!searchable) {
+      triggerRef.current?.focus({ preventScroll: true });
+    }
+    const idx = findSelectedOptionIndex(options, value);
+    setActiveIndex(initialIdx >= 0 ? initialIdx : idx >= 0 ? idx : 0);
     setOpen(true);
   };
 
@@ -215,15 +250,15 @@ export default function CustomSelect({
     if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Home' || key === 'End') {
       event.preventDefault();
       event.stopPropagation();
-      const next = getNextOptionIndex(activeIndex, key, options.length);
+      const next = getNextOptionIndex(activeIndex, key, filteredOptions.length);
       setActiveIndex(next);
       return;
     }
 
-    if (key === 'Enter' || key === ' ') {
+    if (key === 'Enter' || (key === ' ' && !isEditableTarget(event.target))) {
       event.preventDefault();
       event.stopPropagation();
-      const target = options[activeIndex] || options[selectedIndex];
+      const target = filteredOptions[activeIndex] || filteredOptions[selectedIndex];
       if (target) {
         commitOption(target);
       } else {
@@ -245,7 +280,7 @@ export default function CustomSelect({
   };
 
   const activeDescendant =
-    open && activeIndex >= 0 && options[activeIndex]
+    open && activeIndex >= 0 && filteredOptions[activeIndex]
       ? `${listboxId}-opt-${activeIndex}`
       : undefined;
 
@@ -298,64 +333,93 @@ export default function CustomSelect({
       {open &&
         !disabled &&
         createPortal(
-          <ul
+          <div
             ref={menuRef}
-            id={listboxId}
-            role="listbox"
-            aria-label={ariaLabel}
-            aria-labelledby={ariaLabelledBy}
-            className={`custom-select-menu${menuClassName ? ` ${menuClassName}` : ''}`}
+            className={`custom-select-menu${searchable ? ' is-searchable' : ''}${menuClassName ? ` ${menuClassName}` : ''}`}
             style={menuStyle || undefined}
             onMouseDown={(e) => {
-              // Prevent trigger blur when clicking menu padding or scrollbar
-              e.preventDefault();
+              // Prevent trigger blur when clicking menu padding or scrollbar, while letting search input focus normally
+              if (e.target.tagName !== 'INPUT') {
+                e.preventDefault();
+              }
             }}
             onKeyDown={handleKeyDown}
           >
-            {options.map((opt, idx) => {
-              const isSelected = opt.value === value;
-              const isActive = idx === activeIndex;
-              return (
-                <li
-                  key={`${opt.value}-${idx}`}
-                  id={`${listboxId}-opt-${idx}`}
-                  data-option-index={idx}
-                  role="option"
-                  aria-selected={isSelected}
-                  className={`custom-select-option${isSelected ? ' is-selected' : ''}${
-                    isActive ? ' is-active' : ''
-                  }${opt.dividerBefore ? ' has-divider-before' : ''}`}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onMouseDown={(e) => {
-                    // Prevent trigger blur before click commits
-                    e.preventDefault();
+            {searchable && (
+              <div className="custom-select-search-wrap">
+                <Search size={13} className="custom-select-search-icon" aria-hidden="true" />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  className="custom-select-search-input"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setActiveIndex(0);
                   }}
-                  onClick={() => commitOption(opt)}
-                >
-                  <span className="custom-select-option-main">
-                    {opt.icon ? (
-                      <span className="custom-select-icon" aria-hidden="true">
-                        {opt.icon}
-                      </span>
-                    ) : opt.avatarUrl ? (
-                      <img src={opt.avatarUrl} alt="" className="v2-mini-avatar" />
-                    ) : opt.avatarInitial ? (
-                      <span className="v2-mini-avatar-fallback" aria-hidden="true">
-                        {opt.avatarInitial}
-                      </span>
-                    ) : null}
-                    <span className="custom-select-option-text">
-                      <span className="custom-select-option-label">{opt.label}</span>
-                      {opt.meta && <span className="custom-select-option-meta">{opt.meta}</span>}
-                    </span>
-                  </span>
-                  {isSelected && (
-                    <Check size={14} className="custom-select-check" aria-hidden="true" />
-                  )}
+                  placeholder={searchPlaceholder}
+                  aria-label={searchPlaceholder}
+                />
+              </div>
+            )}
+            <ul
+              id={listboxId}
+              role="listbox"
+              aria-label={ariaLabel}
+              aria-labelledby={ariaLabelledBy}
+              className="custom-select-listbox"
+            >
+              {filteredOptions.length === 0 ? (
+                <li className="custom-select-empty" role="presentation">
+                  No matches found
                 </li>
-              );
-            })}
-          </ul>,
+              ) : (
+                filteredOptions.map((opt, idx) => {
+                  const isSelected = opt.value === value;
+                  const isActive = idx === activeIndex;
+                  return (
+                    <li
+                      key={`${opt.value}-${idx}`}
+                      id={`${listboxId}-opt-${idx}`}
+                      data-option-index={idx}
+                      role="option"
+                      aria-selected={isSelected}
+                      className={`custom-select-option${isSelected ? ' is-selected' : ''}${
+                        isActive ? ' is-active' : ''
+                      }${opt.dividerBefore ? ' has-divider-before' : ''}`}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onMouseDown={(e) => {
+                        // Prevent trigger blur before click commits
+                        e.preventDefault();
+                      }}
+                      onClick={() => commitOption(opt)}
+                    >
+                      <span className="custom-select-option-main">
+                        {opt.icon ? (
+                          <span className="custom-select-icon" aria-hidden="true">
+                            {opt.icon}
+                          </span>
+                        ) : opt.avatarUrl ? (
+                          <img src={opt.avatarUrl} alt="" className="v2-mini-avatar" />
+                        ) : opt.avatarInitial ? (
+                          <span className="v2-mini-avatar-fallback" aria-hidden="true">
+                            {opt.avatarInitial}
+                          </span>
+                        ) : null}
+                        <span className="custom-select-option-text">
+                          <span className="custom-select-option-label">{opt.label}</span>
+                          {opt.meta && <span className="custom-select-option-meta">{opt.meta}</span>}
+                        </span>
+                      </span>
+                      {isSelected && (
+                        <Check size={14} className="custom-select-check" aria-hidden="true" />
+                      )}
+                    </li>
+                  );
+                })
+              )}
+            </ul>
+          </div>,
           triggerRef.current?.closest('dialog') || document.body,
         )}
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Ban,
   Bell,
@@ -13,6 +13,7 @@ import {
   Unlock,
   UserPlus,
 } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 
 function formatRelativeTime(isoString) {
   if (!isoString) return '';
@@ -46,6 +47,8 @@ const TYPE_META = {
   masjid_reminder: { icon: Building2, tone: 'masjid' },
 };
 
+const RELIGIOUS_TYPES = new Set(['daily_guidance', 'waqt_started', 'masjid_reminder']);
+
 export default function NotificationsPopover({
   notifications = [],
   unreadCount = 0,
@@ -55,7 +58,30 @@ export default function NotificationsPopover({
   onOpenGuidance,
 }) {
   const [open, setOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState('all');
   const wrapRef = useRef(null);
+
+  const religiousCount = useMemo(
+    () => notifications.filter((n) => RELIGIOUS_TYPES.has(n.type)).length,
+    [notifications],
+  );
+  const religiousUnread = useMemo(
+    () => notifications.filter((n) => RELIGIOUS_TYPES.has(n.type) && !n.read_at).length,
+    [notifications],
+  );
+  const taskUnread = useMemo(
+    () => notifications.filter((n) => !RELIGIOUS_TYPES.has(n.type) && !n.read_at).length,
+    [notifications],
+  );
+  const filteredNotifications = useMemo(() => {
+    if (activeTab === 'religious') {
+      return notifications.filter((n) => RELIGIOUS_TYPES.has(n.type));
+    }
+    if (activeTab === 'tasks') {
+      return notifications.filter((n) => !RELIGIOUS_TYPES.has(n.type));
+    }
+    return notifications;
+  }, [notifications, activeTab]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -137,14 +163,46 @@ export default function NotificationsPopover({
             )}
           </div>
 
+          {religiousCount > 0 && (
+            <div className="v2-notif-tabs" role="tablist" aria-label="Filter notifications">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'all'}
+                className={`v2-notif-tab${activeTab === 'all' ? ' is-active' : ''}`}
+                onClick={() => setActiveTab('all')}
+              >
+                All{unreadCount > 0 ? ` (${unreadCount})` : ''}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'religious'}
+                className={`v2-notif-tab${activeTab === 'religious' ? ' is-active' : ''}`}
+                onClick={() => setActiveTab('religious')}
+              >
+                Prayers &amp; Guidance{religiousUnread > 0 ? ` (${religiousUnread})` : ''}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'tasks'}
+                className={`v2-notif-tab${activeTab === 'tasks' ? ' is-active' : ''}`}
+                onClick={() => setActiveTab('tasks')}
+              >
+                Tasks{taskUnread > 0 ? ` (${taskUnread})` : ''}
+              </button>
+            </div>
+          )}
+
           <div className="v2-notif-list">
-            {notifications.length === 0 ? (
+            {filteredNotifications.length === 0 ? (
               <div className="v2-notif-empty">
                 <Bell size={20} aria-hidden="true" />
-                <p>No notifications yet.</p>
+                <p>No notifications in this tab.</p>
               </div>
             ) : (
-              notifications.map((n) => {
+              filteredNotifications.map((n) => {
                 const isUnread = !n.read_at;
                 const meta = TYPE_META[n.type] || { icon: Bell, tone: 'default' };
                 const Icon = meta.icon;
@@ -166,7 +224,9 @@ export default function NotificationsPopover({
                         {n.actor_email && <span className="v2-notif-actor">{n.actor_email}</span>}
                         <span className="v2-notif-time">{formatRelativeTime(n.created_at)}</span>
                         {n.type === 'daily_guidance' && (
-                          <span className="v2-notif-vault-tag">View in Vault</span>
+                          <span className="v2-notif-vault-tag">
+                            {n.isToday ? "Open Today's Guidance" : 'View in Vault'}
+                          </span>
                         )}
                         {(n.type === 'waqt_started' || n.type === 'masjid_reminder') && (
                           <span className="v2-notif-vault-tag">Open Prayers</span>

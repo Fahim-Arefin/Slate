@@ -52,6 +52,7 @@ export default function useKeyboardShortcuts({
       }
 
       if (isModalOpen || mobileSidebarOpen) return;
+      if (typeof document !== 'undefined' && document.querySelector('dialog[open]')) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (isEditableTarget(event.target)) return;
 

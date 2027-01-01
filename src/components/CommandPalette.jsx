@@ -12,6 +12,7 @@ import {
   Folder,
   Kanban,
   List,
+  ListChecks,
   MoonStar,
   Plus,
   Search,
@@ -36,6 +37,7 @@ export default function CommandPalette({
   onSelectTask,
   onApplyTemplate,
   enabledModes = ['core'],
+  activeMode = 'core',
   onSelectMode,
   onOpenManageModes,
   onSelectReligiousSubView,
@@ -257,6 +259,17 @@ export default function CommandPalette({
               },
             },
             {
+              id: 'mode-religious-qada',
+              label: 'Religious Mode: Qada Make-Up Queue',
+              hint: 'Prayers',
+              icon: ListChecks,
+              keywords: 'qada queue missed owed make up prayer backlog',
+              onSelect: () => {
+                onSelectMode?.('religious');
+                onSelectReligiousSubView?.('qada');
+              },
+            },
+            {
               id: 'mode-religious-guidance',
               label: 'Religious Mode: Daily Guidance',
               hint: 'Guidance',
@@ -334,16 +347,28 @@ export default function CommandPalette({
       },
     ].filter((item) => matches(item.label, item.hint, item.keywords));
 
-    return [
-      { key: 'actions', heading: 'Quick Actions', items: quickActions },
-      { key: 'modes', heading: 'Modes', items: modeItems },
-      { key: 'projects', heading: 'Projects', items: projectItems },
-      { key: 'collabs', heading: 'Collaborations', items: collabItems },
-      { key: 'templates', heading: 'Task Templates', items: templateItems },
-      { key: 'tasks', heading: 'Tasks', items: taskItems },
-    ].filter((g) => g.items.length > 0);
+    return (
+      activeMode === 'religious'
+        ? [
+            { key: 'modes', heading: 'Religious Mode & Modes', items: modeItems },
+            { key: 'actions', heading: 'Quick Actions', items: quickActions },
+            { key: 'projects', heading: 'Projects', items: projectItems },
+            { key: 'collabs', heading: 'Collaborations', items: collabItems },
+            { key: 'templates', heading: 'Task Templates', items: templateItems },
+            { key: 'tasks', heading: 'Tasks', items: taskItems },
+          ]
+        : [
+            { key: 'actions', heading: 'Quick Actions', items: quickActions },
+            { key: 'modes', heading: 'Modes', items: modeItems },
+            { key: 'projects', heading: 'Projects', items: projectItems },
+            { key: 'collabs', heading: 'Collaborations', items: collabItems },
+            { key: 'templates', heading: 'Task Templates', items: templateItems },
+            { key: 'tasks', heading: 'Tasks', items: taskItems },
+          ]
+    ).filter((g) => g.items.length > 0);
   }, [
     query,
+    activeMode,
     projects,
     collabProjects,
     templates,

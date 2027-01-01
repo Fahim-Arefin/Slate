@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { Check, PenLine, ShieldAlert, Sparkles, Trash2, Users, X } from 'lucide-react';
-import NumericStepper from './NumericStepper';
+import { useEffect, useState } from 'react';
+import { Check, ShieldAlert, Trash2, User, Users, X } from 'lucide-react';
+import { useNativeDialog } from '../../hooks/useNativeDialog';
+import RakatEditorPanel from './components/RakatEditorPanel';
 import {
-  EXCUSE_QUICK_REASON_GROUPS,
-  PRAYER_RAKAT_PRESETS,
-  getTotalRakats,
-  hasLoggedRakats,
+  SHARIAH_EXCUSE_REASONS,
+  formatFriendlyDate,
+  isFridayISO,
   normalizeRakats,
 } from './prayerTimes';
 
@@ -13,7 +13,10 @@ const STATUS_LABELS = {
   on_time: 'On Time',
   qada: 'Qada',
   excused: 'Excused',
+  missed: 'Missed',
 };
+
+const VALID_EXCUSE_LABELS = new Set(SHARIAH_EXCUSE_REASONS.map((r) => r.label));
 
 export default function PrayerStatusPickerModal({
   isOpen,
@@ -21,95 +24,60 @@ export default function PrayerStatusPickerModal({
   prayerId = '',
   prayerLabel = '',
   prayerArabic = '',
+  isJumuah = false,
   currentStatus = null,
   currentExcuseNote = '',
   currentRakats = null,
   currentInJamaat = false,
   onSelectStatus,
   onCancel,
+  onClose,
 }) {
-  const dialogRef = useRef(null);
+  const handleClose = onCancel || onClose;
   const [selectedStatus, setSelectedStatus] = useState(currentStatus);
-  const [showExcuseForm, setShowExcuseForm] = useState(false);
-  const [note, setNote] = useState('');
-  const [error, setError] = useState('');
+  const [selectedExcuseReason, setSelectedExcuseReason] = useState('');
   const [rakatsDraft, setRakatsDraft] = useState(() => normalizeRakats(currentRakats));
-  const [editingRakats, setEditingRakats] = useState(false);
   const [inJamaatDraft, setInJamaatDraft] = useState(
     () => currentStatus === 'on_time' && Boolean(currentInJamaat),
   );
 
-  const preset = PRAYER_RAKAT_PRESETS[prayerId] || { fard: 2, sunnah: 2, nafl: 0, label: '2 Fard · 2 Sunnah' };
-  const initialNormalized = normalizeRakats(currentRakats);
-  const hasSavedRakats = hasLoggedRakats(initialNormalized);
-  const draftHasRakats = hasLoggedRakats(rakatsDraft);
+  const dialogRef = useNativeDialog({
+    isOpen,
+    onClose: () => handleClose?.(),
+    allowLightDismiss: true,
+  });
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
     if (isOpen) {
       setSelectedStatus(currentStatus || null);
-      setShowExcuseForm(false);
-      setNote(currentExcuseNote || '');
-      setError('');
+      const matched = VALID_EXCUSE_LABELS.has(currentExcuseNote) ? currentExcuseNote : '';
+      setSelectedExcuseReason(matched);
       setRakatsDraft(normalizeRakats(currentRakats));
-      setEditingRakats(false);
       setInJamaatDraft(currentStatus === 'on_time' && Boolean(currentInJamaat));
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
     }
   }, [isOpen, currentStatus, currentExcuseNote, currentRakats, currentInJamaat]);
 
-  // Light-dismiss fallback for browsers without <dialog closedby="any">
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return undefined;
-
-    const isOutside = (event) => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom
+  const handleSave = () => {
+    if (!selectedStatus) return;
+    if (selectedStatus === 'excused') {
+      if (!selectedExcuseReason) return;
+      onSelectStatus?.(
+        'excused',
+        selectedExcuseReason,
+        { fard: null, sunnah: null, nafl: null, witr: null },
+        false,
       );
-    };
-
-    let pressedOutside = false;
-    const handlePointerDown = (event) => {
-      pressedOutside = isOutside(event);
-    };
-    const handlePointerUp = (event) => {
-      if (pressedOutside && isOutside(event)) {
-        dialog.close();
-      }
-      pressedOutside = false;
-    };
-
-    dialog.addEventListener('pointerdown', handlePointerDown);
-    dialog.addEventListener('pointerup', handlePointerUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', handlePointerDown);
-      dialog.removeEventListener('pointerup', handlePointerUp);
-    };
-  }, []);
-
-  const handleSaveExcused = (event) => {
-    event.preventDefault();
-    const cleaned = note.trim();
-    if (cleaned.length < 3) {
-      setError('Please write a short reason (at least 3 characters) to mark as Excused.');
       return;
     }
-    onSelectStatus?.('excused', cleaned, { fard: null, sunnah: null, nafl: null }, false);
-  };
-
-  const handleSaveNormal = () => {
-    if (!selectedStatus || selectedStatus === 'excused') return;
+    if (selectedStatus === 'missed') {
+      onSelectStatus?.(
+        'missed',
+        '',
+        { fard: null, sunnah: null, nafl: null, witr: null },
+        false,
+      );
+      return;
+    }
     onSelectStatus?.(
       selectedStatus,
       '',
@@ -119,8 +87,13 @@ export default function PrayerStatusPickerModal({
   };
 
   const canShowRakats = selectedStatus === 'on_time' || selectedStatus === 'qada';
-  const showDisplayBreakdown =
-    canShowRakats && !editingRakats && draftHasRakats && !showExcuseForm;
+  const effectiveIsJumuah = Boolean(
+    isJumuah || (prayerId === 'dhuhr' && isFridayISO(dateISO)),
+  );
+  const displayLabel = effectiveIsJumuah ? "Jumu'ah" : prayerLabel;
+  const displayArabic = effectiveIsJumuah ? 'الجمعة' : prayerArabic;
+  const saveDisabled =
+    !selectedStatus || (selectedStatus === 'excused' && !selectedExcuseReason);
 
   return (
     <dialog
@@ -128,26 +101,28 @@ export default function PrayerStatusPickerModal({
       className="modes-dialog rel-modal-dialog"
       aria-labelledby="status-picker-title"
       closedby="any"
-      onClose={() => onCancel?.()}
+      onClose={() => handleClose?.()}
     >
       <div className="modes-dialog-shell">
         <header className="modes-dialog-header">
           <div className="modes-dialog-title-wrap">
-            <h1 id="status-picker-title" className="modes-dialog-title rel-modal-title-row">
-              <span>{prayerLabel}</span>
-              {prayerArabic && (
+            <h2 id="status-picker-title" className="modes-dialog-title rel-modal-title-row">
+              <span>{displayLabel}</span>
+              {displayArabic && (
                 <span className="arabic-text prayer-row-arabic" dir="rtl" lang="ar">
-                  {prayerArabic}
+                  {displayArabic}
                 </span>
               )}
+              {effectiveIsJumuah && <span className="tc-inline-tag is-active">Friday</span>}
               {currentStatus && (
                 <span className={`prayer-state-badge is-${currentStatus}`}>
                   {STATUS_LABELS[currentStatus] || currentStatus}
                 </span>
               )}
-            </h1>
+            </h2>
             <p className="modes-dialog-subtitle">
-              {dateISO} · Choose status directly and view or edit optional Fard, Sunnah &amp; Nafl rakats.
+              {formatFriendlyDate(dateISO)} · Update status and optional{' '}
+              {prayerId === 'isha' ? 'Fard, Sunnah, Nafl & Witr' : 'Fard, Sunnah & Nafl'} rakats.
             </p>
           </div>
           <button
@@ -166,14 +141,10 @@ export default function PrayerStatusPickerModal({
             <button
               type="button"
               className={`status-picker-btn is-on_time${
-                selectedStatus === 'on_time' && !showExcuseForm ? ' is-selected' : ''
+                selectedStatus === 'on_time' ? ' is-selected' : ''
               }`}
-              aria-pressed={selectedStatus === 'on_time' && !showExcuseForm}
-              onClick={() => {
-                setSelectedStatus('on_time');
-                setShowExcuseForm(false);
-                setError('');
-              }}
+              aria-pressed={selectedStatus === 'on_time'}
+              onClick={() => setSelectedStatus('on_time')}
             >
               <span className="status-picker-icon">
                 <Check size={16} strokeWidth={2.8} aria-hidden="true" />
@@ -187,14 +158,12 @@ export default function PrayerStatusPickerModal({
             <button
               type="button"
               className={`status-picker-btn is-qada${
-                selectedStatus === 'qada' && !showExcuseForm ? ' is-selected' : ''
+                selectedStatus === 'qada' ? ' is-selected' : ''
               }`}
-              aria-pressed={selectedStatus === 'qada' && !showExcuseForm}
+              aria-pressed={selectedStatus === 'qada'}
               onClick={() => {
                 setSelectedStatus('qada');
                 setInJamaatDraft(false);
-                setShowExcuseForm(false);
-                setError('');
               }}
             >
               <span className="status-picker-icon">Q</span>
@@ -207,25 +176,38 @@ export default function PrayerStatusPickerModal({
             <button
               type="button"
               className={`status-picker-btn is-excused${
-                selectedStatus === 'excused' || showExcuseForm ? ' is-selected' : ''
+                selectedStatus === 'excused' ? ' is-selected' : ''
               }`}
-              aria-pressed={selectedStatus === 'excused' || showExcuseForm}
-              onClick={() => {
-                setSelectedStatus('excused');
-                setShowExcuseForm(true);
-                setEditingRakats(false);
-                setError('');
-              }}
+              aria-pressed={selectedStatus === 'excused'}
+              onClick={() => setSelectedStatus('excused')}
             >
               <span className="status-picker-icon">E</span>
               <span className="status-picker-copy">
                 <strong>Excused</strong>
-                <small>Requires a short note</small>
+                <small>Shar&apos;i exemption (no Qada)</small>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`status-picker-btn is-missed${
+                selectedStatus === 'missed' ? ' is-selected' : ''
+              }`}
+              aria-pressed={selectedStatus === 'missed'}
+              onClick={() => {
+                setSelectedStatus('missed');
+                setInJamaatDraft(false);
+              }}
+            >
+              <span className="status-picker-icon">M</span>
+              <span className="status-picker-copy">
+                <strong>Missed (Owed)</strong>
+                <small>Adds to Qada queue</small>
               </span>
             </button>
           </div>
 
-          {canShowRakats && !showExcuseForm && (() => {
+          {canShowRakats && (() => {
             const isQada = selectedStatus === 'qada';
             const jamaatChecked = selectedStatus === 'on_time' && inJamaatDraft;
             return (
@@ -234,284 +216,92 @@ export default function PrayerStatusPickerModal({
                   <div className="picker-jamaat-copy">
                     <Users size={14} className="picker-jamaat-icon" aria-hidden="true" />
                     <div>
-                      <span className="picker-jamaat-title">Prayed in Jama&apos;at</span>
+                      <span className="picker-jamaat-title">Congregation</span>
                       <small className="picker-jamaat-sub">
                         {isQada
-                          ? "Qada prayers are prayed solo — Jama'at is disabled"
-                          : 'Mosque or group congregation (optional)'}
+                          ? 'Qada prayers are offered solo'
+                          : 'Choose whether you prayed solo or in congregation'}
                       </small>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    disabled={isQada}
-                    aria-checked={jamaatChecked}
-                    className={`jamaat-toggle-btn${jamaatChecked ? ' is-active' : ''}`}
-                    title={
-                      isQada
-                        ? "Qada prayers are prayed solo (Jama'at disabled)"
-                        : undefined
-                    }
-                    onClick={() => {
-                      if (isQada) return;
-                      setInJamaatDraft((prev) => !prev);
-                    }}
+                  <div
+                    className="picker-congregation-seg"
+                    role="group"
+                    aria-label="Congregation mode"
                   >
-                    {isQada ? (
-                      <span>Solo (Qada)</span>
-                    ) : jamaatChecked ? (
-                      <>
-                        <Check size={12} strokeWidth={2.8} aria-hidden="true" />
-                        <span>In Jama&apos;at</span>
-                      </>
-                    ) : (
-                      <span>No (Solo)</span>
-                    )}
-                  </button>
-                </div>
-
-                <div className="picker-rakat-section">
-              <div className="picker-rakat-head">
-                <span className="picker-rakat-title">Rakats Performed (Optional)</span>
-                {showDisplayBreakdown ? (
-                  <button
-                    type="button"
-                    className="guidance-note-btn"
-                    onClick={() => setEditingRakats(true)}
-                  >
-                    <PenLine size={12} aria-hidden="true" />
-                    <span>Edit Rakats</span>
-                  </button>
-                ) : !editingRakats ? (
-                  <div className="picker-rakat-quick-row">
                     <button
                       type="button"
-                      className="rel-quick-chip"
+                      className={`picker-seg-btn${!jamaatChecked ? ' is-active is-solo' : ''}`}
+                      aria-pressed={!jamaatChecked}
+                      onClick={() => setInJamaatDraft(false)}
+                    >
+                      <User size={12} aria-hidden="true" />
+                      <span>Solo</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isQada}
+                      className={`picker-seg-btn${jamaatChecked ? ' is-active is-jamaat' : ''}`}
+                      aria-pressed={jamaatChecked}
                       onClick={() => {
-                        setRakatsDraft({
-                          fard: preset.fard,
-                          sunnah: preset.sunnah,
-                          nafl: preset.nafl,
-                        });
+                        if (!isQada) setInJamaatDraft(true);
                       }}
                     >
-                      <Sparkles size={11} aria-hidden="true" />
-                      <span>Use standard: {preset.label}</span>
+                      <Users size={12} aria-hidden="true" />
+                      <span>In Jama&apos;at</span>
                     </button>
-                    <button
-                      type="button"
-                      className="guidance-note-btn"
-                      onClick={() => {
-                        if (!draftHasRakats) {
-                          setRakatsDraft({
-                            fard: preset.fard,
-                            sunnah: preset.sunnah,
-                            nafl: preset.nafl,
-                          });
-                        }
-                        setEditingRakats(true);
-                      }}
-                    >
-                      <span>{hasSavedRakats ? 'Edit Rakats' : '+ Log Rakats'}</span>
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-
-              {showDisplayBreakdown && (
-                <div className="picker-rakat-summary" aria-label="Logged rakats breakdown">
-                  <div className="picker-rakat-tile is-fard">
-                    <span className="picker-rakat-tile-label">Fard</span>
-                    <strong className="picker-rakat-tile-val">{rakatsDraft.fard ?? 0}</strong>
-                  </div>
-                  <div className="picker-rakat-tile is-sunnah">
-                    <span className="picker-rakat-tile-label">Sunnah</span>
-                    <strong className="picker-rakat-tile-val">{rakatsDraft.sunnah ?? 0}</strong>
-                  </div>
-                  <div className="picker-rakat-tile is-nafl">
-                    <span className="picker-rakat-tile-label">Nafl</span>
-                    <strong className="picker-rakat-tile-val">{rakatsDraft.nafl ?? 0}</strong>
-                  </div>
-                  <div className="picker-rakat-tile is-total">
-                    <span className="picker-rakat-tile-label">Total</span>
-                    <strong className="picker-rakat-tile-val">{getTotalRakats(rakatsDraft)}</strong>
                   </div>
                 </div>
-              )}
 
-              {!showDisplayBreakdown && !editingRakats && (
-                <p className="picker-rakat-empty">
-                  No rakats logged for this prayer yet. You can save the status as-is or optionally
-                  record Fard, Sunnah, and Nafl counts.
-                </p>
-              )}
-
-              {editingRakats && (
-                <div className="prayer-rakat-editor picker-rakat-editor">
-                  <div className="rakat-editor-grid">
-                    <div className="rakat-editor-field">
-                      <label htmlFor="picker-rakat-fard">Fard</label>
-                      <NumericStepper
-                        id="picker-rakat-fard"
-                        value={rakatsDraft.fard ?? 0}
-                        min={0}
-                        max={20}
-                        compact
-                        ariaLabel={`${prayerLabel} Fard rakats`}
-                        onChange={(val) => setRakatsDraft((prev) => ({ ...prev, fard: val }))}
-                      />
-                    </div>
-                    <div className="rakat-editor-field">
-                      <label htmlFor="picker-rakat-sunnah">Sunnah</label>
-                      <NumericStepper
-                        id="picker-rakat-sunnah"
-                        value={rakatsDraft.sunnah ?? 0}
-                        min={0}
-                        max={30}
-                        compact
-                        ariaLabel={`${prayerLabel} Sunnah rakats`}
-                        onChange={(val) => setRakatsDraft((prev) => ({ ...prev, sunnah: val }))}
-                      />
-                    </div>
-                    <div className="rakat-editor-field">
-                      <label htmlFor="picker-rakat-nafl">Nafl</label>
-                      <NumericStepper
-                        id="picker-rakat-nafl"
-                        value={rakatsDraft.nafl ?? 0}
-                        min={0}
-                        max={50}
-                        compact
-                        ariaLabel={`${prayerLabel} Nafl rakats`}
-                        onChange={(val) => setRakatsDraft((prev) => ({ ...prev, nafl: val }))}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="rakat-editor-actions">
-                    <button
-                      type="button"
-                      className="rel-quick-chip"
-                      onClick={() =>
-                        setRakatsDraft({
-                          fard: preset.fard,
-                          sunnah: preset.sunnah,
-                          nafl: preset.nafl,
-                        })
-                      }
-                    >
-                      Use Standard ({preset.label})
-                    </button>
-                    <div className="rakat-editor-right">
-                      {draftHasRakats && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => {
-                            setRakatsDraft({ fard: null, sunnah: null, nafl: null });
-                            setEditingRakats(false);
-                          }}
-                        >
-                          Clear Rakats
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => setEditingRakats(false)}
-                      >
-                        Done
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-              </div>
+                <RakatEditorPanel
+                  prayerId={prayerId}
+                  prayerLabel={displayLabel}
+                  isJumuah={effectiveIsJumuah}
+                  value={rakatsDraft}
+                  onChange={setRakatsDraft}
+                  idPrefix="picker-rakat"
+                />
               </>
             );
           })()}
 
-          {currentStatus === 'excused' && currentExcuseNote && !showExcuseForm && (
-            <div className="prayer-excuse-preview-box">
-              <span>
-                <strong>Saved excuse note:</strong> {currentExcuseNote}
-              </span>
-              <button
-                type="button"
-                className="religious-link-btn"
-                onClick={() => {
-                  setSelectedStatus('excused');
-                  setShowExcuseForm(true);
-                }}
-              >
-                Edit note
-              </button>
-            </div>
-          )}
-
-          {showExcuseForm && (
-            <form
-              id="status-picker-excuse-form"
-              className="status-picker-excuse-form"
-              onSubmit={handleSaveExcused}
-            >
+          {selectedStatus === 'excused' && (
+            <div className="status-picker-excuse-form">
               <div className="status-picker-excuse-head">
-                <ShieldAlert size={14} className="religious-accent-icon" aria-hidden="true" />
-                <span>Why is {prayerLabel} excused? (Required)</span>
+                <ShieldAlert size={14} className="shariah-excuse-icon" aria-hidden="true" />
+                <span>Select a valid Shar&apos;i exemption for {prayerLabel}</span>
               </div>
 
-              <div className="rel-reason-groups" aria-label="Quick reason suggestions">
-                {EXCUSE_QUICK_REASON_GROUPS.map((group) => (
-                  <div key={group.id} className="rel-reason-group">
-                    <span className="rel-reason-group-label">{group.label}</span>
-                    <div className="rel-quick-chips">
-                      {group.reasons.map((reason) => (
-                        <button
-                          key={reason}
-                          type="button"
-                          className={`rel-quick-chip${note.trim() === reason ? ' is-active' : ''}`}
-                          onClick={() => {
-                            setNote(reason);
-                            setError('');
-                          }}
-                        >
-                          {reason}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
+              <div className="shariah-excuse-list" role="radiogroup" aria-label="Valid Shar'i exemptions">
+                {SHARIAH_EXCUSE_REASONS.map((reason) => {
+                  const active = selectedExcuseReason === reason.label;
+                  return (
+                    <button
+                      key={reason.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`shariah-excuse-option${active ? ' is-selected' : ''}`}
+                      onClick={() => setSelectedExcuseReason(reason.label)}
+                    >
+                      <span className="shariah-excuse-radio" aria-hidden="true">
+                        {active && <span className="shariah-excuse-radio-dot" />}
+                      </span>
+                      <span className="shariah-excuse-copy">
+                        <strong>{reason.label}</strong>
+                        <small>{reason.detail}</small>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
 
-              <textarea
-                className={`field-textarea${error ? ' is-invalid' : ''}`}
-                rows={2}
-                maxLength={500}
-                autoFocus
-                value={note}
-                onChange={(e) => {
-                  setNote(e.target.value);
-                  if (error && e.target.value.trim().length >= 3) setError('');
-                }}
-                placeholder="Write a brief private reason…"
-              />
-              {error && <p className="form-error">{error}</p>}
-              <div className="guidance-reflection-actions">
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => {
-                    setShowExcuseForm(false);
-                    setSelectedStatus(currentStatus && currentStatus !== 'excused' ? currentStatus : null);
-                  }}
-                >
-                  Back
-                </button>
-                <button type="submit" className="btn btn-primary btn-sm">
-                  Save as Excused
-                </button>
-              </div>
-            </form>
+              <p className="shariah-excuse-note">
+                Only Shar&apos;i exemptions where Salah is waived and no Qada is owed. If you
+                overslept, forgot, or missed the waqt, choose <strong>Missed (Owed)</strong> or{' '}
+                <strong>Qada</strong> instead.
+              </p>
+            </div>
           )}
         </div>
 
@@ -536,11 +326,12 @@ export default function PrayerStatusPickerModal({
             >
               Cancel
             </button>
-            {canShowRakats && !showExcuseForm && (
+            {selectedStatus && (
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
-                onClick={handleSaveNormal}
+                className="btn rel-btn-primary btn-sm"
+                disabled={saveDisabled}
+                onClick={handleSave}
               >
                 Save {STATUS_LABELS[selectedStatus]}
               </button>

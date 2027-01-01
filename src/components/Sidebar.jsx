@@ -12,6 +12,7 @@ import {
   Folder,
   GripVertical,
   Layers,
+  ListChecks,
   MoonStar,
   Pencil,
   Plus,
@@ -36,6 +37,7 @@ const RELIGIOUS_NAV_GROUPS = [
       { id: 'today', label: "Today's Prayers", icon: MoonStar },
       { id: 'timings', label: 'Prayer Timings', icon: Clock },
       { id: 'history', label: 'Monthly History', icon: Calendar },
+      { id: 'qada', label: 'Qada Queue', icon: ListChecks },
     ],
   },
   {
@@ -203,7 +205,7 @@ export default function Sidebar({
       )}
 
       <aside
-        className={`sidebar${mobileOpen ? ' is-mobile-open' : ''}`}
+        className={`sidebar${mobileOpen ? ' is-mobile-open' : ''}${activeMode === 'religious' ? ' is-religious-mode' : ''}`}
         aria-label="Workspace navigation and projects"
       >
         <div className="sidebar-mobile-header">
@@ -247,11 +249,13 @@ export default function Sidebar({
                     const count =
                       id === 'today' && religiousSummary
                         ? `${religiousSummary.completedCount}/5`
-                        : id === 'vault' && religiousSummary?.vaultCount
-                          ? religiousSummary.vaultCount
-                          : id === 'guidance' && religiousSummary?.hasUnreadGuidance
-                            ? 'New'
-                            : null;
+                        : id === 'qada' && religiousSummary?.missedCount > 0
+                          ? `${religiousSummary.missedCount} owed`
+                          : id === 'vault' && religiousSummary?.vaultCount
+                            ? religiousSummary.vaultCount
+                            : id === 'guidance' && religiousSummary?.hasUnreadGuidance
+                              ? 'New'
+                              : null;
                     return (
                       <button
                         key={id}
@@ -282,8 +286,12 @@ export default function Sidebar({
                 </span>
                 {religiousSummary.nextPrayer && (
                   <span className="religious-sidebar-summary-next">
-                    Next: <strong>{religiousSummary.nextPrayer.label}</strong> in{' '}
-                    {religiousSummary.countdownText}
+                    Next:{' '}
+                    <strong>
+                      {religiousSummary.nextPrayer.displayLabel ||
+                        religiousSummary.nextPrayer.label}
+                    </strong>{' '}
+                    in {religiousSummary.countdownText}
                   </span>
                 )}
                 <span className="religious-sidebar-summary-progress">

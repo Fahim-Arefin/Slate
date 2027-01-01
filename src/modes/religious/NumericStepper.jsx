@@ -20,6 +20,7 @@ export default function NumericStepper({
   compact = false,
   showReset = false,
   resetValue = 0,
+  customBump = null,
   onChange,
 }) {
   const numericVal = Number.isFinite(Number(value)) ? Number(value) : 0;
@@ -42,13 +43,14 @@ export default function NumericStepper({
   }, [numericVal, focused, signed, min, max]);
 
   const commit = (raw) => {
-    const cleaned = String(raw).trim().replace(/[^\d-]/g, '');
-    if (cleaned === '' || cleaned === '-') {
+    const trimmed = String(raw).trim();
+    // Strict integer check: reject malformed strings like "1-2" or "5-" instead of clamping to min
+    if (!/^-?\d+$/.test(trimmed)) {
       const fallback = clampInt(numericVal, min, max);
       setText(formatVal(fallback));
       return;
     }
-    const next = clampInt(cleaned, min, max);
+    const next = clampInt(trimmed, min, max);
     setText(formatVal(next));
     if (next !== numericVal) {
       onChange?.(next);
@@ -56,7 +58,11 @@ export default function NumericStepper({
   };
 
   const bump = (delta) => {
-    const next = clampInt(numericVal + delta, min, max);
+    const rawNext =
+      typeof customBump === 'function'
+        ? customBump(numericVal, delta > 0 ? 1 : -1)
+        : numericVal + delta;
+    const next = clampInt(rawNext, min, max);
     setText(formatVal(next));
     if (next !== numericVal) {
       onChange?.(next);
@@ -64,6 +70,10 @@ export default function NumericStepper({
   };
 
   const handleKeyDown = (event) => {
+    if (event.key === 'Enter') {
+      commit(event.currentTarget.value);
+      return;
+    }
     if (event.key === 'ArrowUp') {
       event.preventDefault();
       bump(event.shiftKey && bigStep ? bigStep : step);

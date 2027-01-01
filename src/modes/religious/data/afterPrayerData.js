@@ -18,7 +18,7 @@ export const POST_SALAH_ADHKAR = [
     id: 'antas_salam',
     group: 'immediate',
     title: { en: 'Opening Peace Supplication', bn: 'শান্তির দোয়া' },
-    timingNote: { en: 'Right after Istighfar ×3', bn: '৩ বার ইস্তিগফারের পরপরই' },
+    timingNote: { en: 'Recite once after Istighfar (×3)', bn: '৩ বার ইস্তিগফারের পর ১ বার' },
     targetCount: 1,
     arabic: 'اللَّهُمَّ أَنْتَ السَّلَامُ وَمِنْكَ السَّلَامُ، تَبَارَكْتَ يَا ذَا الْجَلَالِ وَالْإِكْرَامِ',
     pronunciation: {

@@ -8,17 +8,14 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import CustomSelect from '../../components/CustomSelect';
+import { getPronunciationLabel, transliterateArabic } from './arabicTransliteration';
+import { useGuideTranslation } from './guideTranslationService';
+import { TRANSLATION_LANGUAGES, TRANSLATION_LANGUAGES_BY_CODE } from './languages';
 
-const GUIDE_LANG_STORAGE_KEY = 'slate-prayer-guide-langs';
+const GUIDE_LANG_STORAGE_KEY = 'slate-prayer-guide-langs-v2';
 
-export const GUIDE_LANGUAGES = [
-  { code: 'en', label: 'English', nativeLabel: 'English', shortLabel: 'EN' },
-  { code: 'bn', label: 'Bangla', nativeLabel: 'বাংলা', shortLabel: 'বাংলা' },
-];
-
-const GUIDE_LANG_BY_CODE = Object.fromEntries(
-  GUIDE_LANGUAGES.map((l) => [l.code, l]),
-);
+export const GUIDE_LANGUAGES = TRANSLATION_LANGUAGES;
+const GUIDE_LANG_BY_CODE = TRANSLATION_LANGUAGES_BY_CODE;
 
 export const DEFAULT_GUIDE_LANGS = ['en', 'bn'];
 
@@ -36,22 +33,30 @@ export function sanitizeGuideLanguages(raw) {
   return out.length > 0 ? out : [...DEFAULT_GUIDE_LANGS];
 }
 
-export function readGuideLanguages() {
-  if (typeof window === 'undefined') return [...DEFAULT_GUIDE_LANGS];
+export function readGuideLanguages(userId = '', fallbackPrimary = 'en') {
+  const defaultLangs =
+    fallbackPrimary === 'bn'
+      ? ['bn', 'en']
+      : fallbackPrimary && fallbackPrimary !== 'en'
+        ? sanitizeGuideLanguages([fallbackPrimary, 'bn'])
+        : [...DEFAULT_GUIDE_LANGS];
+  if (typeof window === 'undefined') return defaultLangs;
   try {
-    const raw = window.localStorage.getItem(GUIDE_LANG_STORAGE_KEY);
-    if (!raw) return [...DEFAULT_GUIDE_LANGS];
+    const key = userId ? `${GUIDE_LANG_STORAGE_KEY}-${userId}` : GUIDE_LANG_STORAGE_KEY;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return defaultLangs;
     return sanitizeGuideLanguages(JSON.parse(raw));
   } catch {
-    return [...DEFAULT_GUIDE_LANGS];
+    return defaultLangs;
   }
 }
 
-export function writeGuideLanguages(langs) {
+export function writeGuideLanguages(langs, userId = '') {
   if (typeof window === 'undefined') return;
   try {
+    const key = userId ? `${GUIDE_LANG_STORAGE_KEY}-${userId}` : GUIDE_LANG_STORAGE_KEY;
     window.localStorage.setItem(
-      GUIDE_LANG_STORAGE_KEY,
+      key,
       JSON.stringify(sanitizeGuideLanguages(langs)),
     );
   } catch {
@@ -108,6 +113,15 @@ export function pickGuideText(value, langs = DEFAULT_GUIDE_LANGS) {
   };
 }
 
+function useTranslatedValueSlot(value, langCode) {
+  const isObj = Boolean(value && typeof value === 'object');
+  const direct = isObj ? value[langCode] : typeof value === 'string' && langCode === 'en' ? value : '';
+  const enFallback = isObj ? value.en || '' : typeof value === 'string' ? value : '';
+  const shouldAuto = Boolean(langCode && !direct && enFallback && langCode !== 'en' && langCode !== 'bn');
+  const translated = useGuideTranslation(shouldAuto ? enFallback : '', langCode);
+  return direct || translated || enFallback || '';
+}
+
 export function BilingualText({
   value,
   langs = DEFAULT_GUIDE_LANGS,
@@ -118,19 +132,34 @@ export function BilingualText({
   showTags = false,
   inline = false,
 }) {
-  const { primary, secondary, primaryLang, secondaryLang } = pickGuideText(value, langs);
+  const cleanLangs = sanitizeGuideLanguages(langs);
+  const l1 = cleanLangs[0];
+  const l2 = cleanLangs[1] || null;
+  const rawPrimary = useTranslatedValueSlot(value, l1);
+  const rawSecondary = useTranslatedValueSlot(value, l2 || '');
+  const primary = rawPrimary;
+  const secondary = l2 && rawSecondary && rawSecondary !== primary ? rawSecondary : '';
+
   if (!primary && !secondary) return null;
 
   const Wrapper = as;
-  const l1Meta = GUIDE_LANG_BY_CODE[primaryLang];
-  const l2Meta = secondaryLang ? GUIDE_LANG_BY_CODE[secondaryLang] : null;
+  const l1Meta = GUIDE_LANG_BY_CODE[l1];
+  const l2Meta = l2 ? GUIDE_LANG_BY_CODE[l2] : null;
 
   if (inline) {
     return (
       <Wrapper className={`guide-bilingual-inline ${className}`.trim()}>
-        <span className={`guide-text-primary ${primaryClass}`.trim()}>{primary}</span>
+        <span
+          className={`guide-text-primary ${primaryClass}`.trim()}
+          dir={l1Meta?.rtl ? 'rtl' : undefined}
+        >
+          {primary}
+        </span>
         {secondary && (
-          <span className={`guide-text-secondary-inline ${secondaryClass}`.trim()}>
+          <span
+            className={`guide-text-secondary-inline ${secondaryClass}`.trim()}
+            dir={l2Meta?.rtl ? 'rtl' : undefined}
+          >
             {' · '}
             {secondary}
           </span>
@@ -141,14 +170,20 @@ export function BilingualText({
 
   return (
     <Wrapper className={`guide-bilingual-stack ${className}`.trim()}>
-      <span className={`guide-text-primary ${primaryClass}`.trim()}>
+      <span
+        className={`guide-text-primary ${primaryClass}`.trim()}
+        dir={l1Meta?.rtl ? 'rtl' : undefined}
+      >
         {showTags && l1Meta && (
           <span className="guide-lang-micro-tag">{l1Meta.shortLabel}</span>
         )}
         <span>{primary}</span>
       </span>
       {secondary && (
-        <span className={`guide-text-secondary ${secondaryClass}`.trim()}>
+        <span
+          className={`guide-text-secondary ${secondaryClass}`.trim()}
+          dir={l2Meta?.rtl ? 'rtl' : undefined}
+        >
           {showTags && l2Meta && (
             <span className="guide-lang-micro-tag is-secondary">{l2Meta.shortLabel}</span>
           )}
@@ -168,8 +203,9 @@ function getGradeTone(grade = '') {
 }
 
 export function SourceVerificationChips({ sources = [], grade = null, langs = DEFAULT_GUIDE_LANGS }) {
+  const cleanLangs = sanitizeGuideLanguages(langs);
+  const gradeLabel = useTranslatedValueSlot(grade, cleanLangs[0]);
   if (!grade && (!Array.isArray(sources) || sources.length === 0)) return null;
-  const gradeLabel = grade ? pickGuideText(grade, langs).primary : '';
   const tone = getGradeTone(typeof grade === 'string' ? grade : grade?.en || '');
 
   return (
@@ -199,6 +235,10 @@ export function SourceVerificationChips({ sources = [], grade = null, langs = DE
 }
 
 export function AuthenticityTrustStrip({ langs = DEFAULT_GUIDE_LANGS }) {
+  const cleanLangs = sanitizeGuideLanguages(langs);
+  const titleText = useTranslatedValueSlot(AUTHENTICITY_POLICY.title, cleanLangs[0]);
+  const summaryText = useTranslatedValueSlot(AUTHENTICITY_POLICY.summary, cleanLangs[0]);
+
   return (
     <details className="guide-trust-strip">
       <summary className="guide-trust-summary">
@@ -207,22 +247,20 @@ export function AuthenticityTrustStrip({ langs = DEFAULT_GUIDE_LANGS }) {
         </span>
         <span className="guide-trust-copy">
           <span className="guide-trust-title-row">
-            <span className="guide-trust-title">{pickGuideText(AUTHENTICITY_POLICY.title, langs).primary}</span>
+            <span className="guide-trust-title">{titleText}</span>
             <span className="guide-verified-pill">100% Authentic Only</span>
           </span>
-          <span className="guide-trust-sub">
-            {pickGuideText(AUTHENTICITY_POLICY.summary, langs).primary}
-          </span>
+          <span className="guide-trust-sub">{summaryText}</span>
         </span>
         <span className="guide-trust-cta">
-          {langs[0] === 'bn' ? 'কীভাবে যাচাই করি' : 'How we verify'}
+          {cleanLangs[0] === 'bn' ? 'কীভাবে যাচাই করি' : 'How we verify'}
         </span>
       </summary>
       <div className="guide-trust-body">
         <ul className="guide-trust-list">
           {AUTHENTICITY_POLICY.points.map((pt, idx) => (
             <li key={idx}>
-              <BilingualText value={pt} langs={langs} showTags />
+              <BilingualText value={pt} langs={cleanLangs} showTags />
             </li>
           ))}
         </ul>
@@ -254,6 +292,8 @@ export function AuthenticityTrustStrip({ langs = DEFAULT_GUIDE_LANGS }) {
 export function GuideControlsBar({
   langs = DEFAULT_GUIDE_LANGS,
   onChangeLangs,
+  showPronunciation = true,
+  onTogglePronunciation,
   sections = [],
   openIds,
   onToggleAll,
@@ -266,20 +306,21 @@ export function GuideControlsBar({
   const lang1Options = GUIDE_LANGUAGES.map((l) => ({
     value: l.code,
     label: `${l.label} (${l.nativeLabel})`,
+    searchTerms: `${l.label} ${l.nativeLabel} ${l.code}`,
   }));
 
   const lang2Options = [
-    { value: 'none', label: 'None (1 language only)' },
+    { value: 'none', label: 'Off (1 language)', searchTerms: 'off none single' },
     ...GUIDE_LANGUAGES.filter((l) => l.code !== lang1).map((l) => ({
       value: l.code,
       label: `${l.label} (${l.nativeLabel})`,
+      searchTerms: `${l.label} ${l.nativeLabel} ${l.code}`,
     })),
   ];
 
   const handleLang1Change = (nextCode) => {
     if (nextCode === lang1) return;
     if (nextCode === lang2) {
-      // Swap 1st & 2nd cleanly
       onChangeLangs?.([nextCode, lang1]);
     } else if (lang2 === 'none') {
       onChangeLangs?.([nextCode]);
@@ -304,8 +345,7 @@ export function GuideControlsBar({
       <div className="guide-controls-top">
         <div className="guidance-lang-left">
           <Languages size={15} className="religious-accent-icon" aria-hidden="true" />
-          <span className="guidance-lang-label">Guide Languages</span>
-          <span className="guidance-arabic-pill">Arabic (When Applicable)</span>
+          <span className="guidance-lang-label">Guide Language</span>
         </div>
 
         <div className="guidance-lang-selects">
@@ -315,18 +355,34 @@ export function GuideControlsBar({
               value={lang1}
               options={lang1Options}
               onChange={handleLang1Change}
-              ariaLabel="First prayer guide language"
+              ariaLabel="Primary prayer guide language"
+              searchable
+              searchPlaceholder="Search 60+ languages…"
+              maxMenuHeight={320}
             />
           </div>
           <div className="guidance-lang-select-wrap guide-lang-select-compact">
-            <span className="guidance-lang-slot">2nd</span>
+            <span className="guidance-lang-slot">+2nd</span>
             <CustomSelect
               value={lang2}
               options={lang2Options}
               onChange={handleLang2Change}
-              ariaLabel="Second prayer guide language"
+              ariaLabel="Optional second prayer guide language"
+              searchable
+              searchPlaceholder="Search 60+ languages…"
+              maxMenuHeight={320}
             />
           </div>
+          {onTogglePronunciation && (
+            <button
+              type="button"
+              className={`guide-second-lang-chip${showPronunciation ? ' is-active' : ''}`}
+              aria-pressed={showPronunciation}
+              onClick={onTogglePronunciation}
+            >
+              {showPronunciation ? 'Pronunciation: On' : 'Pronunciation: Off'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -390,6 +446,9 @@ export function CollapsibleGuideSection({
   langs = DEFAULT_GUIDE_LANGS,
   children,
 }) {
+  const cleanLangs = sanitizeGuideLanguages(langs);
+  const subtitleText = useTranslatedValueSlot(subtitle, cleanLangs[0]);
+
   return (
     <details
       id={`guide-section-${id}`}
@@ -408,16 +467,14 @@ export function CollapsibleGuideSection({
           <span className="guide-section-titles">
             <BilingualText
               value={title}
-              langs={langs}
+              langs={cleanLangs}
               as="span"
               inline
               primaryClass="guide-section-title-text"
               secondaryClass="guide-section-title-sec"
             />
             {subtitle && (
-              <span className="guide-section-subtitle">
-                {pickGuideText(subtitle, langs).primary}
-              </span>
+              <span className="guide-section-subtitle">{subtitleText}</span>
             )}
           </span>
         </span>
@@ -443,33 +500,55 @@ export function AuthenticRecitationCard({
   onMarkDone,
   onCopy,
   langs = DEFAULT_GUIDE_LANGS,
+  showPronunciation = true,
   compact = false,
   accentTone = 'emerald',
 }) {
   const cleanLangs = sanitizeGuideLanguages(langs);
+  const l1 = cleanLangs[0];
+  const l2 = cleanLangs[1] || null;
+
+  const timingText = useTranslatedValueSlot(timingNote, l1);
+  const transText1 = useTranslatedValueSlot(translation, l1);
+  const transText2 = useTranslatedValueSlot(translation, l2 || '');
+
   const hasCounter = typeof targetCount === 'number' && targetCount > 0;
   const safeCount = count || 0;
   const isDone = hasCounter && safeCount >= targetCount;
 
   const pronunciationBlocks = cleanLangs
     .map((code) => {
-      const txt = typeof pronunciation === 'object' ? pronunciation?.[code] : code === 'en' ? pronunciation : '';
+      const curated =
+        typeof pronunciation === 'object'
+          ? pronunciation?.[code]
+          : code === 'en'
+            ? pronunciation
+            : '';
+      const txt = curated || (arabic ? transliterateArabic(arabic, code) : '');
       if (!txt) return null;
       return {
         code,
-        label: code === 'bn' ? 'বাংলা উচ্চারণ' : 'English Pronunciation',
+        label: getPronunciationLabel(code),
+        rtl: Boolean(GUIDE_LANG_BY_CODE[code]?.rtl),
         text: txt,
       };
     })
     .filter(Boolean);
 
   const translationBlocks = cleanLangs
-    .map((code) => {
-      const txt = typeof translation === 'object' ? translation?.[code] : code === 'en' ? translation : '';
+    .map((code, idx) => {
+      const txt = idx === 0 ? transText1 : transText2;
       if (!txt) return null;
+      const meta = GUIDE_LANG_BY_CODE[code];
       return {
         code,
-        label: code === 'bn' ? 'বাংলা অর্থ' : 'English Meaning',
+        label:
+          code === 'bn'
+            ? 'বাংলা অর্থ'
+            : code === 'en'
+              ? 'English Meaning'
+              : `${meta?.nativeLabel || code.toUpperCase()} Meaning`,
+        rtl: Boolean(meta?.rtl),
         text: txt,
       };
     })
@@ -505,11 +584,7 @@ export function AuthenticRecitationCard({
                 secondaryClass="guide-rec-title-sec"
               />
             )}
-            {timingNote && (
-              <span className="guide-rec-timing">
-                {pickGuideText(timingNote, cleanLangs).primary}
-              </span>
-            )}
+            {timingText && <span className="guide-rec-timing">{timingText}</span>}
           </div>
           <div className="dhikr-card-actions">
             {hasCounter && (onIncrement || onMarkDone) && (
@@ -558,7 +633,7 @@ export function AuthenticRecitationCard({
         </div>
       )}
 
-      {pronunciationBlocks.length > 0 && (
+      {showPronunciation && pronunciationBlocks.length > 0 && (
         <div className="guidance-pronunciation-box">
           <div className="guidance-pronunciation-head">
             <Languages size={11} aria-hidden="true" />
@@ -568,7 +643,9 @@ export function AuthenticRecitationCard({
             {pronunciationBlocks.map((b) => (
               <div key={b.code} className="guidance-pronunciation-item">
                 <span className="guidance-pronunciation-lang">{b.label}</span>
-                <p className="guidance-pronunciation-text">{b.text}</p>
+                <p className="guidance-pronunciation-text" dir={b.rtl ? 'rtl' : undefined}>
+                  {b.text}
+                </p>
               </div>
             ))}
           </div>
@@ -580,7 +657,9 @@ export function AuthenticRecitationCard({
           {translationBlocks.map((b) => (
             <div key={b.code} className="guide-translation-item">
               <span className="rel-trans-lang-pill">{b.label}</span>
-              <p className="guide-translation-copy">{b.text}</p>
+              <p className="guide-translation-copy" dir={b.rtl ? 'rtl' : undefined}>
+                {b.text}
+              </p>
             </div>
           ))}
         </div>

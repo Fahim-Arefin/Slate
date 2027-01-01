@@ -160,8 +160,12 @@ export default function Header({
               type="button"
               className="btn btn-icon mobile-sidebar-toggle"
               onClick={onToggleMobileSidebar}
-              aria-label="Open projects and filters menu"
-              title="Projects & Navigation"
+              aria-label={
+                activeMode === 'religious'
+                  ? 'Open Religious Mode menu'
+                  : 'Open projects and filters menu'
+              }
+              title={activeMode === 'religious' ? 'Religious Mode Navigation' : 'Projects & Navigation'}
             >
               <Menu size={18} aria-hidden="true" />
             </button>
@@ -174,27 +178,73 @@ export default function Header({
       {/* Zone 2: Mode-Adapted Center Zone */}
       <div className="header-center">
         {activeMode === 'religious' && userEmail ? (
-          <div className="rel-header-status-bar" aria-label="Religious Mode status">
-            <span className="rel-header-hijri">
-              <MoonStar size={13} aria-hidden="true" />
-              <span>{religiousSummary?.hijriDate || 'Religious Mode'}</span>
-            </span>
-            {religiousSummary?.nextPrayer && (
-              <span className="rel-header-next">
-                Next: <strong>{religiousSummary.nextPrayer.label}</strong> in{' '}
-                {religiousSummary.countdownText}
-              </span>
-            )}
-            {onSelectReligiousSubView && (
+          <div className="rel-header-status-bar" role="region" aria-label="Religious Mode status">
+            {onSelectReligiousSubView ? (
               <button
                 type="button"
-                className="rel-header-vault-btn"
-                onClick={() => onSelectReligiousSubView('vault')}
-                title="Search Guidance Vault"
+                className="rel-header-seg rel-header-hijri"
+                onClick={() => onSelectReligiousSubView('today')}
+                title="Open Today's Prayers"
               >
-                <Search size={13} aria-hidden="true" />
-                <span>Vault</span>
+                <span className="rel-header-hijri-icon" aria-hidden="true">
+                  <MoonStar size={12} />
+                </span>
+                <span className="rel-header-hijri-text">
+                  {religiousSummary?.hijriDate || 'Religious Mode'}
+                </span>
               </button>
+            ) : (
+              <span className="rel-header-seg rel-header-hijri">
+                <span className="rel-header-hijri-icon" aria-hidden="true">
+                  <MoonStar size={12} />
+                </span>
+                <span className="rel-header-hijri-text">
+                  {religiousSummary?.hijriDate || 'Religious Mode'}
+                </span>
+              </span>
+            )}
+
+            {religiousSummary?.nextPrayer && (
+              <>
+                <span className="rel-header-divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="rel-header-seg rel-header-next"
+                  onClick={() => onSelectReligiousSubView?.('timings')}
+                  title="View Prayer Timings"
+                >
+                  <span className="rel-header-live-dot" aria-hidden="true" />
+                  <span className="rel-header-next-label">Next</span>
+                  <strong className="rel-header-next-name">
+                    {religiousSummary.nextPrayer.displayLabel || religiousSummary.nextPrayer.label}
+                  </strong>
+                  {religiousSummary.nextPrayer.formattedStart && (
+                    <span className="rel-header-next-time">
+                      {religiousSummary.nextPrayer.formattedStart}
+                    </span>
+                  )}
+                  <span className="rel-header-countdown-chip">
+                    in {religiousSummary.countdownText}
+                  </span>
+                </button>
+              </>
+            )}
+
+            {onSelectReligiousSubView && (
+              <>
+                <span className="rel-header-divider" aria-hidden="true" />
+                <button
+                  type="button"
+                  className={`rel-header-seg rel-header-vault-btn${
+                    religiousSubView === 'vault' ? ' is-active' : ''
+                  }`}
+                  onClick={() => onSelectReligiousSubView('vault')}
+                  title="Search Guidance Vault"
+                >
+                  <Search size={12} aria-hidden="true" />
+                  <span>Vault</span>
+                </button>
+              </>
             )}
           </div>
         ) : (
@@ -204,12 +254,16 @@ export default function Header({
               type="button"
               className="btn btn-ghost v2-cmdk-trigger"
               onClick={onOpenCommandPalette}
-              aria-label="Open command palette (Cmd+K)"
+              aria-label="Open command palette"
               title="Search or jump… (Cmd/Ctrl+K)"
             >
               <Search size={15} aria-hidden="true" />
               <span className="v2-cmdk-placeholder">Search or jump…</span>
-              <kbd className="v2-kbd">⌘K</kbd>
+              <kbd className="v2-kbd">
+                {typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || '')
+                  ? '⌘K'
+                  : 'Ctrl+K'}
+              </kbd>
             </button>
           )
         )}
@@ -221,7 +275,7 @@ export default function Header({
           onSelectReligiousSubView && (
             <button
               type="button"
-              className="btn rel-header-cta-btn"
+              className="btn rel-btn-primary rel-header-cta-btn"
               onClick={() =>
                 onSelectReligiousSubView(religiousSubView === 'today' ? 'guidance' : 'today')
               }

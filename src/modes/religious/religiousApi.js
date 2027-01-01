@@ -74,7 +74,7 @@ export async function fetchPrayerLogs(userId, startDateISO, endDateISO) {
   let query = client
     .from('prayer_logs')
     .select(
-      'id, user_id, log_date, prayer_name, status, excuse_note, rakat_fard, rakat_sunnah, rakat_nafl, in_jamaat, logged_at, updated_at',
+      'id, user_id, log_date, prayer_name, status, excuse_note, rakat_fard, rakat_sunnah, rakat_nafl, rakat_witr, in_jamaat, logged_at, updated_at',
     )
     .eq('user_id', userId)
     .order('log_date', { ascending: false });
@@ -104,7 +104,9 @@ export async function upsertPrayerLog(
   const now = new Date().toISOString();
   const cleanNote = status === 'excused' ? String(excuseNote || '').trim().slice(0, 500) : '';
   const allowDetails = status === 'on_time' || status === 'qada';
-  const normalizedRakats = allowDetails ? normalizeRakats(rakats) : { fard: null, sunnah: null, nafl: null };
+  const normalizedRakats = allowDetails
+    ? normalizeRakats(rakats)
+    : { fard: null, sunnah: null, nafl: null, witr: null };
   const cleanInJamaat = status === 'on_time' ? Boolean(inJamaat) : false;
 
   const { data, error } = await client
@@ -119,6 +121,7 @@ export async function upsertPrayerLog(
         rakat_fard: normalizedRakats.fard,
         rakat_sunnah: normalizedRakats.sunnah,
         rakat_nafl: normalizedRakats.nafl,
+        rakat_witr: normalizedRakats.witr,
         in_jamaat: cleanInJamaat,
         logged_at: now,
         updated_at: now,
@@ -126,7 +129,7 @@ export async function upsertPrayerLog(
       { onConflict: 'user_id,log_date,prayer_name' },
     )
     .select(
-      'id, user_id, log_date, prayer_name, status, excuse_note, rakat_fard, rakat_sunnah, rakat_nafl, in_jamaat, logged_at, updated_at',
+      'id, user_id, log_date, prayer_name, status, excuse_note, rakat_fard, rakat_sunnah, rakat_nafl, rakat_witr, in_jamaat, logged_at, updated_at',
     )
     .single();
 
@@ -150,15 +153,38 @@ export async function deletePrayerLog(userId, logDate, prayerName) {
 const GUIDANCE_COLUMNS =
   'id, user_id, log_date, ayah_arabic, ayah_english, ayah_surah, ayah_ref, ayah_source, ayah_translations, ayah_details, hadith_arabic, hadith_english, hadith_collection, hadith_ref, hadith_grade, hadith_translations, hadith_details, ayah_bookmarked, hadith_bookmarked, ayah_reflection, hadith_reflection, notified_at, read_at, created_at, updated_at';
 
-export async function fetchDailyGuidanceLogs(userId, limit = 365) {
+export async function fetchDailyGuidanceLogs(userId, limit = 45, beforeDateISO = null) {
   const client = requireSupabase();
-  const safeLimit = Math.max(1, Math.min(730, Number(limit) || 365));
-  const { data, error } = await client
+  const safeLimit = Math.max(1, Math.min(730, Number(limit) || 45));
+  let query = client
     .from('daily_guidance_logs')
     .select(GUIDANCE_COLUMNS)
     .eq('user_id', userId)
     .order('log_date', { ascending: false })
     .limit(safeLimit);
+
+  if (beforeDateISO) {
+    query = query.lt('log_date', beforeDateISO);
+  }
+
+  const { data, error } = await query;
+  if (error) throw error;
+  return data || [];
+}
+
+export async function fetchGuidanceLogsForMonth(userId, year, monthZero) {
+  const client = requireSupabase();
+  const mm = String(monthZero + 1).padStart(2, '0');
+  const lastDay = new Date(year, monthZero + 1, 0).getDate();
+  const startISO = `${year}-${mm}-01`;
+  const endISO = `${year}-${mm}-${String(lastDay).padStart(2, '0')}`;
+  const { data, error } = await client
+    .from('daily_guidance_logs')
+    .select(GUIDANCE_COLUMNS)
+    .eq('user_id', userId)
+    .gte('log_date', startISO)
+    .lte('log_date', endISO)
+    .order('log_date', { ascending: false });
 
   if (error) throw error;
   return data || [];

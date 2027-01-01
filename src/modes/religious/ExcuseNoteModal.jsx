@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ShieldAlert, X } from 'lucide-react';
-import { EXCUSE_QUICK_REASON_GROUPS } from './prayerTimes';
+import { useNativeDialog } from '../../hooks/useNativeDialog';
+import { SHARIAH_EXCUSE_REASONS, formatFriendlyDate } from './prayerTimes';
+
+const VALID_EXCUSE_LABELS = new Set(SHARIAH_EXCUSE_REASONS.map((r) => r.label));
 
 export default function ExcuseNoteModal({
   isOpen,
@@ -10,67 +13,24 @@ export default function ExcuseNoteModal({
   onConfirm,
   onCancel,
 }) {
-  const dialogRef = useRef(null);
-  const [note, setNote] = useState(initialNote);
-  const [error, setError] = useState('');
+  const [selectedReason, setSelectedReason] = useState('');
+
+  const dialogRef = useNativeDialog({
+    isOpen,
+    onClose: () => onCancel?.(),
+    allowLightDismiss: true,
+  });
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
     if (isOpen) {
-      setNote(initialNote || '');
-      setError('');
-      if (!dialog.open) {
-        dialog.showModal();
-      }
-    } else if (dialog.open) {
-      dialog.close();
+      setSelectedReason(VALID_EXCUSE_LABELS.has(initialNote) ? initialNote : '');
     }
   }, [isOpen, initialNote]);
 
-  // Light-dismiss fallback for browsers without <dialog closedby="any">
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return undefined;
-
-    const isOutside = (event) => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const handlePointerDown = (event) => {
-      pressedOutside = isOutside(event);
-    };
-    const handlePointerUp = (event) => {
-      if (pressedOutside && isOutside(event)) {
-        dialog.close();
-      }
-      pressedOutside = false;
-    };
-
-    dialog.addEventListener('pointerdown', handlePointerDown);
-    dialog.addEventListener('pointerup', handlePointerUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', handlePointerDown);
-      dialog.removeEventListener('pointerup', handlePointerUp);
-    };
-  }, []);
-
   const handleSubmit = (event) => {
     event.preventDefault();
-    const cleaned = note.trim();
-    if (cleaned.length < 3) {
-      setError('Please write a short reason (at least 3 characters) before marking as Excused.');
-      return;
-    }
-    onConfirm?.(cleaned);
+    if (!selectedReason) return;
+    onConfirm?.(selectedReason);
   };
 
   return (
@@ -84,69 +44,56 @@ export default function ExcuseNoteModal({
       <form className="modes-dialog-shell" onSubmit={handleSubmit}>
         <header className="modes-dialog-header">
           <div className="modes-dialog-title-wrap">
-            <h1 id="excuse-note-title" className="modes-dialog-title rel-modal-title-row">
-              <ShieldAlert size={18} className="religious-accent-icon" aria-hidden="true" />
+            <h2 id="excuse-note-title" className="modes-dialog-title rel-modal-title-row">
+              <ShieldAlert size={18} className="shariah-excuse-icon" aria-hidden="true" />
               <span>Mark {prayerLabel} as Excused</span>
-            </h1>
+            </h2>
             <p className="modes-dialog-subtitle">
-              {dateISO ? `Date: ${dateISO} · ` : ''}A short note is required to record why this
-              prayer was excused.
+              {dateISO ? `${formatFriendlyDate(dateISO)} · ` : ''}Select a valid Shar&apos;i
+              exemption where Salah is waived and no Qada is owed.
             </p>
           </div>
           <button
             type="button"
             className="card-icon-btn"
             onClick={() => dialogRef.current?.close()}
-            aria-label="Close Excuse Note dialog"
+            aria-label="Close Excused dialog"
+            autoFocus
           >
             <X size={18} aria-hidden="true" />
           </button>
         </header>
 
         <div className="modes-dialog-body">
-          <div className="rel-reason-groups" aria-label="Quick reason suggestions">
-            {EXCUSE_QUICK_REASON_GROUPS.map((group) => (
-              <div key={group.id} className="rel-reason-group">
-                <span className="rel-reason-group-label">{group.label}</span>
-                <div className="rel-quick-chips">
-                  {group.reasons.map((reason) => (
-                    <button
-                      key={reason}
-                      type="button"
-                      className={`rel-quick-chip${note.trim() === reason ? ' is-active' : ''}`}
-                      onClick={() => {
-                        setNote(reason);
-                        setError('');
-                      }}
-                    >
-                      {reason}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
+          <div className="shariah-excuse-list" role="radiogroup" aria-label="Valid Shar'i exemptions">
+            {SHARIAH_EXCUSE_REASONS.map((reason) => {
+              const active = selectedReason === reason.label;
+              return (
+                <button
+                  key={reason.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className={`shariah-excuse-option${active ? ' is-selected' : ''}`}
+                  onClick={() => setSelectedReason(reason.label)}
+                >
+                  <span className="shariah-excuse-radio" aria-hidden="true">
+                    {active && <span className="shariah-excuse-radio-dot" />}
+                  </span>
+                  <span className="shariah-excuse-copy">
+                    <strong>{reason.label}</strong>
+                    <small>{reason.detail}</small>
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="settings-field">
-            <label htmlFor="excuse-note-textarea">Reason / Note (Required)</label>
-            <textarea
-              id="excuse-note-textarea"
-              className={`field-textarea${error ? ' is-invalid' : ''}`}
-              rows={3}
-              maxLength={500}
-              autoFocus
-              value={note}
-              onChange={(e) => {
-                setNote(e.target.value);
-                if (error && e.target.value.trim().length >= 3) {
-                  setError('');
-                }
-              }}
-              placeholder="Write briefly why this waqt was excused (kept strictly private to your account)…"
-            />
-            {error && <p className="form-error">{error}</p>}
-            <span className="rel-char-hint">{note.length}/500 characters</span>
-          </div>
+          <p className="shariah-excuse-note">
+            Only Shar&apos;i exemptions where Salah is waived and no Qada is owed. If you
+            overslept, forgot, or missed the waqt, choose <strong>Missed (Owed)</strong> or{' '}
+            <strong>Qada</strong> instead.
+          </p>
         </div>
 
         <footer className="modes-dialog-footer">
@@ -157,7 +104,11 @@ export default function ExcuseNoteModal({
           >
             Cancel
           </button>
-          <button type="submit" className="btn btn-primary btn-sm">
+          <button
+            type="submit"
+            className="btn rel-btn-primary btn-sm"
+            disabled={!selectedReason}
+          >
             Save as Excused
           </button>
         </footer>
