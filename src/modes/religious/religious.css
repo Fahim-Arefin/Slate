@@ -1665,9 +1665,12 @@
   border-radius: 6px;
 }
 
-.matrix-cell-btn:hover {
-  transform: scale(1.06);
+.matrix-cell-btn:hover:not(:disabled) {
+  transform: scale(1.08);
   border-color: var(--border-strong);
+  border-radius: 6px;
+  position: relative;
+  z-index: 2;
 }
 
 .matrix-cell-btn.is-none {
@@ -1704,15 +1707,46 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-height: 4px;
+  min-height: 5px;
+  flex-shrink: 0;
+  line-height: 0;
 }
 
-.matrix-cell-dots i {
-  display: inline-block;
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 999px;
-  box-shadow: 0 0 0 0.75px color-mix(in srgb, var(--surface-card) 85%, transparent);
+.matrix-dot {
+  display: block;
+  width: 5px;
+  height: 5px;
+  min-width: 5px;
+  min-height: 5px;
+  flex: 0 0 5px;
+  shape-rendering: geometricPrecision;
+  overflow: visible;
+}
+
+.matrix-dot circle {
+  stroke: color-mix(in srgb, var(--surface-card) 85%, transparent);
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+}
+
+.matrix-dot.is-jamaat circle {
+  fill: light-dark(#ea580c, #fb923c);
+}
+
+.matrix-dot.is-sunnah circle {
+  fill: light-dark(#2563eb, #60a5fa);
+}
+
+.matrix-dot.is-nafl circle {
+  fill: light-dark(#ca8a04, #fde047);
+}
+
+.matrix-dot.is-witr circle {
+  fill: light-dark(#c026d3, #f0abfc);
+}
+
+.matrix-dot.is-note circle {
+  fill: light-dark(#e11d48, #fb7185);
 }
 
 .m-dot-jamaat,
@@ -1734,7 +1768,8 @@
   display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  flex-shrink: 0;
+  border-radius: 50%;
 }
 
 .matrix-legend-sep {

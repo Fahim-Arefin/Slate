@@ -40,6 +40,14 @@ import {
 
 const BASE_MILESTONES = [3, 7, 14, 30, 60, 90, 100, 180, 365];
 
+function MatrixDot({ tone }) {
+  return (
+    <svg className={`matrix-dot is-${tone}`} viewBox="0 0 12 12" aria-hidden="true">
+      <circle cx="6" cy="6" r="4.8" />
+    </svg>
+  );
+}
+
 function getNextStreakMilestone(streak) {
   const found = BASE_MILESTONES.find((m) => streak < m);
   if (found) return found;
@@ -1042,11 +1050,11 @@ export default function MonthlyHistoryView({
                           >
                             <span className="matrix-cell-symbol">{label}</span>
                             <span className="matrix-cell-dots" aria-hidden="true">
-                              {isJamaat && <i className="m-dot-jamaat" />}
-                              {hasSunnah && <i className="m-dot-sunnah" />}
-                              {hasNafl && <i className="m-dot-nafl" />}
-                              {hasWitr && <i className="m-dot-witr" />}
-                              {hasNote && <i className="m-dot-note" />}
+                              {isJamaat && <MatrixDot tone="jamaat" />}
+                              {hasSunnah && <MatrixDot tone="sunnah" />}
+                              {hasNafl && <MatrixDot tone="nafl" />}
+                              {hasWitr && <MatrixDot tone="witr" />}
+                              {hasNote && <MatrixDot tone="note" />}
                             </span>
                           </button>
                         </td>
